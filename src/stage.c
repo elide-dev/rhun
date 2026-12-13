@@ -6,6 +6,7 @@
 #include "work.h"
 #include <libc/x/x.h>
 #include <mbedtls/sha256.h>
+#include <poll.h>
 #include <signal.h>
 #include <sys/mman.h>
 #include <time.h>
@@ -41,6 +42,24 @@ static void failure(const char *message) {
   check_interrupt();
   ui_finish(false);
   die(message);
+}
+// A short FIFO read must return to the cancellation check before waiting for
+// more bytes. Bound the wait in case a signal arrives just before poll().
+static ssize_t read_archive_chunk(int src, bool fifo, void *dst, size_t size) {
+  struct pollfd input = {src, POLLIN, 0};
+  for (;;) {
+    check_interrupt();
+    if (fifo) {
+      int ready = poll(&input, 1, 100);
+      if (!ready || (ready < 0 && errno == EINTR))
+        continue;
+      if (ready < 0)
+        return -1;
+    }
+    ssize_t n = read(src, dst, size);
+    if (n >= 0 || (errno != EINTR && !(fifo && errno == EAGAIN)))
+      return n;
+  }
 }
 bool parallel(void *(*fn)(void *), int n) {
   pthread_t t[MAX_JOBS];
@@ -419,22 +438,24 @@ int main(int argc, char **argv) {
   ui_phase(archive ? READ_ARCHIVE : DOWNLOAD, best->size);
   check_interrupt();
   if (archive) {
-    FILE *f = fopen(archive, "rb");
-    if (!f)
+    int src = open(archive, O_RDONLY);
+    if (src < 0)
       failure("cannot open local archive");
+    bool fifo = !IsWindows() && !fstat(src, &st) && S_ISFIFO(st.st_mode);
     for (size_t i = 0; i < best->size;) {
-      check_interrupt();
       size_t n = best->size - i;
       if (n > 1 << 20)
         n = 1 << 20;
-      if (fread(buf + i, 1, n, f) != n)
+      ssize_t got = read_archive_chunk(src, fifo, buf + i, n);
+      if (got <= 0)
         failure("wrong archive length or read error");
-      i += n;
+      i += got;
       ui_update(i);
     }
-    if (fgetc(f) != EOF || ferror(f))
+    unsigned char extra;
+    if (read_archive_chunk(src, fifo, &extra, 1) != 0)
       failure("wrong archive length or read error");
-    fclose(f);
+    close(src);
   } else if (!fetch(best, buf))
     failure("download failed");
   report_phase(VERIFY_ERROR);

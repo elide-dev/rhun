@@ -43,7 +43,7 @@ def interrupt(app, raw, tools, sig, *options):
             assert payload.stat().st_size == len(raw)
             os.killpg(proc.pid, sig)
             stdout, stderr = proc.communicate(timeout=5)
-            assert proc.returncode != 0, (sig, stdout, stderr)
+            assert proc.returncode != 0 and b"Cancelled." in stderr, (sig, stdout, stderr)
             assert set(root.iterdir()) == {fifo}, (sig, list(root.iterdir()), stderr)
         finally:
             if writer is not None:
@@ -91,3 +91,14 @@ with TemporaryDirectory() as tmp, TemporaryDirectory() as tools:
     interrupt(app, raw, tools, signal.SIGINT)
     interrupt(app, raw, tools, signal.SIGTERM, "--verify-only")
     print("Interrupted installation and verification left no loader or staging files")
+
+    # A pipe yields short reads even for a valid archive. Check both ends of
+    # the exact length requirement and EOF after the final byte.
+    for data in (raw, raw[:-1], raw + b"x"):
+        proc = subprocess.run(["sh", app, "--verify-only", "--archive", "/dev/stdin"],
+                              input=data, env=env, capture_output=True, timeout=15)
+        if data == raw:
+            assert proc.returncode == 0, proc.stderr
+        else:
+            assert proc.returncode and b"wrong archive length" in proc.stderr, proc.stderr
+        assert set(home.iterdir()) == {payload, desc, app, dest}
