@@ -172,6 +172,23 @@ class Bootstrap(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         self.assertTrue((self.home / "tty").exists())
 
+    def test_retained_mount(self):
+        # A busy image must never be traversed by the outer cleanup handler.
+        payload = b'#!/bin/sh\nmkdir -p "$TMPDIR/install-test/image"\nexit 1\n'
+        self.download.write_bytes(payload)
+        self.render(payload)
+        commands = [["sh", "install.sh"]]
+        if os.uname().sysname == "Darwin" and shutil.which("pwsh"):
+            commands.append(["pwsh", "-NoProfile", "-File", "wrapper.ps1"])
+        for cmd in commands:
+            p = subprocess.run(cmd, cwd=self.home, env=self.env, capture_output=True, timeout=20)
+            self.assertNotEqual(p.returncode, 0)
+            self.assertIn(b"Eject the image", p.stderr)
+            work, = self.scratch.iterdir()
+            self.assertTrue((work / "install-test/image").is_dir())
+            self.assertFalse((work / "installer.exe").exists())
+            shutil.rmtree(work)
+
     def test_real_installer(self):
         output = self.home / "distribution"
         subprocess.run(["sh", ROOT / "build/rhun.exe", "--bootstrap",
