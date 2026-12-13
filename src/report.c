@@ -116,6 +116,8 @@ static void send_report(const Plan *p, Result final, long long elapsed) {
     snprintf(error, sizeof error,
              ",{\"key\":\"error.type\",\"value\":{\"stringValue\":\"%s\"}}",
              categories[final.outcome]);
+  // A GUI handoff cannot establish what the user ultimately installed.
+  const char *event = native_asset(p->app.asset) ? "handoff" : "install";
   int n = snprintf(
       json, sizeof json,
       "{\"resourceLogs\":[{\"resource\":{\"attributes\":["
@@ -126,17 +128,26 @@ static void send_report(const Plan *p, Result final, long long elapsed) {
       "\"scopeLogs\":[{\"scope\":{\"name\":\"installer\"},\"logRecords\":[{"
       "\"timeUnixNano\":\"%lld000000000\",\"severityNumber\":%d,"
       "\"severityText\":\"%s\","
-      "\"body\":{\"stringValue\":\"install.%s\"},\"attributes\":["
-      "{\"key\":\"install.success\",\"value\":{\"boolValue\":%s}},"
-      "{\"key\":\"install.duration_ms\",\"value\":{\"intValue\":\"%lld\"}},"
+      "\"body\":{\"stringValue\":\"%s.%s\"},\"attributes\":["
+      "{\"key\":\"%s.success\",\"value\":{\"boolValue\":%s}},"
+      "{\"key\":\"%s.duration_ms\",\"value\":{\"intValue\":\"%lld\"}},"
       "{\"key\":\"download.duration_ms\",\"value\":{\"intValue\":\"%lld\"}}%s]}"
       "]}]}]}",
       r->name, r->version, p->app.asset->os, version,
       (long long)time(NULL) / 60 * 60, ok ? 9 : 17, ok ? "INFO" : "ERROR",
-      ok ? "success" : "failure", ok ? "true" : "false", bucket(elapsed),
-      bucket(final.download_ms), error);
+      event, ok ? "success" : "failure", event, ok ? "true" : "false", event,
+      bucket(elapsed), bucket(final.download_ms), error);
   if (n > 0 && n < sizeof json)
     transport_post(r->endpoint, r->project, json);
+}
+
+// A launcher waits on this process. Keep it alive until the worker releases
+// any open installer or mounted image. Windows console interrupts already
+// reach the worker, and kill() there can terminate it without cleanup.
+static volatile sig_atomic_t worker;
+static void forward(int sig) {
+  if (worker > 0 && !IsWindows())
+    kill(worker, sig);
 }
 
 // Only a configured, eligible install needs a supervisor. An exit callback
@@ -146,7 +157,7 @@ void report_begin(const Plan *p) {
   if (!p->report_success && !p->report_failure && !p->ask_failure)
     return;
   int fds[2];
-  if (pipe(fds))
+  if (pipe2(fds, O_CLOEXEC))
     return;
   fflush(NULL);
   signal(SIGPIPE, SIG_IGN);
@@ -163,11 +174,20 @@ void report_begin(const Plan *p) {
     close(fds[0]);
     return;
   }
+  if (native_asset(p->app.asset)) {
+    worker = child;
+    struct sigaction sa = {.sa_handler = forward};
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGINT, &sa, NULL);
+    sigaction(SIGHUP, &sa, NULL);
+    sigaction(SIGTERM, &sa, NULL);
+  }
   int status;
   pid_t done;
   do
     done = waitpid(child, &status, 0);
   while (done < 0 && errno == EINTR);
+  worker = 0;
   if (done != child)
     _Exit(1);
   Result final = {0};

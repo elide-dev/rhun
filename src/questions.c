@@ -294,11 +294,12 @@ static void review(const Plan *p) {
              "%.1f MiB ZIP  /  %.1f MiB expanded  /  %u entries",
              a->size / 1048576., a->expanded / 1048576., a->entries);
   else
-    snprintf(line, sizeof line, "%.1f MiB ZIP", a->size / 1048576.);
+    snprintf(line, sizeof line, "%.1f MiB %s", a->size / 1048576.,
+             native_asset(a) ? a->format : "ZIP");
   detail("Size", line);
   if (a->entries)
     detail("Contents", a->roots);
-  detail(p->archive ? "Local ZIP" : "Download",
+  detail(p->archive ? "Local file" : "Download",
          p->archive ? p->archive : a->url);
   if (!p->archive) {
     snprintf(line, sizeof line, "TLS 1.3  /  %s", transport_policy());
@@ -313,8 +314,17 @@ static void review(const Plan *p) {
     detail("Provenance", line);
   } else
     detail("Provenance", "No upstream proof");
-  detail("Destination", p->prefix);
-  detail("Integration", p->integration.summary);
+  if (native_asset(a)) {
+    detail(publisher_type(a), a->publisher);
+    if (*a->member)
+      detail("Member", a->member);
+    detail("Handoff", native_action(a));
+    detail("Approval",
+           "The graphical installer may request administrator approval.");
+  } else {
+    detail("Destination", p->prefix);
+    detail("Integration", p->integration.summary);
+  }
   if (*r->endpoint)
     detail("Reporting", p->report_success ? r->endpoint
                         : p->ask_failure  ? "Ask on failure only"
@@ -333,6 +343,8 @@ bool questions(Plan *p) {
           : term.unicode ? skin.symbol
                          : ">",
           r->name, r->version);
+  if (native_asset(p->app.asset))
+    goto confirm;
   if (*r->questions[CLEANUP] && !strcmp(r->name, "Elide"))
     discover("elide", true);
   if (!method(p))
@@ -351,6 +363,7 @@ bool questions(Plan *p) {
     exit(1);
   if (!previous(p))
     goto cancel;
+confirm:
   review(p);
   heading(r->questions[CONFIRM]);
   if (choice("[y/N]", 0) == 1)

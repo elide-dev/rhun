@@ -15,6 +15,7 @@ typedef struct {
   char os[16], arch[16], cpu[16], flavor[32], format[12];
   unsigned long long size;
   char sha[65], url[1024];
+  char publisher[65], member[256];
   unsigned entries;
   unsigned long long expanded;
   char roots[512];
@@ -80,6 +81,7 @@ static bool reserved(const char *s) {
                                 "jobs",
                                 "mbps",
                                 "interactive",
+                                "allow-native",
                                 "add-path",
                                 "shell",
                                 "register",
@@ -124,9 +126,57 @@ static bool question(Release *r, char *p) {
   return false;
 }
 
+static bool native_asset(const Asset *a) {
+  return (!strcmp(a->os, "windows") &&
+          (!strcmp(a->format, "msi") || !strcmp(a->format, "exe"))) ||
+         (!strcmp(a->os, "macos") &&
+          (!strcmp(a->format, "pkg") || !strcmp(a->format, "dmg")));
+}
+
+// Bind exactly one publisher to the preceding native asset. A disk image
+// also names the only top-level bundle or package eligible for handoff.
+static bool publisher(Asset *a, char *line) {
+  if (!line)
+    return false;
+  size_t n = strlen(line);
+  if (n && line[n - 1] == '\r')
+    line[--n] = 0;
+  if (!strcmp(a->os, "windows")) {
+    const char prefix[] = "publisher sha256 ";
+    if (strncmp(line, prefix, sizeof prefix - 1))
+      return false;
+    const char *pin = line + sizeof prefix - 1;
+    if (strlen(pin) != 64 || strspn(pin, "0123456789abcdef") != 64)
+      return false;
+    strcpy(a->publisher, pin);
+    return true;
+  }
+  const char prefix[] = "publisher team ";
+  if (strncmp(line, prefix, sizeof prefix - 1))
+    return false;
+  const char *team = line + sizeof prefix - 1;
+  if (strspn(team, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") != 10)
+    return false;
+  memcpy(a->publisher, team, 10);
+  a->publisher[10] = 0;
+  if (!strcmp(a->format, "pkg"))
+    return !team[10];
+  if (team[10] != ' ')
+    return false;
+  const char *name = team + 11;
+  n = strlen(name);
+  if (n <= 4 || n >= sizeof a->member || strchr(" ._-", name[0]) ||
+      strspn(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+                   "0123456789 ._-") != n ||
+      (strcmp(name + n - 4, ".app") && strcmp(name + n - 4, ".pkg")))
+    return false;
+  strcpy(a->member, name);
+  return true;
+}
+
 static bool contents(Asset *a, const char *p) {
   char trailing;
-  if (a->entries ||
+  if (a->entries || native_asset(a) ||
       sscanf(p, "%u %llu %511s %c", &a->entries, &a->expanded, a->roots,
              &trailing) != 3 ||
       !a->entries || a->entries > 30000 || a->expanded > (8ULL << 30))
@@ -228,18 +278,28 @@ static bool parse(char *data, Release *r) {
         (strcmp(a->cpu, "base") &&
          (strcmp(a->cpu, "avx2") || strcmp(a->arch, "amd64"))) ||
         !token(a->flavor) || reserved(a->flavor) ||
-        (strcmp(a->format, "zip") && strcmp(a->format, "store")) || !a->size ||
-        a->size >= UINT32_MAX || strspn(a->sha, "0123456789abcdef") != 64 ||
+        (strcmp(a->format, "zip") && strcmp(a->format, "store") &&
+         !native_asset(a)) ||
+        !a->size || a->size >= UINT32_MAX ||
+        strspn(a->sha, "0123456789abcdef") != 64 ||
         strncmp(a->url, "https://", 8) || !a->url[8] || strpbrk(a->url, "@\\"))
       return false;
     for (char *p = a->url; *p; p++)
       if (*p < 33 || *p > 126)
         return false;
+    if (native_asset(a) && !publisher(a, strtok_r(NULL, "\n", &save)))
+      return false;
     for (unsigned i = 0; i < r->count - 1; i++) {
       Asset *b = &r->assets[i];
-      if (!strcmp(a->os, b->os) && !strcmp(a->arch, b->arch) &&
-          !strcmp(a->cpu, b->cpu) && !strcmp(a->flavor, b->flavor) &&
-          !strcmp(a->format, b->format))
+      if (strcmp(a->os, b->os) || strcmp(a->arch, b->arch) ||
+          strcmp(a->flavor, b->flavor))
+        continue;
+      // CPU and bandwidth selection may tune an asset but must never
+      // silently switch the installation method.
+      if (!strcmp(a->format, b->format)) {
+        if (!strcmp(a->cpu, b->cpu))
+          return false;
+      } else if (native_asset(a) || native_asset(b))
         return false;
     }
   }

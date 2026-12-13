@@ -137,7 +137,9 @@ int main(int argc, char **argv) {
          "Use - for an empty CDN prefix. Run --cdn before signing.\n"
          "\nUse a trusted copy of the matching builder and public key.\n"
          "Sign elide.run between --prepare and --seal with GnuPG RSA/SHA-256.\n"
-         "The generated installer supports --help, --plan and --list-files.");
+         "MSI, EXE, PKG and DMG releases require a signed descriptor and a "
+         "publisher pin.\n"
+         "The generated installer supports --help, --plan and --verify-only.");
     return 0;
   }
   if (argc == 6 && !strcmp(argv[1], "--cdn")) {

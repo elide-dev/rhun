@@ -4,6 +4,7 @@
 #include "seal.h"
 #include "transport.h"
 #include "work.h"
+#include <ctype.h>
 #include <libc/x/x.h>
 #include <mbedtls/sha256.h>
 #include <poll.h>
@@ -17,7 +18,7 @@ extern char licenses[];
 static volatile Config settings = {STAMP};
 static Release r;
 
-static char tmp[1024];
+static char tmp[1024], native_path[1100];
 int jobs;
 // A signal can reach any thread. Only the main thread cleans up, once the
 // transfer and extraction workers have stopped using the mapped archive.
@@ -75,12 +76,28 @@ bool parallel(void *(*fn)(void *), int n) {
 static int fd = -1;
 static unsigned char *buf = MAP_FAILED;
 static size_t mapped;
+static bool remove_native(void) {
+  // A failed detach can leave a live filesystem under tmp. Never recurse.
+  char cancel[1120];
+  snprintf(cancel, sizeof cancel, "%s.cancel", native_path);
+  bool ok = !unlink(cancel) || errno == ENOENT;
+  if (unlink(native_path) && errno != ENOENT)
+    ok = false;
+  if (rmdir(tmp))
+    ok = false;
+  if (!ok)
+    fprintf(stderr, "Native staging cleanup incomplete in %s\n", tmp);
+  *tmp = 0;
+  return ok;
+}
 static void cleanup(void) {
   if (buf != MAP_FAILED)
     munmap(buf, mapped);
   if (fd >= 0)
     close(fd);
-  if (*tmp)
+  if (*tmp && *native_path)
+    remove_native();
+  else if (*tmp)
     rmrf(tmp);
 }
 static bool avx2(void) {
@@ -119,6 +136,61 @@ static void verify(Asset *a, unsigned char *buf) {
   if (strcmp(hex, a->sha))
     failure("SHA-256 mismatch");
 }
+#ifdef REQUIRE_SIGNATURE
+static int handoff(Asset *asset, bool verify_only) {
+  if (munmap(buf, mapped))
+    failure("cannot release payload mapping");
+  buf = MAP_FAILED;
+  if (fsync(fd))
+    failure("cannot flush native payload");
+  int closed = close(fd);
+  fd = -1;
+  if (closed)
+    failure("cannot close native payload");
+  check_interrupt();
+  ui_finish(true);
+  fprintf(stderr, "SHA-256 verified. Checking native publisher.\n");
+  if (!verify_only)
+    fprintf(
+        stderr,
+        "After verification, use the native installer to finish or cancel.\n");
+  int status = native_run(asset, native_path, verify_only);
+  bool clean = remove_native();
+  check_interrupt();
+  if (status == 3) {
+    fprintf(stderr, "Native installation cancelled.\n");
+    return 130;
+  }
+  if (status == 1)
+    failure("native publisher verification failed");
+  report_phase(INSTALL_ERROR);
+  if (status == 4 || !clean)
+    failure("cannot complete native installer cleanup");
+  if (status < 0)
+    failure("cannot run the system verification helper");
+  if (status != 0 &&
+      (status != 5 || verify_only || strcmp(asset->format, "msi")))
+    failure("native installer failed");
+  if (verify_only)
+    fprintf(stderr, "Native publisher verified. No installer launched.\n");
+  else {
+    puts("Native installer handoff finished.");
+    if (status == 5)
+      puts("Windows Installer reported a restart is required or in progress.");
+    report_phase(SUCCESS);
+  }
+  return 0;
+}
+#endif
+
+static bool absolute_temp(const char *s) {
+  if (!IsWindows())
+    return *s == '/';
+  return (s[0] == '/' && isalpha((unsigned char)s[1]) && s[2] == '/') ||
+         (isalpha((unsigned char)s[0]) && s[1] == ':' &&
+          (s[2] == '/' || s[2] == '\\'));
+}
+
 static int number(char *s) {
   char *end;
   long n = strtol(s, &end, 10);
@@ -168,7 +240,7 @@ int main(int argc, char **argv) {
     VERIFY_ONLY
   } mode = INSTALL_MODE;
   bool allow_reports = false, no_reports = false;
-  bool require_sandbox = false;
+  bool require_sandbox = false, allow_native = false;
   bool selected = false, json = false, no_proxy = false;
   const char *variant = "default", *prefix = NULL, *archive = NULL,
              *proxy = NULL;
@@ -213,6 +285,8 @@ int main(int argc, char **argv) {
       no_reports = true;
     else if (!strcmp(arg, "--interactive"))
       plan.interactive = true;
+    else if (!strcmp(arg, "--allow-native"))
+      allow_native = true;
     else if (!strcmp(arg, "--require-sandbox"))
       require_sandbox = true;
     else if (!strcmp(arg, "--require-attestation"))
@@ -346,6 +420,19 @@ int main(int argc, char **argv) {
   }
   if (!best)
     die("unsupported host or variant (see --help)");
+  bool native = native_asset(best);
+  if (allow_native && !native)
+    die("--allow-native requires a native distribution");
+  if (native) {
+    if (!app->signed_stage)
+      die("native installers require a signed descriptor");
+    if (prefix || plan.integration.add_path || plan.integration.reg ||
+        plan.integration.shell || mode == FILES || mbps)
+      die("ZIP options do not apply to native installers (see --help)");
+    if (mode == INSTALL_MODE && !allow_native)
+      die("review --plan first, then use --allow-native to open the graphical "
+          "installer");
+  }
   app->asset = best;
   app->jobs = jobs;
   app->preview = mode == PREVIEW;
@@ -360,16 +447,37 @@ int main(int argc, char **argv) {
   bool animated = false;
   struct stat st;
   char dest[901];
-  if (readonly) {
+  if (mode == INSTALL_MODE && (plan.report_success || plan.report_failure))
+    fprintf(stderr,
+            "Install reporting to %s includes result, version, OS and timings. "
+            "Disable with --no-telemetry or INSTALLER_TELEMETRY=0.\n",
+            r.endpoint);
+  if (native && (mode == PLAN || mode == INSTALL_MODE)) {
+    if (mode == PLAN) {
+      describe(&plan, json);
+      return 0;
+    }
+    if (plan.interactive) {
+      if (!questions(&plan))
+        return 0;
+    } else
+      describe(&plan, false);
+    report_begin(&plan);
+  }
+  if (readonly || native) {
     watch_interrupts();
     const char *base = getenv("TMPDIR");
     if (!base || !*base)
       base = IsWindows() ? getenv("TEMP") : "/tmp";
-    if (!base || !*base ||
+    if (!base || !*base || (native && !absolute_temp(base)) ||
         snprintf(tmp, sizeof tmp, "%s/install-XXXXXX", base) >= sizeof tmp ||
         !mkdtemp(tmp))
       die("cannot create private verification directory");
-    app->plain = true;
+    if (native)
+      snprintf(native_path, sizeof native_path, "%s/payload.%s", tmp,
+               best->format);
+    if (readonly)
+      app->plain = true;
     ui_start(*app);
   } else {
     if (!prefix) {
@@ -388,12 +496,6 @@ int main(int argc, char **argv) {
       if (*p < 32 || *p == 127)
         die("control character in prefix");
     plan.prefix = prefix;
-    if (mode != PLAN && (plan.report_success || plan.report_failure))
-      fprintf(
-          stderr,
-          "Install reporting to %s includes result, version, OS and timings. "
-          "Disable with --no-telemetry or INSTALLER_TELEMETRY=0.\n",
-          r.endpoint);
     if (plan.interactive) {
       if (!questions(&plan))
         return 0;
@@ -424,7 +526,10 @@ int main(int argc, char **argv) {
   atexit(cleanup);
   check_interrupt();
   char path[1100], root[1100];
-  snprintf(path, sizeof path, "%s/payload", tmp);
+  if (native)
+    strcpy(path, native_path);
+  else
+    snprintf(path, sizeof path, "%s/payload", tmp);
   snprintf(root, sizeof root, "%s/tree", tmp);
   fd = open(path, O_RDWR | O_CREAT | O_EXCL, 0600);
   if (fd < 0 || ftruncate(fd, best->size))
@@ -460,6 +565,10 @@ int main(int argc, char **argv) {
     failure("download failed");
   report_phase(VERIFY_ERROR);
   verify(best, buf);
+#ifdef REQUIRE_SIGNATURE
+  if (native)
+    return handoff(best, readonly);
+#endif
   if (readonly) {
     if (!unpack(buf, best->size, NULL, best, mode == FILES))
       failure("invalid archive or inventory mismatch");

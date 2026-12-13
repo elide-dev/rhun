@@ -25,6 +25,16 @@
     code=$?
     trap - 0
     trap '' HUP INT TERM
+    # A native installer can still have a read-only disk image open.
+    if [ -n "$work" ]; then
+      for stage in "$work"/install-*; do
+        if [ -d "$stage" ]; then
+          rm -f -- "$work/installer.exe"
+          echo "Close the installer and eject any image before removing $work" >&2
+          exit 1
+        fi
+      done
+    fi
     if [ -n "$work" ] && ! rm -rf -- "$work"; then
       echo 'Could not remove the temporary installer.' >&2
       if [ "$code" -eq 0 ]; then code=1; fi

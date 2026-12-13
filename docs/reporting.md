@@ -4,7 +4,7 @@
 
 ## Configure a release
 
-Add one line after the product header and before the ZIP rows. The sink must be a fixed HTTPS OTLP/HTTP logs URL ending in `/v1/logs`. The optional last field is a **public** PostHog project token. Replace the placeholder with your own project token. Keep personal keys, secrets and private ingestion credentials out of the descriptor, which anyone can extract from the executable.
+Add one line after the product header and before the distribution rows. The sink must be a fixed HTTPS OTLP/HTTP logs URL ending in `/v1/logs`. The optional last field is a **public** PostHog project token. Replace the placeholder with your own project token. Keep personal keys, secrets and private ingestion credentials out of the descriptor, which anyone can extract from the executable.
 
 ```text
 telemetry opt-in https://us.i.posthog.com/i/v1/logs phc_YOUR_PUBLIC_PROJECT_TOKEN
@@ -57,3 +57,7 @@ The payload excludes hostnames, usernames, paths, URLs, raw errors, command line
 On eligible installs a parent process monitors the install worker. If the worker dies from a recognized fatal signal the parent can ask for consent and report a coarse crash category. No networking or prompting happens inside the faulting signal handler. Reports are best-effort. Startup failures, unsupported process supervision, forced kills or loss of both processes can prevent them. A two-second HTTP timeout, no redirects, TLS 1.3 certificate checks and no retries limit exporter work. Synchronous DNS lookup may outlast the HTTP timeout. A reporting failure does not change the install exit status.
 
 Run `python3 tests/telemetry.py` for local TLS, privacy and consent tests. Run `python3 tests/crash.py` for fatal-signal handling in an isolated Linux container with a mock transport and core dumps disabled.
+
+## Graphical installers
+
+[Native installations](guide.md#native-installers) follow the same consent rules. The event body is `handoff.success` or `handoff.failure` and the corresponding attributes are `handoff.success` and `handoff.duration_ms`. The result describes the handoff only. Closing a GUI cannot establish the installed version. Recognized cancellations skip reporting. The native installer may have its own privacy settings.

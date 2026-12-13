@@ -40,6 +40,13 @@ static void row(Page *p, const char *key, const char *detail) {
 
 void help(Presentation app) {
   const Release *r = app.release;
+  bool native = false, zip = false;
+  for (unsigned i = 0; i < r->count; i++) {
+    if (native_asset(&r->assets[i]))
+      native = true;
+    else
+      zip = true;
+  }
   Page page = {.skin = choose_skin(app)}, *p = &page;
   if (!app.plain)
     p->term = terminal_detect(2);
@@ -57,7 +64,11 @@ void help(Presentation app) {
     puts(p->term.colors ? "\033[0m" : "");
   }
   row(p, "Usage", "installer [variant] [options]");
-  row(p, "Default", "Install into a new directory under your home.");
+  if (zip)
+    row(p, "ZIP default", "Install into a new directory under your home.");
+  if (native)
+    row(p, "Native installers",
+        "Require explicit approval. Review --plan first.");
   row(p, "Inspect", "");
   row(p, "-h, --help", "Show this guide.");
   row(p, "--version", "Show product and version.");
@@ -65,8 +76,11 @@ void help(Presentation app) {
   row(p, "--plan, --dry-run", "Show the selection and changes offline.");
   row(p, "--require-sandbox", "Require Landlock and seccomp for a Linux plan.");
   row(p, "--plan --json", "Write a machine-readable plan to stdout.");
-  row(p, "--verify-only", "Fetch and check the ZIP without installing.");
-  row(p, "--list-files", "Verify the ZIP and list type, bytes and path.");
+  row(p, "--verify-only",
+      native ? "Verify payload and any native publisher without launching."
+             : "Fetch and check the ZIP without installing.");
+  if (zip)
+    row(p, "--list-files", "Verify the ZIP and list type, bytes and path.");
   row(p, "--licenses", "Print embedded dependency licenses.");
   row(p, "Release variants", "");
   for (unsigned i = 0; i < r->count; i++) {
@@ -83,17 +97,25 @@ void help(Presentation app) {
     }
   }
   row(p, "Install", "");
-  row(p, "--prefix DIR", "Use a new directory. Existing paths are refused.");
-  row(p, "--archive ZIP", "Use a local ZIP with the expected SHA-256.");
+  if (native)
+    row(p, "--allow-native",
+        "Open the verified GUI. Admin approval may follow.");
+  row(p, "--archive FILE", "Use a local copy with the expected SHA-256.");
   row(p, "--require-attestation", "Require signed stage and upstream proof.");
   if (r->interactive)
     row(p, "--interactive", "Review choices and confirm in a human terminal.");
-  row(p, "--add-path", "Append bin to your user PATH.");
-  row(p, "--shell SHELL", "With --add-path on Unix: bash, zsh, fish or sh.");
-  row(p, "--register", "Register App Paths for this Windows user.");
+  if (zip) {
+    if (native)
+      row(p, "ZIP installs", "");
+    row(p, "--prefix DIR", "Use a new directory. Existing paths are refused.");
+    row(p, "--add-path", "Append bin to your user PATH.");
+    row(p, "--shell SHELL", "With --add-path on Unix: bash, zsh, fish or sh.");
+    row(p, "--register", "Register App Paths for this Windows user.");
+  }
   row(p, "Network  /  TLS 1.3", "");
   row(p, "--jobs N", "Use 1 to 16 workers for transfers and extraction.");
-  row(p, "--mbps N", "Choose ZIP encoding for this link speed in Mb/s.");
+  if (zip)
+    row(p, "--mbps N", "Choose ZIP encoding for this link speed in Mb/s.");
   row(p, "--proxy URL", "Override environment routing with HTTP or HTTPS.");
   row(p, "--no-proxy", "Ignore HTTPS_PROXY, ALL_PROXY and NO_PROXY.");
   if (*r->endpoint) {
@@ -111,8 +133,13 @@ void help(Presentation app) {
   row(p, "--skin NAME", "Choose aurora, ember or tide.");
   row(p, "--plain", "Disable color, animation and native surfaces.");
   row(p, "Examples", "");
-  row(p, "installer --plan", "Review destination, inventory and trust.");
-  row(p, "installer --list-files", "Read the ZIP inventory before installing.");
+  row(p, "installer --plan", "Review the proposed action and trust checks.");
+  if (native)
+    row(p, "installer --verify-only",
+        "Check the selected file before opening it.");
+  if (zip)
+    row(p, "installer --list-files",
+        "Read the ZIP inventory before installing.");
   if (p->native)
     tern_end_help();
 }
@@ -148,9 +175,10 @@ void describe(const Plan *plan, bool json) {
   const Release *r = p->release;
   const Asset *a = p->asset;
   const Integration *i = &plan->integration;
+  bool native = native_asset(a);
   const char *route = plan->archive ? "Offline archive" : transport_policy();
   if (json) {
-    if (!isutf8(plan->prefix, strlen(plan->prefix)) ||
+    if ((plan->prefix && !isutf8(plan->prefix, strlen(plan->prefix))) ||
         !isutf8(i->summary, strlen(i->summary)) ||
         (plan->archive && !isutf8(plan->archive, strlen(plan->archive))))
       die("JSON plans require UTF-8 paths");
@@ -178,7 +206,19 @@ void describe(const Plan *plan, bool json) {
     string(route);
     printf(",\"add_path\":%s,\"register\":%s,\"integration\":",
            boolean(i->add_path), boolean(i->reg));
-    string(i->summary);
+    string(native ? NULL : i->summary);
+    if (native) {
+      printf(",\"native\":{\"action\":");
+      string(native_action(a));
+      printf(",\"publisher_type\":");
+      string(publisher_type(a));
+      printf(",\"publisher\":");
+      string(a->publisher);
+      printf(",\"member\":");
+      string(*a->member ? a->member : NULL);
+      printf(",\"requires_flag\":\"--allow-native\",\"may_request_elevation\":"
+             "true}");
+    }
     printf(",\"telemetry\":");
     if (!*r->endpoint)
       printf("null");
@@ -208,7 +248,7 @@ void describe(const Plan *plan, bool json) {
          a->arch, a->cpu, a->flavor, a->format, p->jobs);
   printf("%s\n%llu bytes | SHA-256 %s\n", a->url, a->size, a->sha);
   if (plan->archive)
-    printf("Local ZIP: %s\n", plan->archive);
+    printf("Local %s: %s\n", native ? a->format : "ZIP", plan->archive);
   else
     printf("TLS 1.3 | %s\n", route);
   if (plan->sandbox)
@@ -220,7 +260,15 @@ void describe(const Plan *plan, bool json) {
            p->signed_stage ? "" : " (untrusted keys)");
   else
     puts("Upstream provenance: absent");
-  if (a->entries)
+  if (native) {
+    printf("Required %s: %s\n", publisher_type(a), a->publisher);
+    printf("Native handoff: %s\n", native_action(a));
+    if (*a->member)
+      printf("Installer in image: %s\n", a->member);
+    puts("Requires --allow-native. The graphical installer chooses the "
+         "destination"
+         " and may request administrator approval.");
+  } else if (a->entries)
     printf("Contents: %u entries, %llu bytes expanded\nTop level: %s\n",
            a->entries, a->expanded, a->roots);
   else
@@ -230,6 +278,7 @@ void describe(const Plan *plan, bool json) {
            r->opt_out ? "opt-out" : "opt-in",
            plan->report_success ? "send" : "off", failure_policy(plan),
            r->endpoint);
-  printf("Destination: %s\n%s\n", plan->prefix, i->summary);
+  if (!native)
+    printf("Destination: %s\n%s\n", plan->prefix, i->summary);
   fflush(stdout);
 }

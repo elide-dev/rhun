@@ -150,7 +150,8 @@ void ui_finish(bool success) {
 // No network, payload, or install path is touched by the preview.
 void ui_preview(size_t bytes) {
   const int steps[] = {65, 0, 19, 37, 6};
-  for (Phase p = DOWNLOAD; p <= INSTALL; p++) {
+  Phase end = native_asset(frame.app.asset) ? VERIFY : INSTALL;
+  for (Phase p = DOWNLOAD; p <= end; p++) {
     if (!steps[p])
       continue;
     size_t total = p == EXTRACT ? 1882 : p == INSTALL ? 1 : bytes;
@@ -162,5 +163,7 @@ void ui_preview(size_t bytes) {
       }
   }
   ui_finish(true);
+  if (end == VERIFY)
+    puts("Preview | Check native publisher and open graphical installer");
   puts("Preview complete. No files installed.");
 }

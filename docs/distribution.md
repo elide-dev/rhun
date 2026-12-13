@@ -1,6 +1,6 @@
 # Publish a versioned installer
 
-Run the builder in your release job. The distribution consists of two optional launch scripts, one product installer and the ZIPs for the supported platforms. The end user needs none of the release tools.
+Run the builder in your release job. The distribution consists of two optional launch scripts, one product installer and the release files for the supported platforms. The end user needs none of the release tools.
 
 ## Object layout
 
@@ -44,7 +44,7 @@ mkdir build/dist/assets
 cp build/assets/1.7.0-rc.1/elide.*.zip build/dist/assets/
 ```
 
-`--cdn` maps each ZIP to `BASE/PREFIX/assets/ORIGINAL_FILENAME` before signing. It preserves the upstream proof and rechecks its bindings. Keep the original ZIP names, lengths and bytes. Skip this step to leave assets hosted at their original HTTPS URLs. The Rust packager can also take the final assets directory directly as `--base-url`.
+`--cdn` maps each distribution to `BASE/PREFIX/assets/ORIGINAL_FILENAME` before signing. It preserves the upstream proof and rechecks its bindings. Keep the original file names, lengths and bytes. [Native distributions](guide.md#native-installers) use the same layout and retain their publisher lines. Serve those assets with a matching media type or `application/octet-stream`. Skip this step to leave assets hosted at their original HTTPS URLs. The Rust packager can also take the final assets directory directly as `--base-url`.
 
 `--bootstrap` requires a matching builder and a new output directory. It validates the installer structure and stage, copies the input bytes as `installer.exe`, and embeds that file's URL and SHA-256 into both scripts. The separate `--verify` step pins your independently trusted publisher key. An unsigned development installer is also accepted for local testing. Discard any partial staging output on failure.
 
@@ -82,7 +82,7 @@ $script = (Invoke-WebRequest -Uri $url -SslProtocol Tls13).Content
 pwsh -NoProfile -Command { param($source) & ([scriptblock]::Create($source)) --plan } -args $script
 ```
 
-The launcher downloads to a private temporary directory, compares the entire executable with the pinned digest, invokes it with the user's options, then removes temporary files. A plan still fetches the installer itself. It skips the product ZIP. The executable checks its own signed release envelope and selects the correct ZIP. A forced kill, crash or power loss can leave temporary files behind.
+The launcher downloads to a private temporary directory, compares the entire executable with the pinned digest, invokes it with the user's options, then removes temporary files. A plan still fetches the installer itself. It skips the product download. The executable checks its own signed release envelope and selects the correct distribution. A forced kill, crash or power loss can leave temporary files behind.
 
 When distributing the binary directly, remind macOS and Linux users to run `chmod +x installer.exe` after authenticating it. Both generated launchers already set the necessary permissions.
 
@@ -91,7 +91,8 @@ When distributing the binary directly, remind macOS and Linux users to run `chmo
 | Invocation | Files and settings kept on the user's machine |
 | --- | --- |
 | Piped plan, cancelled prompt or failed integrity check | None |
-| Default install through a launcher | The files and directories in the selected ZIP under the destination |
+| Native handoff with `--allow-native` | The files and settings managed by the graphical installer |
+| ZIP install through a launcher | The files and directories in the selected ZIP under the destination |
 | Directly downloaded installer | The same result, plus the installer the user saved |
 | Explicit integration or guided cleanup | The planned shell profile entry, registry values, cleanup receipt or selected backup |
 
