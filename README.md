@@ -2,7 +2,11 @@
 
 **Ship one installer for your release ZIPs.** Give Rhun a list of platforms, URLs and SHA-256 digests. It builds a single [Cosmopolitan](https://github.com/jart/cosmopolitan/releases/tag/5.0.0) executable that picks the right archive, downloads it in parallel, verifies it and installs it into a new directory.
 
-The same file runs on Linux, macOS and Windows. HTTPS, ZIP extraction and signature verification are built in. Rhun runs no post-install scripts. Guided setup, PATH integration and Windows registration are opt-in.
+**Rhun is a release tool.** Run it in a temporary workspace, publish your product installer and discard the builder. Your users see your product name and version. They never install Rhun. The same executable runs on Linux, macOS and Windows, either directly or through [generated curl and PowerShell launchers](docs/distribution.md).
+
+HTTPS, ZIP extraction and signature checks are built in. A normal install leaves only the software tree. PATH integration, Windows registration, guided setup and [installation reports](docs/reporting.md) are optional. No background service, post-install script or updater runs.
+
+The launchers clean up their temporary executable on exit. A copy you download yourself stays where you saved it. Neither route creates a Rhun directory, a loader cache or a settings file in your home directory.
 
 ![Signed Elide installer with a violet, blue and mint progress bar on macOS arm64](docs/elide-install.png)
 
@@ -22,7 +26,7 @@ mise install
 mise run build
 ```
 
-The source build needs mise, make, curl, tar with xz and bzip2 support, and shasum. It downloads Cosmocc 5.0.0 and the pinned Elide development CLI. The [bootstrap script](scripts/deps.sh) verifies the Mbed TLS, curl and CA bundle downloads before building. Once you have `build/rhun.exe`, you can package new releases without recompiling C.
+The source build needs Python 3.11+, mise, make, curl, tar with xz and bzip2 support, and shasum. It downloads Cosmocc 5.0.0 and the pinned Elide development CLI. The [bootstrap script](scripts/deps.sh) verifies the Mbed TLS, curl and CA bundle downloads before building. Once you have `build/rhun.exe`, you can package new releases without recompiling C.
 
 ### Build your first installer
 
@@ -70,6 +74,41 @@ sh ./try-elide.exe --help
 sh ./try-elide.exe --plan
 ```
 
+### Choose a build integration
+
+The developer can discard the builder and its checkout once the release has been signed, verified and staged. Keep the reviewed build inputs or an authenticated builder digest in your release records so you can reproduce verification.
+
+| Build environment | How it fits |
+| --- | --- |
+| [Cargo](cargo-rhun/README.md) | Run `cargo rhun` from a temporary checkout. Package a binary target or combine prebuilt binaries from several Rust target triples. |
+| [GitHub Actions](.github/ACTION.md) | Supply a trusted builder and descriptor to the composite action. It returns a file path and SHA-256. Signing stays in a separate step. |
+| [Bazel](bazel/README.md) | Load `rhun_installer`, `rhun_prepare`, `rhun_seal` and `rhun_verify` in a Bzlmod workspace. |
+| [TUF](integrations/tuf/README.md) | Use `tough` to verify a frozen staging directory against signed targets and an independent root before publishing. |
+| [Docker](docs/docker.md) | Try a signed installation in disposable containers. Run the installed command offline with a read-only installation. |
+
+### Generate launch scripts
+
+The [distribution guide](docs/distribution.md) walks through building and signing for S3 and a CDN. Here is a local example using the verified Elide ZIP names and an **unsigned development build**. Both commands accept the same CDN base and prefix. Replace the sample domain before publishing.
+
+```sh
+base=https://downloads.example.org
+prefix=products/elide/1.7.0-rc.1
+stage=$(mktemp -d)
+sh build/rhun.exe --cdn "$base" "$prefix" examples/elide.rhun "$stage/release.rhun"
+sh build/rhun.exe "$stage/release.rhun" "$stage/elide-install.exe"
+sh build/rhun.exe --bootstrap "$base" "$prefix" "$stage/elide-install.exe" "$stage/dist"
+```
+
+Under the versioned prefix, serve `install.sh`, `install.ps1`, `installer.exe` and `assets/<each original ZIP name>`. Omit the `--cdn` step and build from the original descriptor to keep downloading ZIPs from GitHub. The public launch scripts point to the final installer and check its digest before running it. Generate them **after** signing the production installer.
+
+A user who trusts the script source can request an offline plan from Bash or Zsh with a TLS 1.3 capable curl. The launcher downloads the installer. The plan itself fetches no software archive.
+
+```sh
+(set -o pipefail && curl -qfsSL --proto '=https' --tlsv1.3 https://downloads.example.org/products/elide/1.7.0-rc.1/install.sh | sh -s -- --plan)
+```
+
+Remove `--plan` to install. For Windows, distribute the native executable directly or use the [PowerShell launcher](docs/distribution.md#end-user-commands). The temporary scripts need no copy of the builder. An attacker who replaces the first script can replace its expected hash too. Authenticate your distribution channel, and provide an independent digest or authenticated executable to users with stronger trust requirements.
+
 ### Read a descriptor
 
 The first line sets the product name, release version and ANSI color index, with an optional skin and palette. Each distribution row describes one ZIP. This is the Linux arm64 row from the working Elide example.
@@ -105,6 +144,8 @@ sh build/elide-install.exe --plan --json
 
 **No download is needed for these commands.** The plan includes the selected build, SHA-256, transfer policy, signature status, source commit, destination and any requested profile or registry changes. It shows the inventory when the publisher supplied one. A JSON plan goes to stdout and diagnostics go to stderr. The default installation makes no changes to PATH or the registry.
 
+On Linux, `--plan` and `--dry-run` apply Landlock and a seccomp filter through Cosmo pledge where available. Check the `sandbox` field for the active protection, or use `--plan --require-sandbox` to fail unless both are enforced. The [sandbox guide](docs/sandbox.md) covers fallback behavior and limitations. Inspection and preview commands never send reports.
+
 For a file-by-file review, use a cached ZIP or omit `--archive` to fetch the selected distribution. Both commands use temporary storage and leave the install destination untouched.
 
 ```sh
@@ -123,7 +164,7 @@ Enable prompts **when building the installer** by placing `interactive on` and t
 interactive on
 question method How would you like to install Elide?
 question path Add Elide to your user PATH?
-question cleanup Archive a previous Rhun installation?
+question cleanup Archive a previous Elide installation?
 question confirm Install Elide with these settings?
 ```
 
@@ -131,16 +172,17 @@ question confirm Install Elide with these settings?
 
 *Captured on macOS with a disposable signing key and temporary home shown as `~`. Declining at the final prompt left the destination and shell profile untouched.*
 
-The user starts it with `sh ./elide-install.exe --interactive`. Omitting the flag always runs unattended. Omitting `interactive on` disables the feature even if the questions are present. A guided build must include a final `confirm` question. Each question has a fixed purpose and a printable ASCII label of at most 127 characters. Descriptors cannot supply executable commands.
+The user starts it with `sh ./elide-install.exe --interactive`. Omitting the flag skips installation questions. A separately configured failure report can still ask for consent in a supported terminal. Omitting `interactive on` disables the feature even if the questions are present. A guided build must include a final `confirm` question. Each question has a fixed purpose and a printable ASCII label of at most 127 characters. Descriptors cannot supply executable commands.
 
-Guided setup requires a shared, foreground terminal with line input, color support and at least 40 columns by 8 rows. Redirects, recognized agents and CI, plain mode and unsupported terminals make an explicit interactive request fail before any payload transfer or changes. The installer shows its plan and requires a final **yes**. Press Enter at confirmation, type `q` or send EOF to leave without installing. The Cosmopolitan shell bootstrap may cache its own `.ape-*` loader files under the home directory before Rhun starts, even for help or a cancelled run.
+Guided setup requires a shared, foreground terminal with line input, color support and at least 40 columns by 8 rows. Redirects, recognized agents and CI, plain mode and unsupported terminals make an explicit interactive request fail before any payload transfer or changes. The installer shows its plan and requires a final **yes**. Press Enter at confirmation, type `q` or send EOF to leave without installing. When a system APE loader is unavailable, the executable uses a private temporary loader and cleans it up on exit. On Apple Silicon the bundled loader requires the Xcode command line tools.
 
 | Question | Behavior |
 | --- | --- |
 | `method` | Offer Rhun's ZIP. For Elide's default destination, detected mise or apt-get can also show instructions and exit. Rhun never launches those programs. Their version and trust policy may differ. A local ZIP or `--require-attestation` suppresses these alternatives. |
 | `path` | Offer user PATH integration, defaulting to no. An explicit `--add-path` already selects it. |
-| `cleanup` | Report Elide launchers on PATH. At the default destination, offer to move one earlier guided installation with a matching `.rhun-install` receipt to a private `$HOME/.rhun-backup-*` directory. The move happens only after the new installation and requested integration succeed. Keep all by default. |
+| `cleanup` | Report Elide launchers on PATH. At the default destination, offer to move one earlier guided installation with a matching `.install-receipt` receipt to a private `$HOME/.Elide-backup-*` directory. The move happens only after the new installation and requested integration succeed. Keep all by default. |
 | `confirm` | Review the chosen settings and approve the installation. This question is required. |
+| `report` | Ask separately before sending a failure or crash report to a configured endpoint. The default answer is no. |
 
 Only a guided install with cleanup enabled at the default location writes the receipt. Rhun leaves unmanaged directories, package-manager installs and shell entries for earlier versions alone. To restore an archived install, move the original directory from its printed backup path back to its old location.
 
@@ -235,7 +277,7 @@ sh ./elide-install.exe --prefix "$HOME/elide-1.7.0-rc.1"
 & "$HOME\elide-1.7.0-rc.1\bin\elide.exe" --version
 ```
 
-For upgrades, install into a new versioned directory, check the new launcher, then switch your PATH or application pointer. Keep the previous directory until you are ready to remove it.
+This release flow covers initial installation. An existing destination is always refused.
 
 ### User PATH and Windows registration
 
@@ -262,7 +304,7 @@ On Unix, `--add-path` appends a quoted, repeat-safe entry for the installed `bin
 
 On Windows, `--add-path` updates the current user's `HKCU\Environment\Path`. Separately, `--register` creates a per-user [App Paths](https://learn.microsoft.com/en-us/windows/win32/shell/app-registration) entry for `bin\elide.exe` using the lowercase product name. Existing conflicting registrations are refused. Sign out and back in to refresh the Windows environment.
 
-Existing PATH entries stay first, so check which executable your shell resolves after an upgrade. Integration runs after the verified tree is in place. If it fails, Rhun returns an error and leaves the installed files and any completed integration steps in place.
+Existing PATH entries stay first, so check which executable your shell resolves after installation. Integration runs after the verified tree is in place. If it fails, Rhun returns an error and leaves the installed files and any completed integration steps in place.
 
 ### HTTPS and proxies
 
@@ -275,6 +317,16 @@ Rhun uses TLS 1.3 with certificate-chain and hostname verification against the e
 | `--no-proxy` | Connect directly and ignore proxy environment variables. |
 
 Proxy credentials are rejected on the command line. For authenticated proxies, use an HTTPS proxy through the environment. Plans report routing policy without printing proxy URLs or credentials. A plain HTTP proxy can see the CONNECT destination. Use an HTTPS proxy to protect the connection to the proxy itself.
+
+### Optional installation reports
+
+The [reporting guide](docs/reporting.md) documents both consent modes, the exact data fields and the network privacy limits. The Elide example leaves reporting disabled. To enable it for another product, add a directive before the first distribution and rebuild the installer.
+
+```text
+telemetry opt-in https://us.i.posthog.com/i/v1/logs phc_YOUR_PUBLIC_PROJECT_TOKEN
+```
+
+Use only a public project token or omit it for a compatible collector. For a human failure prompt, also define `interactive on`, `question confirm` and `question report`. The alternative `opt-out` policy enables success reports and unattended failure reports by default. Every build honors `--no-telemetry`, `INSTALLER_TELEMETRY=0` and `DO_NOT_TRACK=1`. The installer keeps no device ID, reporting history or persistent preference file. A receiving service can still see the connection's IP address.
 
 ## Test Elide in Docker
 
@@ -294,6 +346,14 @@ To try the guided flow from the same test build, open a human terminal and run t
 sh build/demo-signed/elide-install.exe --interactive --require-attestation
 ```
 
+To try the installed product without adding it to your host, run the [standalone Docker helper](docs/docker.md). This example uses the cached arm64 ZIP. Omit `-- elide --version` in a terminal to get a disposable shell.
+
+```sh
+python3 scripts/try.py build/demo-signed/elide-install.exe \
+  --archive build/assets/1.7.0-rc.1/elide.linux-arm64.zip \
+  --require-attestation -- elide --version
+```
+
 **Recorded result on Linux arm64**
 
 ```text
@@ -304,6 +364,7 @@ Installed Elide 1.7.0-rc.1+6468be8
 | Command | Result |
 | --- | --- |
 | `mise run test` | Offline packaging, signature, PTY, integration and local TLS/proxy tests after the source build |
+| `mise run integrations` | Exercise Cargo, GitHub Action modes, a Bazel consumer and the TUF release gate. See each integration guide for tool and cache requirements. |
 | `mise run verify` | Verify all five upstream ZIPs and compare the generated descriptor with the checked-in example |
 | `mise run candidate` | Run tests and verification, then build an **unsigned** candidate |
 | `mise run container` | Build a test-only signed installer under `build/demo-signed/` and exercise it in Docker |
@@ -322,6 +383,8 @@ For a new version, independently review the runtime commit and update `VERSION` 
 | --- | --- |
 | `--preview` · `--skin NAME` · `--plain` | Simulate progress, choose artwork or suppress styling |
 | `--plan` · `--dry-run` | Review the selection, inventory, trust and destination offline. Add `--json` for automation |
+| `--require-sandbox` | Require both Linux protections for `--plan` or `--dry-run` |
+| `--telemetry` · `--no-telemetry` | Enable reporting to the configured endpoint or veto all reports and reporting questions |
 | `--list` · `--version` | Show every target and variant or print product and release |
 | `--list-files` · `--verify-only` | Verify the selected ZIP without installing. The first also emits the file list |
 | `--interactive` | Ask the questions enabled by the release in a supported human terminal |
@@ -338,6 +401,6 @@ For a new version, independently review the runtime commit and update `VERSION` 
 
 **Selection.** Rhun checks the host OS, architecture and usable AVX2 support. An eligible AVX2 row wins over the baseline for the chosen variant. If both formats are available, Rhun samples up to 1 MiB to estimate transfer and decode time. Local archives, guided installation, previews and `--plan` assume 100 Mbps unless overridden, so their selection can differ from a live run.
 
-**Transfer and extraction.** Large downloads use HTTPS byte ranges. A failed range batch retries as one GET. Rhun verifies the full SHA-256 before extracting, inflates independent ZIP entries concurrently, checks CRCs, creates relative links last and renames the staged tree into place. A single Deflate stream uses one worker. Reserve space for the archive and expanded tree. An interruption can leave a sibling staging directory.
+**Transfer and extraction.** Large downloads use HTTPS byte ranges. A failed range batch retries as one GET. Rhun verifies the full SHA-256 before extracting, inflates independent ZIP entries concurrently, checks CRCs, creates relative links last and renames the staged tree into place. A single Deflate stream uses one worker. Reserve space for the archive and expanded tree. On macOS and Linux, Ctrl-C during transfer, verification or extraction stops the workers and removes staging files. A forced kill, crash or power loss can leave temporary files behind.
 
 **Archive limits.** Use classic ZIP below 4 GiB, at most 30,000 entries and at most 8 GiB expanded. Use simple ASCII paths without traversal components or Windows device names. Archive comments, Windows symlinks, ZIP64, xz and zstd are unsupported. See [the extractor](src/unpack.c) for the exact path and link checks.

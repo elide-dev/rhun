@@ -66,11 +66,13 @@ aws s3 cp build/dist/install.ps1 "$destination/install.ps1" --content-type text/
 
 The scripts require a trusted source. An attacker who can replace the first script can change the digest inside it. Distribute an independently authenticated script or executable when the CDN alone is insufficient as the trust anchor. Neither launcher needs the Rhun builder, GPG or a package manager.
 
-With a TLS 1.3 capable curl and `sha256sum`, `shasum` or `openssl`, preview the plan on macOS or Linux. Remove `--plan` to install. Use `--interactive` to request a guided installation if the product enables it.
+With a TLS 1.3 capable curl and `sha256sum`, `shasum` or `openssl`, preview the plan on macOS or Linux. Run this command in Bash or Zsh. The subshell enables `pipefail` so a failed script download returns a failure status without changing the calling shell's settings. Remove `--plan` to install. Use `--interactive` to request a guided installation if the product enables it.
 
 ```sh
-curl -qfsSL --proto '=https' --tlsv1.3 https://downloads.example.org/products/elide/1.7.0-rc.1/install.sh | sh -s -- --plan
+(set -o pipefail && curl -qfsSL --proto '=https' --tlsv1.3 https://downloads.example.org/products/elide/1.7.0-rc.1/install.sh | sh -s -- --plan)
 ```
+
+Some macOS system curl builds reject `--tlsv1.3`. Use an authenticated copy of the product installer directly, or put a compatible curl on PATH for **both** downloads. For example, with Homebrew curl already available, put `export PATH="$(brew --prefix curl)/bin:$PATH"` inside the subshell before `set -o pipefail`. Keep TLS verification enabled.
 
 In PowerShell 7.4 or newer on a TLS 1.3 capable platform, use a child PowerShell process so the launcher's exit code reaches the calling shell. Windows users can also run the native `installer.exe` directly.
 
@@ -80,4 +82,19 @@ $script = (Invoke-WebRequest -Uri $url -SslProtocol Tls13).Content
 pwsh -NoProfile -Command { param($source) & ([scriptblock]::Create($source)) --plan } -args $script
 ```
 
-The launcher downloads to private scratch, compares the entire executable with the pinned digest, invokes it with the user's options, then removes temporary files. A plan still fetches the installer itself. It skips the product ZIP. The executable checks its own signed release envelope and selects the correct ZIP. Interruption by a forced kill or power loss can leave temporary files behind. No persistent installer service, updater or user preference store is installed.
+The launcher downloads to a private temporary directory, compares the entire executable with the pinned digest, invokes it with the user's options, then removes temporary files. A plan still fetches the installer itself. It skips the product ZIP. The executable checks its own signed release envelope and selects the correct ZIP. A forced kill, crash or power loss can leave temporary files behind.
+
+## What stays on disk
+
+| Invocation | Files and settings kept on the user's machine |
+| --- | --- |
+| Piped plan, cancelled prompt or failed integrity check | None |
+| Default install through a launcher | The files and directories in the selected ZIP under the destination |
+| Directly downloaded installer | The same result, plus the installer the user saved |
+| Explicit integration or guided cleanup | The planned shell profile entry, registry values, cleanup receipt or selected backup |
+
+The builder and its signing tools stay in the release job. A default install needs no configuration directory, cached loader, log, preference store, service or updater. If an integration step fails after the software tree has been published, the installer keeps that tree and reports the error.
+
+## Check a complete launch locally
+
+After `mise run container`, run `python3 tests/launch.py` on a macOS or Linux host covered by the Elide descriptor. The [test](../tests/launch.py) needs Bash, a TLS 1.3 capable curl on PATH and enough space for the host's ZIP and expanded tree. It serves the generated script and test-signed installer over loopback HTTPS with a disposable CA. The script runs twice, first for a plan and then for an installation from the verified local ZIP. The test checks that the temporary home is empty after planning and contains exactly the selected software tree after installation.
