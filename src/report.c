@@ -157,8 +157,19 @@ void report_begin(const Plan *p) {
   if (!p->report_success && !p->report_failure && !p->ask_failure)
     return;
   int fds[2];
+#ifdef RHUN_MACOS
+  if (pipe(fds))
+    return;
+  if (fcntl(fds[0], F_SETFD, FD_CLOEXEC) ||
+      fcntl(fds[1], F_SETFD, FD_CLOEXEC)) {
+    close(fds[0]);
+    close(fds[1]);
+    return;
+  }
+#else
   if (pipe2(fds, O_CLOEXEC))
     return;
+#endif
   fflush(NULL);
   signal(SIGPIPE, SIG_IGN);
   long long start = millis();
@@ -174,7 +185,7 @@ void report_begin(const Plan *p) {
     close(fds[0]);
     return;
   }
-  if (native_asset(p->app.asset)) {
+  if (IsXnu() || native_asset(p->app.asset)) {
     worker = child;
     struct sigaction sa = {.sa_handler = forward};
     sigemptyset(&sa.sa_mask);

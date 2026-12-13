@@ -1,4 +1,5 @@
 #include "terminal.h"
+#include <cosmo.h>
 #include <stdlib.h>
 #include <string.h>
 #include <termios.h>

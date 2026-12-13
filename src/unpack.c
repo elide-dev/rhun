@@ -1,6 +1,10 @@
 #include "work.h"
 #include <libc/zip.h>
+#ifdef RHUN_MACOS
+#include <zlib.h>
+#else
 #include <third_party/zlib/zlib.h>
+#endif
 
 typedef struct {
   char path[1024];
@@ -245,7 +249,12 @@ bool unpack(unsigned char *z, size_t len, const char *root, const Asset *asset,
     char *slash = strrchr(e->path, '/');
     if (!dir)
       *slash = 0;
+#ifdef RHUN_MACOS
+    int error = mkpath_np(e->path, 0700);
+    if (interrupted || (error && error != EEXIST))
+#else
     if (interrupted || (makedirs(e->path, 0700) && errno != EEXIST))
+#endif
       return false;
     if (!dir)
       *slash = '/';

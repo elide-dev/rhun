@@ -4,11 +4,13 @@
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
+#ifndef RHUN_MACOS
 #include <libc/nt/enum/keyaccess.h>
 #include <libc/nt/enum/regtype.h>
 #include <libc/nt/errors.h>
 #include <libc/nt/registry.h>
 #include <libc/x/x.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,10 +19,12 @@
 #include <unistd.h>
 #include <wctype.h>
 
+#ifndef RHUN_MACOS
 // Cosmocc 5.0.0's libc/nt/files.h pulls in two definitions of
 // NtSidIdentifierAuthority. Use the declaration of its thunk directly.
 uint32_t GetFullPathName(const char16_t *, uint32_t, char16_t *, char16_t **);
 
+#endif
 static bool error(const char *why) {
   fprintf(stderr, "installer: %s\n", why);
   return false;
@@ -195,6 +199,7 @@ static bool profile(Integration const *o, bool apply) {
   return true;
 }
 
+#ifndef RHUN_MACOS
 #define APP_PATHS "Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\"
 static bool windows_plan(Integration *o, const char *prefix,
                          const char *product) {
@@ -353,6 +358,8 @@ static bool registry(const Integration *o, bool apply) {
   return true;
 }
 
+#endif
+
 bool integration_plan(Integration *o, const char *prefix, const char *product) {
   if (o->shell && !o->add_path)
     return error("--shell requires --add-path");
@@ -360,8 +367,10 @@ bool integration_plan(Integration *o, const char *prefix, const char *product) {
     strcpy(o->summary, "No PATH or registry changes");
     return true;
   }
+#ifndef RHUN_MACOS
   if (IsWindows())
     return windows_plan(o, prefix, product) && registry(o, false);
+#endif
   if (o->reg)
     return error("--register requires Windows");
   return profile_plan(o, prefix) && profile(o, false);
@@ -373,5 +382,9 @@ bool integration_apply(const Integration *o) {
   struct stat st;
   if (lstat(o->bin, &st) || !S_ISDIR(st.st_mode))
     return error("integration requires a real bin directory in the package");
-  return IsWindows() ? registry(o, true) : profile(o, true);
+#ifndef RHUN_MACOS
+  if (IsWindows())
+    return registry(o, true);
+#endif
+  return profile(o, true);
 }

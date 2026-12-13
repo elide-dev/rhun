@@ -2,6 +2,7 @@
 // expansion, or publisher-supplied command line participates in dispatch.
 #include "work.h"
 #include <ctype.h>
+#ifndef RHUN_MACOS
 #include <libc/nt/accounting.h>
 #include <libc/nt/enum/processcreationflags.h>
 #include <libc/nt/enum/startf.h>
@@ -12,23 +13,30 @@
 #include <libc/proc/ntspawn.h>
 #include <libc/x/x.h>
 #include <net/http/escape.h>
+#endif
 #include <signal.h>
 #include <spawn.h>
 #include <sys/wait.h>
 
+#ifndef RHUN_MACOS
 asm(".pushsection .rodata\n"
     "mac_adapter:\n.incbin \"scripts/native/macos.sh\"\n.byte 0\n"
     "win_adapter:\n.incbin \"scripts/native/windows.ps1\"\n.byte 0\n"
     ".popsection");
-extern char mac_adapter[], win_adapter[];
+extern char win_adapter[];
+#endif
+extern char mac_adapter[];
 
 // Keep shell startup hooks, inherited interpreter options and third-party
 // module directories out of the trust check. Only copy named user settings.
 static void inherit(char **env, const char **names) {
   while (*names) {
     const char *value = getenv(*names);
-    if (value)
-      *env++ = xstrcat(*names, "=", value);
+    if (value) {
+      if (asprintf(env, "%s=%s", *names, value) < 0)
+        die("cannot prepare native environment");
+      env++;
+    }
     names++;
   }
   *env = NULL;
@@ -60,7 +68,7 @@ static int run_mac(char **argv, char **env) {
   }
 }
 
-#ifdef __x86_64__
+#if defined(__x86_64__) && !defined(RHUN_MACOS)
 // Give PowerShell its own console process group so Ctrl-C in the calling
 // console cannot abort the helper while it holds the payload lock. While
 // checking trust it honors the cancellation marker before either launch.
@@ -180,7 +188,7 @@ static int windows(Asset *a, char *path, const char *mode) {
 
 int native_run(Asset *a, char *path, bool verify_only) {
   char *mode = verify_only ? "verify" : "launch";
-#ifdef __x86_64__
+#if defined(__x86_64__) && !defined(RHUN_MACOS)
   if (IsWindows())
     return windows(a, path, mode);
 #endif

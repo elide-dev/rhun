@@ -71,6 +71,9 @@ void help(Presentation app) {
         "Require explicit approval. Review --plan first.");
   row(p, "Inspect", "");
   row(p, "-h, --help", "Show this guide.");
+#ifdef RHUN_MACOS
+  row(p, "--gui", "Open the graphical installer. Use this option alone.");
+#endif
   row(p, "--version", "Show product and version.");
   row(p, "--list", "List all builds for this release.");
   row(p, "--plan, --dry-run", "Show the selection and changes offline.");

@@ -5,17 +5,24 @@
 #include "transport.h"
 #include "work.h"
 #include <ctype.h>
+#ifdef RHUN_MACOS
+#include "macos/payload.h"
+#include <removefile.h>
+#else
 #include <libc/x/x.h>
+#endif
 #include <mbedtls/sha256.h>
 #include <poll.h>
 #include <signal.h>
 #include <sys/mman.h>
 #include <time.h>
 
+#ifndef RHUN_MACOS
 asm(".pushsection .rodata\nlicenses:\n.incbin \"build/curl-8.24.0/COPYING\"\n"
     ".incbin \"build/tls/LICENSE\"\n.byte 0\n.popsection");
-extern char licenses[];
 static volatile Config settings = {STAMP};
+#endif
+extern char licenses[];
 static Release r;
 
 static char tmp[1024], native_path[1100];
@@ -98,10 +105,16 @@ static void cleanup(void) {
   if (*tmp && *native_path)
     remove_native();
   else if (*tmp)
+#ifdef RHUN_MACOS
+    removefile(tmp, NULL, REMOVEFILE_RECURSIVE);
+#else
     rmrf(tmp);
+#endif
 }
 static bool avx2(void) {
-#ifdef __x86_64__
+#if defined(RHUN_MACOS) && defined(__x86_64__)
+  return __builtin_cpu_supports("avx2");
+#elif defined(__x86_64__)
   if (X86_HAVE(AVX2) && X86_HAVE(AVX) && X86_HAVE(OSXSAVE)) {
     unsigned lo, hi;
     asm volatile("xgetbv" : "=a"(lo), "=d"(hi) : "c"(0));
@@ -199,6 +212,9 @@ static int number(char *s) {
   return n;
 }
 int main(int argc, char **argv) {
+#ifdef RHUN_MACOS
+  macos_inspect(&r);
+#else
   Config cfg = settings;
   int self = open(GetProgramExecutableName(), O_RDONLY);
   struct stat info;
@@ -211,6 +227,7 @@ int main(int argc, char **argv) {
   inspect(image, info.st_size, &cfg, &r);
   munmap(image, info.st_size);
   close(self);
+#endif
 #ifdef REQUIRE_SIGNATURE
   fprintf(stderr, "OpenPGP signature and stage SHA-256 verified\n");
   if (r.attested)
@@ -218,6 +235,12 @@ int main(int argc, char **argv) {
                     "against signed keys\n");
 #else
   fprintf(stderr, "Unsigned development installer\n");
+#endif
+#ifdef RHUN_MACOS
+  if ((argc == 2 && !strcmp(argv[1], "--gui")) ||
+      ((argc == 1 || (argc == 2 && !strncmp(argv[1], "-psn_", 5))) &&
+       macos_bundle()))
+    return macos_gui(&r);
 #endif
   const char *os = IsWindows() ? "windows"
                    : IsXnu()   ? "macos"

@@ -2,7 +2,11 @@
 #include "provenance.h"
 #include <libc/zip.h>
 #include <mbedtls/sha256.h>
+#ifdef RHUN_MACOS
+#include <zlib.h>
+#else
 #include <third_party/zlib/zlib.h>
+#endif
 
 #define PREFIX "# rhun-v1 stage-sha256="
 #define HEADER (sizeof(PREFIX) - 1 + 64 + 1)

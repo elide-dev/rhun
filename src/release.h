@@ -75,6 +75,7 @@ static bool reserved(const char *s) {
                                 "plan",
                                 "dry-run",
                                 "help",
+                                "gui",
                                 "version",
                                 "prefix",
                                 "archive",
