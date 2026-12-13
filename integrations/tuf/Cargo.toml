@@ -1,0 +1,13 @@
+[package]
+name = "rhun-tuf"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Verify a staged Rhun release against signed TUF metadata"
+
+[dependencies]
+anyhow = "1.0"
+clap = { version = "4.6", features = ["derive"] }
+tokio = { version = "1", features = ["macros", "rt"] }
+tough = { version = "0.24.1", default-features = false }
+url = "2.5"
