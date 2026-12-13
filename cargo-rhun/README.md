@@ -27,7 +27,7 @@ For a binary named `demo` at version `1.0.0`, inspect `target/rhun/demo-1.0.0/de
 - The subcommand reads [Cargo metadata and compiler artifacts](https://doc.rust-lang.org/cargo/reference/external-tools.html) and builds with `--release --locked`. Use `--offline` to require already cached dependencies. As with any Cargo build, use trusted source and build scripts.
 - The default target is the rustc host. Repeat `--target TRIPLE` for additional installed cross-compilation toolchains and linkers. Rhun packages one executable per target. Bundle external libraries and assets separately if your program needs them.
 - `--out-dir DIR` sets a new output directory. Existing directories are refused.
-- `--descriptor-only` skips the builder. Review and customize the generated descriptor before [signing a release](../README.md#sign-a-release). The wrapper does not attest to the origin of the binaries.
+- `--descriptor-only` skips the builder. Review and customize the generated descriptor before [signing a release](../docs/guide.md#sign-a-release). The wrapper does not attest to the origin of the binaries.
 
 ## Combine CI artifacts
 

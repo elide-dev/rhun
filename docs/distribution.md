@@ -23,7 +23,7 @@ Use a new prefix for every published set of bytes. Both builder commands accept 
 
 ## Build the release
 
-The example assumes a clean workspace with `mise run candidate` already completed and a trusted GnuPG primary key selected as described in [Sign a release](../README.md#sign-a-release).
+The example assumes a clean workspace with `mise run candidate` already completed and a trusted GnuPG primary key selected as described in [Sign a release](guide.md#sign-a-release).
 
 ```sh
 set -eu

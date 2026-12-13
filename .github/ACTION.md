@@ -29,7 +29,7 @@ Inputs are file paths relative to the workspace or absolute paths. A new output 
 | `seal` | Prepared `elide.run` | `public-key`, `signature` | Signed and verified `installer.exe` |
 | `verify` | Signed installer | `public-key` | Original file, unchanged |
 
-For a [signed release](../README.md#sign-a-release), use the same builder and binary OpenPGP public key throughout. Sign the prepared bytes in a separate trusted signing environment, then pass the detached signature back. Use these steps on either side of the signing step.
+For a [signed release](../docs/guide.md#sign-a-release), use the same builder and binary OpenPGP public key throughout. Sign the prepared bytes in a separate trusted signing environment, then pass the detached signature back. Use these steps on either side of the signing step.
 
 ```yaml
 - uses: ./
