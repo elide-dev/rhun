@@ -2,7 +2,14 @@
 // expansion, or publisher-supplied command line participates in dispatch.
 #include "work.h"
 #include <ctype.h>
+#include <libc/nt/accounting.h>
+#include <libc/nt/enum/processcreationflags.h>
+#include <libc/nt/enum/startf.h>
+#include <libc/nt/enum/wait.h>
+#include <libc/nt/runtime.h>
+#include <libc/nt/synchronization.h>
 #include <libc/nt/systeminfo.h>
+#include <libc/proc/ntspawn.h>
 #include <libc/x/x.h>
 #include <net/http/escape.h>
 #include <signal.h>
@@ -27,7 +34,7 @@ static void inherit(char **env, const char **names) {
   *env = NULL;
 }
 
-static int dispatch(char **argv, char **env, const char *path) {
+static int run_mac(char **argv, char **env) {
   pid_t pid;
   if (interrupted)
     return 3;
@@ -36,7 +43,7 @@ static int dispatch(char **argv, char **env, const char *path) {
     return -1;
   // Never remove a payload under a running installer. Forward cancellation
   // while verifying. Once a GUI owns the transaction it must finish or cancel
-  // through its own UI. In particular, don't kill msiexec or force a detach.
+  // through its own UI. In particular, never force a detach.
   bool sent = false;
   int status;
   for (;;) {
@@ -46,15 +53,7 @@ static int dispatch(char **argv, char **env, const char *path) {
     if (rc < 0 && errno != EINTR)
       return -1;
     if (interrupted && !sent) {
-      if (IsWindows()) {
-        char *cancel = xstrcat(path, ".cancel");
-        int fd = open(cancel, O_CREAT | O_EXCL | O_WRONLY, 0600);
-        if (fd >= 0)
-          close(fd);
-        free(cancel);
-      } else {
-        kill(pid, SIGTERM);
-      }
+      kill(pid, SIGTERM);
       sent = true;
     }
     usleep(50000);
@@ -62,6 +61,50 @@ static int dispatch(char **argv, char **env, const char *path) {
 }
 
 #ifdef __x86_64__
+// Give PowerShell its own console process group so Ctrl-C in the calling
+// console cannot abort the helper while it holds the payload lock. While
+// checking trust it honors the cancellation marker before either launch.
+static int run_windows(char **argv, char **env, const char *path,
+                       const char16_t *cwd) {
+  struct NtProcessInformation process;
+  struct NtStartupInfo startup = {
+      .dwFlags = kNtStartfUsestdhandles,
+      .hStdInput = GetStdHandle(kNtStdInputHandle),
+      .hStdOutput = GetStdHandle(kNtStdOutputHandle),
+      .hStdError = GetStdHandle(kNtStdErrorHandle),
+  };
+  struct NtSpawnArgs args = {.prog = argv[0],
+                             .argv = argv,
+                             .envp = env,
+                             .dwCreationFlags = kNtCreateNewProcessGroup,
+                             .opt_lpCurrentDirectory = cwd,
+                             .lpStartupInfo = &startup,
+                             .opt_out_lpProcessInformation = &process};
+  if (interrupted)
+    return 3;
+  fflush(NULL);
+  if (ntspawn(&args))
+    return -1;
+  CloseHandle(process.hThread);
+  bool sent = false;
+  uint32_t status, code;
+  while ((status = WaitForSingleObject(process.hProcess, 50)) ==
+         kNtWaitTimeout) {
+    if (interrupted && !sent) {
+      char *cancel = xstrcat(path, ".cancel");
+      int fd = open(cancel, O_CREAT | O_EXCL | O_WRONLY, 0600);
+      if (fd >= 0) {
+        close(fd);
+        sent = true;
+      }
+      free(cancel);
+    }
+  }
+  bool ok = !status && GetExitCodeProcess(process.hProcess, &code);
+  CloseHandle(process.hProcess);
+  return ok && code <= 5 ? (int)code : -1;
+}
+
 static int windows(Asset *a, char *path, const char *mode) {
   char16_t system[512], windows[512];
   unsigned n = GetSystemDirectory(system, 512),
@@ -70,7 +113,7 @@ static int windows(Asset *a, char *path, const char *mode) {
     return -1;
   char *dir = utf16to8(system, n, NULL), *root = utf16to8(windows, m, NULL);
   // Cosmopolitan also copies SYSTEMROOT from the process environment.
-  if (!dir || !root || setenv("SYSTEMROOT", root, 1) || chdir(dir))
+  if (!dir || !root || setenv("SYSTEMROOT", root, 1))
     return -1;
   if (path[0] == '/' && isalpha((unsigned char)path[1]) && path[2] == '/') {
     path[0] = path[1];
@@ -123,7 +166,7 @@ static int windows(Asset *a, char *path, const char *mode) {
                         "PROCESSOR_ARCHITECTURE",
                         NULL};
   inherit(env + 9, keep);
-  int result = dispatch(argv, env, path);
+  int result = run_windows(argv, env, path, system);
   for (int i = 0; env[i]; i++)
     free(env[i]);
   free(argv[0]);
@@ -149,7 +192,7 @@ int native_run(Asset *a, char *path, bool verify_only) {
   char *env[8] = {"PATH=/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL=C"};
   const char *keep[] = {"HOME", "USER", "LOGNAME", "TMPDIR", NULL};
   inherit(env + 2, keep);
-  int result = dispatch(argv, env, path);
+  int result = run_mac(argv, env);
   for (int i = 2; env[i]; i++)
     free(env[i]);
   return result;
