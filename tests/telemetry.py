@@ -118,7 +118,7 @@ class Reporting(unittest.TestCase):
             values[name] = item["value"]
         return values
 
-    def check_post(self, error=None, *, token=TOKEN):
+    def check_post(self, error=None, *, token=TOKEN, event="install"):
         self.assertEqual(len(self.collector.posts), 1)
         tls, path, headers, data = self.collector.posts.pop()
         self.assertEqual(tls, "TLSv1.3")
@@ -154,19 +154,47 @@ class Reporting(unittest.TestCase):
         self.assertEqual(int(log["timeUnixNano"]) % 60_000_000_000, 0)
         self.assertEqual(log["severityText"], "ERROR" if error else "INFO")
         self.assertEqual(log["severityNumber"], 17 if error else 9)
-        self.assertEqual(log["body"], {"stringValue": "install.failure" if error
-                                        else "install.success"})
+        self.assertEqual(log["body"], {"stringValue": event + (".failure" if error else ".success")})
         metrics = self.attributes(log["attributes"])
-        self.assertEqual(metrics.pop("install.success"), {"boolValue": not error})
+        self.assertEqual(metrics.pop(event + ".success"), {"boolValue": not error})
         if error:
             self.assertEqual(metrics.pop("error.type"), {"stringValue": error})
-        for key in ("download.duration_ms", "install.duration_ms"):
+        for key in ("download.duration_ms", event + ".duration_ms"):
             value = metrics.pop(key)
             self.assertEqual(set(value), {"intValue"})
             self.assertRegex(value["intValue"], r"^\d+$")
             self.assertEqual(int(value["intValue"]) % 100, 0)
             self.assertLessEqual(int(value["intValue"]), 3_600_000)
         self.assertEqual(metrics, {})
+
+    @unittest.skipUnless(OS == "macos", "native publisher verification needs macOS")
+    def test_native_failure(self):
+        from native_descriptor import signing_key
+
+        with TemporaryDirectory(dir=self.root) as work:
+            root = Path(work)
+            source, desc, app = (root / n for n in ("input", "elide.run", "app.exe"))
+            # A signed stage with the correct file digest but no Apple signature.
+            source.write_text(
+                f"Example 2.1 39\ntelemetry opt-in {self.endpoint} {TOKEN}\n"
+                f"macos {ARCH} base default pkg {len(self.payload)} "
+                f"{hashlib.sha256(self.payload).hexdigest()} {self.origin.url}/PRIVATE-URL\n"
+                "publisher team AB12CD34EF\n")
+            with signing_key(root) as (key, sign):
+                run(self.builder, "--prepare", key, source, desc)
+                run(self.builder, "--seal", key, desc, sign(desc), app)
+            for action in ("--verify-only", "--allow-native"):
+                result = subprocess.run(["sh", app, action, "--telemetry", "--archive", self.archive],
+                                        env=dict(PATH=os.environ["PATH"], HOME=work, TMPDIR=work),
+                                        timeout=20, capture_output=True)
+                self.assertEqual(result.returncode, 1, result)
+                self.assertIn(b"native publisher verification failed", result.stderr)
+                self.assertFalse(list(root.glob("install-*")))
+                if action == "--verify-only":
+                    self.assertFalse(self.collector.posts)
+                else:
+                    self.assertNotIn(b"AB12CD34EF", self.collector.posts[0][-1])
+                    self.check_post("verify", event="handoff")
 
     def test_not_configured(self):
         self.build(mode=None, questions=False)
