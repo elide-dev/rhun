@@ -1,11 +1,21 @@
 # Changelog
 
-## [0.2.0](https://github.com/elide-dev/rhun/compare/release-please-0.1.0...release-please-0.2.0) (2026-12-13)
+## 0.2 (2026-12-13)
 
+Rhun can now download a signed Windows or macOS installer, verify its publisher and open the graphical setup program. [Verify the builder](https://github.com/elide-dev/rhun/blob/0.2/docs/releases.md) and follow the [native installer guide](https://github.com/elide-dev/rhun/blob/0.2/docs/guide.md#native-installers) to add a desktop variant to your release.
 
-### Features
+### Native installers
 
-* hand off to verified Windows and macOS installers ([#2](https://github.com/elide-dev/rhun/issues/2)) ([727db7e](https://github.com/elide-dev/rhun/commit/727db7e9ada27e8f788f0bed097c80b325950145))
+- Windows MSI and EXE builds require a valid Authenticode signature and the pinned SHA-256 of the signing certificate.
+- macOS PKG and DMG builds require a notarized Developer ID and the pinned Apple Team ID. Rhun mounts an image read-only, verifies the named app or package and ejects the image when the installer closes.
+- Every native release requires an OpenPGP-signed descriptor. ZIP-only releases keep their existing behavior.
+- On macOS these checks cover the downloaded package or image. The portable stage itself is a command-line executable and has no Apple notarization. On Apple silicon its default loader needs a C compiler.
+
+### Review before launch
+
+Use `--plan` or `--plan --json` to see the proposed action offline. Use `--verify-only` to check the file and publisher. Only `--allow-native` authorizes a graphical handoff. The native installer handles administrator approval and system changes. On macOS, a successful handoff cannot establish whether the user completed setup.
+
+[Implementation and native CI checks](https://github.com/elide-dev/rhun/pull/2) · [Full comparison](https://github.com/elide-dev/rhun/compare/0.1...0.2)
 
 ## 0.1 (2026-12-13)
 
