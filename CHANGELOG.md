@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/elide-dev/rhun/compare/release-please-0.1.0...release-please-0.2.0) (2026-12-13)
+
+
+### Features
+
+* hand off to verified Windows and macOS installers ([#2](https://github.com/elide-dev/rhun/issues/2)) ([727db7e](https://github.com/elide-dev/rhun/commit/727db7e9ada27e8f788f0bed097c80b325950145))
+
 ## 0.1 (2026-12-13)
 
 Rhun builds a single branded installer from your release ZIPs. Download `rhun.exe`, [verify the builder](https://github.com/elide-dev/rhun/blob/0.1/docs/releases.md), run it in your release job and discard it. Users only need the installer it produces.
