@@ -21,8 +21,10 @@ build/stage.exe: $(STAGE) $(UI) src/work.h $(COMMON)
 	$(COSMO)/bin/cosmocc $(FLAGS) -o $@ $(STAGE) $(LIBS)
 	python3 scripts/ephemeral.py $@
 
-build/signed-stage.exe: $(STAGE) $(UI) src/work.h $(COMMON) src/pgp.c
-	$(COSMO)/bin/cosmocc $(FLAGS) -DREQUIRE_SIGNATURE -o $@ $(STAGE) src/pgp.c $(LIBS)
+NATIVE = src/native.c scripts/native/macos.sh scripts/native/windows.ps1
+
+build/signed-stage.exe: $(NATIVE) $(STAGE) $(UI) src/work.h $(COMMON) src/pgp.c
+	$(COSMO)/bin/cosmocc $(FLAGS) -DREQUIRE_SIGNATURE -o $@ $(STAGE) src/pgp.c src/native.c $(LIBS)
 	python3 scripts/ephemeral.py $@
 
 build/rhun.exe: src/builder.c src/cdn.c src/cdn.h scripts/bootstrap/install.sh scripts/bootstrap/install.ps1 $(COMMON) src/pgp.c build/stage.exe build/signed-stage.exe

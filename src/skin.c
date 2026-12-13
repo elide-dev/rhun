@@ -252,13 +252,14 @@ static void heading(Canvas *c, const Frame *f) {
 static void tracker(Canvas *c, const Frame *f) {
   const char *labels[] = {f->local ? "Read" : "Download", "Verify", "Extract",
                           "Install"};
+  int count = native_asset(f->app.asset) ? 2 : 4;
   int active = f->phase == DOWNLOAD ? 0 : f->phase - 1;
-  int extra = c->width - 8;
-  for (int i = 0; i < 4; i++)
+  int extra = c->width - 2 * count;
+  for (int i = 0; i < count; i++)
     extra -= strlen(labels[i]);
-  for (int i = 0; i < 4; i++) {
+  for (int i = 0; i < count; i++) {
     if (i) {
-      int gap = extra / 3 + (i <= extra % 3);
+      int gap = extra / (count - 1) + (i <= extra % (count - 1));
       spaces(c, 1);
       if (i <= active)
         ink(c, f->skin.color[2]);

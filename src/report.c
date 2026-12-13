@@ -116,6 +116,8 @@ static void send_report(const Plan *p, Result final, long long elapsed) {
     snprintf(error, sizeof error,
              ",{\"key\":\"error.type\",\"value\":{\"stringValue\":\"%s\"}}",
              categories[final.outcome]);
+  // A GUI handoff cannot establish what the user ultimately installed.
+  const char *event = native_asset(p->app.asset) ? "handoff" : "install";
   int n = snprintf(
       json, sizeof json,
       "{\"resourceLogs\":[{\"resource\":{\"attributes\":["
@@ -126,15 +128,15 @@ static void send_report(const Plan *p, Result final, long long elapsed) {
       "\"scopeLogs\":[{\"scope\":{\"name\":\"installer\"},\"logRecords\":[{"
       "\"timeUnixNano\":\"%lld000000000\",\"severityNumber\":%d,"
       "\"severityText\":\"%s\","
-      "\"body\":{\"stringValue\":\"install.%s\"},\"attributes\":["
-      "{\"key\":\"install.success\",\"value\":{\"boolValue\":%s}},"
-      "{\"key\":\"install.duration_ms\",\"value\":{\"intValue\":\"%lld\"}},"
+      "\"body\":{\"stringValue\":\"%s.%s\"},\"attributes\":["
+      "{\"key\":\"%s.success\",\"value\":{\"boolValue\":%s}},"
+      "{\"key\":\"%s.duration_ms\",\"value\":{\"intValue\":\"%lld\"}},"
       "{\"key\":\"download.duration_ms\",\"value\":{\"intValue\":\"%lld\"}}%s]}"
       "]}]}]}",
       r->name, r->version, p->app.asset->os, version,
       (long long)time(NULL) / 60 * 60, ok ? 9 : 17, ok ? "INFO" : "ERROR",
-      ok ? "success" : "failure", ok ? "true" : "false", bucket(elapsed),
-      bucket(final.download_ms), error);
+      event, ok ? "success" : "failure", event, ok ? "true" : "false", event,
+      bucket(elapsed), bucket(final.download_ms), error);
   if (n > 0 && n < sizeof json)
     transport_post(r->endpoint, r->project, json);
 }
