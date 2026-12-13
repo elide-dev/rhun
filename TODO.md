@@ -2,7 +2,7 @@
 
 - [x] Record the existing Cosmopolitan builder, signed installer and Elide integration as a baseline.
 - [ ] Package Rust binaries with a Cargo subcommand and exercise a real installation.
-- [ ] Provide a reusable GitHub Action for installer builds and validate its inputs.
+- [x] Provide a reusable GitHub Action for installer builds and validate its inputs.
 - [ ] Provide Bazel rules for installer builds and verify their outputs.
 - [ ] Restrict dry-run plans with a kernel sandbox where supported and make strict enforcement selectable.
 - [x] Accept streamed installer bytes in a temporary workspace, verify before launch and clean up on exit.

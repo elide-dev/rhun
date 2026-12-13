@@ -1,0 +1,41 @@
+name: Build with Rhun
+description: Build, prepare, seal or verify an installer with a trusted local Rhun builder.
+inputs:
+  builder:
+    description: Path to the trusted rhun.exe on the runner.
+    default: build/rhun.exe
+  builder-sha256:
+    description: Optional trusted SHA-256 digest to check before running the builder.
+  mode:
+    description: Choose build (unsigned), prepare, seal or verify.
+    default: build
+  source:
+    description: Release descriptor for build or prepare, prepared .run for seal, signed installer for verify.
+    required: true
+  output:
+    description: New file to create. Defaults to installer.exe or elide.run for prepare. Omit for verify.
+  public-key:
+    description: Binary OpenPGP public key required for prepare, seal and verify.
+  signature:
+    description: Detached OpenPGP signature required for seal.
+outputs:
+  path:
+    description: Absolute path of the produced or verified file.
+    value: ${{ steps.rhun.outputs.path }}
+  sha256:
+    description: SHA-256 of that file in lowercase hexadecimal.
+    value: ${{ steps.rhun.outputs.sha256 }}
+runs:
+  using: composite
+  steps:
+    - id: rhun
+      shell: bash
+      env:
+        RHUN_BUILDER: ${{ inputs.builder }}
+        RHUN_EXPECTED: ${{ inputs.builder-sha256 }}
+        RHUN_MODE: ${{ inputs.mode }}
+        RHUN_SOURCE: ${{ inputs.source }}
+        RHUN_OUTPUT: ${{ inputs.output }}
+        RHUN_PUBLIC_KEY: ${{ inputs.public-key }}
+        RHUN_SIGNATURE: ${{ inputs.signature }}
+      run: python3 -I "$GITHUB_ACTION_PATH/.github/rhun.py"

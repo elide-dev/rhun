@@ -1,0 +1,23 @@
+# Local act smoke test. The checkout already contains the test builder.
+name: Rhun composite action smoke test
+on: workflow_dispatch
+permissions: {}
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: ./
+        id: package
+        with:
+          source: examples/elide.rhun
+          output: dist/path with spaces/setup.exe
+      - name: Check the action outputs and compare with the direct build
+        shell: bash
+        env:
+          INSTALLER: ${{ steps.package.outputs.path }}
+          DIGEST: ${{ steps.package.outputs.sha256 }}
+        run: |
+          test "$INSTALLER" = "$GITHUB_WORKSPACE/dist/path with spaces/setup.exe"
+          cmp "$INSTALLER" build/elide-install.exe
+          python3 -I -c 'import hashlib, os, pathlib
+          assert hashlib.sha256(pathlib.Path(os.environ["INSTALLER"]).read_bytes()).hexdigest() == os.environ["DIGEST"]'
