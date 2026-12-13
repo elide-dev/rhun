@@ -1,9 +1,9 @@
 # Rhun
 
-[![Cosmopolitan 5.0.0](docs/badges/cosmo.svg)](https://github.com/jart/cosmopolitan/releases/tag/5.0.0)
-[![OpenPGP signing](docs/badges/signing.svg)](docs/guide.md#sign-a-release)
-[![HTTPS with TLS 1.3](docs/badges/https.svg)](docs/guide.md#https-and-proxies)
-[![Targets Linux, macOS and Windows](docs/badges/targets.svg)](docs/guide.md#read-a-descriptor)
+[![Cosmopolitan 5.0.0](https://img.shields.io/badge/Cosmopolitan-5.0.0-7357D9?style=flat&labelColor=202C40&logo=c&logoColor=white)](https://github.com/jart/cosmopolitan/releases/tag/5.0.0)
+[![GitHub Actions](https://img.shields.io/badge/GitHub_Actions-CI-3567CE?style=flat&labelColor=202C40&logo=githubactions&logoColor=white)](https://github.com/elide-dev/rhun/actions/workflows/on.push.yml)
+[![HTTPS with TLS 1.3](https://img.shields.io/badge/HTTPS-TLS_1.3-087BB5?style=flat&labelColor=202C40&logo=curl&logoColor=white)](docs/guide.md#https-and-proxies)
+[![OpenPGP signing](https://img.shields.io/badge/Signing-OpenPGP-087F72?style=flat&labelColor=202C40&logo=gnuprivacyguard&logoColor=white)](docs/guide.md#sign-a-release)
 
 **Rhun turns your release ZIPs into one branded installer for Linux, macOS and Windows.** Run the builder in CI, publish the installer and discard the builder. Users see your product name and version. They never install Rhun.
 
@@ -96,4 +96,4 @@ Matched 1882 paths including 1630 regular files and 8 links
 Installed Elide 1.7.0-rc.1+6468be8
 ```
 
-This run used Linux arm64. The [piped launch test](docs/distribution.md#check-a-complete-launch-locally) also verified all 1,726 paths on macOS arm64. Native Windows validation is still pending.
+This run used Linux arm64. The [piped launch test](docs/distribution.md#check-a-complete-launch-locally) also verified all 1,726 paths on macOS arm64. The [native CI matrix](.github/workflows/job.verify.yml) tests the same Linux-built executables on Linux and macOS (x86-64 and arm64) and Windows (x86-64). Each host builds a sample installer, installs a local ZIP and rejects tampered inputs.

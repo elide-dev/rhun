@@ -298,7 +298,7 @@ sh build/rhun.exe --verify release.gpg install.exe
 sh ./elide-install.exe --prefix &quot;$HOME/elide-1.7.0-rc.1&quot;
 &quot;$HOME/elide-1.7.0-rc.1/bin/elide&quot; --version
 </code></pre>
-<p><strong>On Windows</strong>, run the same executable directly from PowerShell. The Windows launcher and registry integration have been tested with mocks. Validate them on a native host before release.</p>
+<p><strong>On Windows</strong>, run the same executable directly from PowerShell. CI runs the builder and installer on Windows x64. The generated PowerShell bootstrap and registry edits have separate mock coverage. Validate your own integration settings on a native host before release.</p>
 <pre><code class="language-powershell">.\elide-install.exe --plan
 .\elide-install.exe --prefix &quot;$HOME\elide-1.7.0-rc.1&quot;
 &amp; &quot;$HOME\elide-1.7.0-rc.1\bin\elide.exe&quot; --version

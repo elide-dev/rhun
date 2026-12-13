@@ -271,7 +271,7 @@ sh ./elide-install.exe --prefix "$HOME/elide-1.7.0-rc.1"
 "$HOME/elide-1.7.0-rc.1/bin/elide" --version
 ```
 
-**On Windows**, run the same executable directly from PowerShell. The Windows launcher and registry integration have been tested with mocks. Validate them on a native host before release.
+**On Windows**, run the same executable directly from PowerShell. CI runs the builder and installer on Windows x64. The generated PowerShell bootstrap and registry edits have separate mock coverage. Validate your own integration settings on a native host before release.
 
 ```powershell
 .\elide-install.exe --plan
