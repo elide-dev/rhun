@@ -156,7 +156,7 @@ static void *transfer(void *idx) {
   SET(LOW_SPEED_LIMIT, 1024L);
   SET(LOW_SPEED_TIME, 60L);
   SET(FAILONERROR, 1L);
-  SET(USERAGENT, "Rhun/1");
+  SET(USERAGENT, "Installer/1");
   SET(HEADERFUNCTION, header);
   SET(HEADERDATA, s);
   SET(WRITEFUNCTION, receive);

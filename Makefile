@@ -11,19 +11,22 @@ build/deps: scripts/deps.sh scripts/configure.sh
 	sh scripts/deps.sh
 	touch $@
 
-COMMON = src/provenance.c src/provenance.h src/release.h src/seal.h src/seal.c build/deps
+COMMON = scripts/ephemeral.py src/provenance.c src/provenance.h src/release.h src/seal.h src/seal.c build/deps
 UI = src/sandbox.h src/integration.h src/transport.h src/guide.h src/skin.h src/ui.h src/terminal.h src/tern.h
 STAGE = src/sandbox.c src/provenance.c src/integration.c src/guide.c src/questions.c src/stage.c src/skin.c src/ui.c src/terminal.c src/tern.c src/unpack.c src/fetch.c src/seal.c
 CRYPTO = $(TLS)/library/libmbedcrypto.a
 
 build/stage.exe: $(STAGE) $(UI) src/work.h $(COMMON)
 	$(COSMO)/bin/cosmocc $(FLAGS) -o $@ $(STAGE) $(LIBS)
+	python3 scripts/ephemeral.py $@
 
 build/signed-stage.exe: $(STAGE) $(UI) src/work.h $(COMMON) src/pgp.c
 	$(COSMO)/bin/cosmocc $(FLAGS) -DREQUIRE_SIGNATURE -o $@ $(STAGE) src/pgp.c $(LIBS)
+	python3 scripts/ephemeral.py $@
 
 build/rhun.exe: src/builder.c $(COMMON) src/pgp.c build/stage.exe build/signed-stage.exe
 	$(COSMO)/bin/cosmocc $(FLAGS) -DBUILDER -o $@ src/builder.c src/seal.c src/provenance.c src/pgp.c $(CRYPTO)
+	python3 scripts/ephemeral.py $@
 
 build/elide-install.exe: build/rhun.exe examples/elide.rhun
 	rm -f $@.tmp

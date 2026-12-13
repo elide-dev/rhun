@@ -22,7 +22,7 @@
 uint32_t GetFullPathName(const char16_t *, uint32_t, char16_t *, char16_t **);
 
 static bool error(const char *why) {
-  fprintf(stderr, "rhun: %s\n", why);
+  fprintf(stderr, "installer: %s\n", why);
   return false;
 }
 static bool printable(const char *p) {
@@ -145,10 +145,10 @@ static bool profile(Integration const *o, bool apply) {
       st.st_size > 1048576) {
     if (fd >= 0)
       close(fd);
-    fprintf(
-        stderr,
-        "rhun: refusing unsafe, inaccessible, locked or oversized profile %s\n",
-        o->profile);
+    fprintf(stderr,
+            "installer: refusing unsafe, inaccessible, locked or oversized "
+            "profile %s\n",
+            o->profile);
     return false;
   }
   bool fish = !strcmp(o->shell, "fish");
@@ -168,9 +168,9 @@ static bool profile(Integration const *o, bool apply) {
   char line[2 * sizeof quoted + 128];
   int n = snprintf(
       line, sizeof line,
-      fish ? "\n\ncontains -- %s $PATH; or set -gx PATH $PATH %s # Rhun\n"
+      fish ? "\n\ncontains -- %s $PATH; or set -gx PATH $PATH %s # User PATH\n"
            : "\n\ncase \":${PATH-}:\" in *:%s:*) ;; *) export "
-             "PATH=\"${PATH:+$PATH:}\"%s ;; esac # Rhun\n",
+             "PATH=\"${PATH:+$PATH:}\"%s ;; esac # User PATH\n",
       quoted, quoted);
   char *old = calloc(st.st_size + 1, 1);
   bool ok = n > 0 && n < (int)sizeof line && old &&
@@ -336,7 +336,7 @@ finish:
   free(sub);
   free(entry);
   if (rc)
-    fprintf(stderr, "rhun: cannot %s HKCU\\%s (Windows error %d)\n",
+    fprintf(stderr, "installer: cannot %s HKCU\\%s (Windows error %d)\n",
             apply ? "update" : "check", where, rc);
   return rc == 0;
 }

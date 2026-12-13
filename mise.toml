@@ -9,7 +9,7 @@ run = 'make COSMO="$(mise where github:jart/cosmopolitan)"'
 depends = ["build"]
 run = """
 set -eu
-for suite in test signing provenance ui tern guide sandbox integration transport; do
+for suite in test signing provenance ui tern guide sandbox ephemeral integration transport; do
   python3 "tests/$suite.py"
 done
 """

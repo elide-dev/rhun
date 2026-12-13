@@ -91,7 +91,7 @@ static bool discover(const char *tool, bool show) {
   }
   if (found)
     fputs("  Earlier PATH entries take precedence. Cleanup only moves selected "
-          "Rhun installs.\n",
+          "installations.\n",
           stderr);
   return found != 0;
 }
@@ -103,7 +103,7 @@ static bool method(Plan *p) {
   if (!*r->questions[METHOD])
     return true;
   heading(r->questions[METHOD]);
-  fprintf(stderr, "  1  Install %s with Rhun  [%s]\n", r->name,
+  fprintf(stderr, "  1  Install %s  [%s]\n", r->name,
           p->archive ? "local ZIP"
           : !strncmp(p->app.asset->url, "https://github.com/", 19)
               ? "GitHub ZIP"
@@ -149,14 +149,14 @@ bool record_install(const Plan *p, const char *root) {
   if (!enabled(p))
     return true;
   char file[1200];
-  if (snprintf(file, sizeof file, "%s/.rhun-install", root) >= sizeof file)
+  if (snprintf(file, sizeof file, "%s/.install-receipt", root) >= sizeof file)
     return false;
   int fd = open(file, O_WRONLY | O_CREAT | O_EXCL, 0600);
   if (fd < 0)
     return false;
   char data[256];
-  int n = snprintf(data, sizeof data, "Rhun 1\n%s\n%s\n", p->app.release->name,
-                   base(p->prefix));
+  int n = snprintf(data, sizeof data, "Receipt 1\n%s\n%s\n",
+                   p->app.release->name, base(p->prefix));
   bool ok = n > 0 && n < sizeof data && write(fd, data, n) == n;
   return !close(fd) && ok;
 }
@@ -165,13 +165,13 @@ bool record_install(const Plan *p, const char *root) {
 // Recheck the receipt and directory identity just before moving it.
 static bool receipt(const Plan *p, const char *path, struct stat *st) {
   char file[1200], data[256], expected[256];
-  int len = snprintf(expected, sizeof expected, "Rhun 1\n%s\n%s\n",
+  int len = snprintf(expected, sizeof expected, "Receipt 1\n%s\n%s\n",
                      p->app.release->name, base(path));
   if (len < 1 || len >= sizeof expected)
     return false;
   struct stat marker;
   if (lstat(path, st) || !S_ISDIR(st->st_mode) || st->st_uid != geteuid() ||
-      snprintf(file, sizeof file, "%s/.rhun-install", path) >= sizeof file ||
+      snprintf(file, sizeof file, "%s/.install-receipt", path) >= sizeof file ||
       lstat(file, &marker) || !S_ISREG(marker.st_mode) ||
       marker.st_uid != geteuid() || marker.st_nlink != 1 ||
       marker.st_size != len)
@@ -239,8 +239,8 @@ bool archive_previous(const Plan *p) {
   struct stat st;
   if (receipt(p, p->previous, &st) && st.st_dev == p->device &&
       st.st_ino == p->inode &&
-      snprintf(backup, sizeof backup, "%s/.rhun-backup-XXXXXX", p->home) <
-          sizeof backup &&
+      snprintf(backup, sizeof backup, "%s/.%s-backup-XXXXXX", p->home,
+               p->app.release->name) < sizeof backup &&
       mkdtemp(backup)) {
     snprintf(to, sizeof to, "%s/%s", backup, base(p->previous));
     if (!rename(p->previous, to)) {
@@ -298,7 +298,7 @@ static void review(const Plan *p) {
   detail("Destination", p->prefix);
   detail("Integration", p->integration.summary);
   if (enabled(p))
-    detail("Receipt", ".rhun-install for future cleanup");
+    detail("Receipt", ".install-receipt for future cleanup");
   if (*p->previous)
     detail("Archive", p->previous);
 }

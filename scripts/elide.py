@@ -121,7 +121,7 @@ def descriptor():
         "interactive on",
         "question method How would you like to install Elide?",
         "question path Add Elide to your user PATH?",
-        "question cleanup Archive a previous Rhun installation?",
+        "question cleanup Archive a previous Elide installation?",
         "question confirm Install Elide with these settings?",
     ]
     evidence, publisher = [], None

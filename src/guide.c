@@ -45,7 +45,7 @@ void help(Presentation app) {
   if (p->term.interactive && p->term.width >= 40)
     p->native = tern_help(r->name, r->version, p->skin.color);
   char title[128];
-  snprintf(title, sizeof title, "%s %s  |  Rhun installer", r->name,
+  snprintf(title, sizeof title, "%s %s  |  Installer", r->name,
            r->version);
   if (!p->native && p->term.emoji)
     printf("%s ", p->skin.emoji);

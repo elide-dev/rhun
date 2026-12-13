@@ -26,7 +26,7 @@ class Profiles(unittest.TestCase):
                            "--prefix", self.dest, *args, ok=ok)
 
     def assert_no_profiles(self):
-        # The APE loader can create its own cache in HOME on Linux.
+        self.assertFalse(list(self.home.glob(".ape-*")))
         for name in (".profile", ".bashrc", ".zshrc", ".config"):
             self.assertFalse((self.home / name).exists())
 
@@ -61,7 +61,7 @@ class Profiles(unittest.TestCase):
         self.stage("--add-path")
         contents = profile.read_text()
         self.assertTrue(contents.startswith(original))
-        self.assertEqual(contents.count("# Rhun"), 1)
+        self.assertEqual(contents.count("# User PATH"), 1)
         self.dest.rename(self.root / "old")
         self.stage("--add-path")
         self.assertEqual(profile.read_text(), contents)

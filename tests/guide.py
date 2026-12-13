@@ -114,7 +114,7 @@ class Guide(unittest.TestCase):
         self.assertTrue(unmanaged.is_dir())
         self.assertTrue(link.is_symlink())
         self.assertFalse(old.exists())
-        backups = list(self.root.glob(".rhun-backup-*/.Elide-1-default/bin/tool"))
+        backups = list(self.root.glob(".Elide-backup-*/.Elide-1-default/bin/tool"))
         self.assertEqual(len(backups), 1)
         self.assertEqual(backups[0].read_text(), "abc")
 
@@ -161,7 +161,7 @@ class Guide(unittest.TestCase):
         self.assertIn(b"--default", output("--list"))
         self.assertEqual(output("--list-files", *self.local), b"file\t3\tbin/tool\nfile\t5\tLICENSE\n")
         self.assertEqual(output("--verify-only", *self.local), b"")
-        self.assertFalse(list(self.root.glob("rhun-*")))
+        self.assertFalse(list(self.root.glob("install-*")))
         self.assertFalse(prefix.exists())
         for args in (["--interactive", "--plan"], ["--json"], ["--prefix", "--plan"],
                      ["--plan", "--list-files"], ["--require-attestation", "--plan"]):

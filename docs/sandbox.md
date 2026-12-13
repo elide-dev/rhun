@@ -23,7 +23,7 @@ The [plan sandbox](../src/sandbox.c) runs on the single installer thread after i
 
 ## Limits
 
-The filters guard the installer’s planning code. The shell, APE loader and initial installer verification run earlier. The loader can create its own cache in the home directory. The process retains read access and can write to stdout and stderr, including any files the caller redirected them to. Authenticate an installer before running it. A compromised executable could skip its own sandbox.
+The filters guard the installer’s planning code. The shell, APE loader and initial installer verification run earlier. The bundled shell loader uses a temporary directory that is removed on exit. The process retains read access and can write to stdout and stderr, including any files the caller redirected them to. Authenticate an installer before running it. A compromised executable could skip its own sandbox.
 
 ## Test it
 

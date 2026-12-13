@@ -47,7 +47,7 @@ class Installer(unittest.TestCase):
 
     def install(self, ok=True):
         out = run(self.exe, "--small", "--prefix", self.dest, "--archive", self.zip, ok=ok)
-        self.assertFalse(list(self.root.glob("dest.rhun-*")))
+        self.assertFalse(list(self.root.glob("dest.install-*")))
         return out
 
     def test_roundtrip(self):

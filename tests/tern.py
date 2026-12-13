@@ -81,12 +81,12 @@ class Tern(unittest.TestCase):
         self.assertTrue(any(op[0] == "set" and op[1] == "bar" and
                             0 < (op[2].get("value") or 0) < 1
                             for b in frames for op in b["ops"]))
-        self.assertEqual(messages[-1], ("x", {"id": "rhun", "keep": True}))
+        self.assertEqual(messages[-1], ("x", {"id": "installer", "keep": True}))
 
     def test_native_help(self):
         messages = session(dict(HELLO, kinds=["row", "col", "text"]), help_page=True)
         self.assertEqual([v for v, _ in messages[:3]], ["q", "o", "s"])
-        self.assertEqual(messages[-1], ("x", {"id": "rhun", "keep": True}))
+        self.assertEqual(messages[-1], ("x", {"id": "installer", "keep": True}))
         frames = [body for v, body in messages if v == "f"]
         self.assertEqual([b["s"] for b in frames], list(range(1, len(frames)+1)))
         for flag in ("--plan", "--interactive", "--proxy", "--musl", "--require-attestation"):

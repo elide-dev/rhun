@@ -15,7 +15,7 @@
 
 #define APC "\033_tsp;"
 #define ST "\033\\"
-#define FRAME APC "f;{\"sf\":\"rhun\",\"s\":%u,\"ops\":["
+#define FRAME APC "f;{\"sf\":\"installer\",\"s\":%u,\"ops\":["
 #define END_FRAME "]}" ST
 
 static unsigned seq;
@@ -30,7 +30,7 @@ static long long now_ms(void) {
 // Consume both before handing input back. Never print received bytes.
 static bool query(char *reply, size_t size) {
   static const char probe[] =
-      APC "q;{\"q\":\"hello\",\"v\":[1],\"app\":\"rhun\"}" ST "\033[c";
+      APC "q;{\"q\":\"hello\",\"v\":[1],\"app\":\"installer\"}" ST "\033[c";
   struct pollfd tty = {STDIN_FILENO, POLLIN, 0};
   if (poll(&tty, 1, 0) != 0 ||
       write(STDERR_FILENO, probe, sizeof probe - 1) != sizeof probe - 1)
@@ -153,14 +153,15 @@ static bool open_surface(const char *name, const char *version,
     return false;
   // listen:false means the terminal never sends events or frame acks.
   fprintf(stderr,
-          APC "o;{\"id\":\"rhun\",\"mode\":\"flow\",\"role\":\"rhun.install\","
+          APC "o;{\"id\":\"installer\",\"mode\":\"flow\",\"role\":\"installer."
+              "install\","
               "\"listen\":false%s}" ST,
           listed(features, "\"font\"") ? ",\"font\":\"sans\"" : "");
   if (listed(features, "\"styles\""))
     fprintf(
         stderr,
         APC
-        "s;{\"sf\":\"rhun\",\"name\":\"brand\",\"css\":\""
+        "s;{\"sf\":\"installer\",\"name\":\"brand\",\"css\":\""
         "[data-role='brand']{color:#%06x;font-weight:600}"
         "[data-role='flag']{font-family:monospace;min-width:204px;color:#%06x}"
         "[data-role='title']{font-size:18px;font-weight:700;color:#%06x}"
@@ -170,25 +171,25 @@ static bool open_surface(const char *name, const char *version,
         rgb[0] & 0xffffff, rgb[1] & 0xffffff, rgb[2] & 0xffffff);
   if (document) {
     fprintf(stderr,
-            FRAME "[\"add\",\"main\",\"rhun\",null,{\"id\":\"main\",\"k\":"
+            FRAME "[\"add\",\"main\",\"installer\",null,{\"id\":\"main\",\"k\":"
                   "\"col\",\"p\":{\"gap\":\"xs\"}}]" END_FRAME,
             ++seq);
     return true;
   }
-  fprintf(
-      stderr,
-      FRAME
-      "[\"add\",\"main\",\"rhun\",null,{\"id\":\"main\",\"k\":\"col\",\"c\":["
-      "{\"id\":\"head\",\"k\":\"row\",\"p\":{\"align\":\"center\",\"gap\":"
-      "\"sm\"},\"c\":["
-      "{\"id\":\"name\",\"k\":\"text\",\"p\":{\"text\":\"%s\",\"role\":"
-      "\"brand\"}},"
-      "{\"id\":\"release\",\"k\":\"text\",\"p\":{\"text\":\"%s\",\"tone\":"
-      "\"muted\",\"grow\":1}},"
-      "{\"id\":\"activity\",\"k\":\"spinner\",\"p\":{\"style\":\"orbit\","
-      "\"label\":\"Preparing\"}}]},"
-      "{\"id\":\"bar\",\"k\":\"progress\"}]}]" END_FRAME,
-      ++seq, name, version);
+  fprintf(stderr,
+          FRAME
+          "[\"add\",\"main\",\"installer\",null,{\"id\":\"main\",\"k\":\"col\","
+          "\"c\":["
+          "{\"id\":\"head\",\"k\":\"row\",\"p\":{\"align\":\"center\",\"gap\":"
+          "\"sm\"},\"c\":["
+          "{\"id\":\"name\",\"k\":\"text\",\"p\":{\"text\":\"%s\",\"role\":"
+          "\"brand\"}},"
+          "{\"id\":\"release\",\"k\":\"text\",\"p\":{\"text\":\"%s\",\"tone\":"
+          "\"muted\",\"grow\":1}},"
+          "{\"id\":\"activity\",\"k\":\"spinner\",\"p\":{\"style\":\"orbit\","
+          "\"label\":\"Preparing\"}}]},"
+          "{\"id\":\"bar\",\"k\":\"progress\"}]}]" END_FRAME,
+          ++seq, name, version);
   return true;
 }
 
@@ -226,7 +227,7 @@ void tern_close(bool success) {
           "[\"del\",\"activity\"],[\"del\",\"bar\"],"
           "[\"add\",\"result\",\"head\",null,{\"id\":\"result\",\"k\":\"text\","
           "\"p\":{\"text\":\"%s\",\"tone\":\"%s\"}}]" END_FRAME APC
-          "x;{\"id\":\"rhun\",\"keep\":true}" ST,
+          "x;{\"id\":\"installer\",\"keep\":true}" ST,
           ++seq, success ? "Complete" : "Failed",
           success ? "success" : "error");
   seq = 0;
@@ -261,6 +262,6 @@ void tern_option(const char *key, const char *value) {
 }
 void tern_end_help(void) {
   if (seq)
-    fputs(APC "x;{\"id\":\"rhun\",\"keep\":true}" ST, stderr);
+    fputs(APC "x;{\"id\":\"installer\",\"keep\":true}" ST, stderr);
   seq = 0;
 }

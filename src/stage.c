@@ -316,7 +316,7 @@ int main(int argc, char **argv) {
     if (!base || !*base)
       base = IsWindows() ? getenv("TEMP") : "/tmp";
     if (!base || !*base ||
-        snprintf(tmp, sizeof tmp, "%s/rhun-XXXXXX", base) >= sizeof tmp ||
+        snprintf(tmp, sizeof tmp, "%s/install-XXXXXX", base) >= sizeof tmp ||
         !mkdtemp(tmp))
       die("cannot create private verification directory");
     app->plain = true;
@@ -357,7 +357,7 @@ int main(int argc, char **argv) {
       describe(&plan, false);
     if (!lstat(prefix, &st) || errno != ENOENT)
       failure("destination must be new");
-    snprintf(tmp, sizeof tmp, "%s.rhun-XXXXXX", prefix);
+    snprintf(tmp, sizeof tmp, "%s.install-XXXXXX", prefix);
     if (!mkdtemp(tmp))
       failure("cannot stage beside destination");
   }

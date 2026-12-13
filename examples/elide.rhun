@@ -2,7 +2,7 @@ Elide 1.7.0-rc.1 39 aurora #A58AFF #28BBFF #4EEBCD
 interactive on
 question method How would you like to install Elide?
 question path Add Elide to your user PATH?
-question cleanup Archive a previous Rhun installation?
+question cleanup Archive a previous Elide installation?
 question confirm Install Elide with these settings?
 macos arm64 base default zip 613849468 627b9d903711f7f2de8f9300eb390573472e67d4a32f3bb2aeaed6c225b2ab9d https://github.com/elide-dev/elide/releases/download/v1.7.0-rc.1/elide.macos-arm64.zip
 contents 1726 1634747984 LICENSE.txt,README.txt,bin,conf,doc,include,lib,release

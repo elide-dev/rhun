@@ -199,6 +199,10 @@ static bool parse(char *data, Release *r) {
   return r->count > 0;
 }
 static void die(const char *why) {
+#ifdef BUILDER
   fprintf(stderr, "rhun: %s\n", why);
+#else
+  fprintf(stderr, "installer: %s\n", why);
+#endif
   exit(1);
 }

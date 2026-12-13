@@ -25,6 +25,7 @@ def fixture_builder(root):
     build.mkdir()
     (build / "ca.pem").symlink_to(root / "ca.pem")
     (root / "src").symlink_to(repo / "src")
+    (root / "scripts").symlink_to(repo / "scripts")
     for path in [repo / "build/tls", *repo.glob("build/curl-*/")]:
         (build / path.name).symlink_to(path)
     subprocess.run(["make", "-s", "-f", repo / "Makefile", "-o", "build/deps",
@@ -142,7 +143,7 @@ class Transport(unittest.TestCase):
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode == 0, ok, output)
             self.assertNotIn("SECRET", output)
-            self.assertFalse(list(Path(tmp).glob("install.rhun-*")))
+            self.assertFalse(list(Path(tmp).glob("install.install-*")))
             if ok and "--plan" not in flags:
                 self.assertEqual((dest / "bin/tool").read_bytes(), self.file)
             else:

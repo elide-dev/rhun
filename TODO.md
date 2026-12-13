@@ -12,4 +12,4 @@
 - [ ] Generate Bash-compatible POSIX sh and PowerShell launchers for curl-to-install with a verified ephemeral executable.
 - [ ] Document a versioned S3 and CDN layout and prefix for bootstraps, installer and ZIPs.
 - [ ] Integrate tough for initial release target verification without implementing updates.
-- [ ] Keep the installer product-branded and the APE loader ephemeral, including direct invocations.
+- [x] Keep the installer product-branded and the APE loader ephemeral, including direct invocations.
