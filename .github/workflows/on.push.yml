@@ -28,7 +28,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: elide-dev/build-infra/.github/workflows/release-please.yml@3b6654d360520c97fd2ff235220d7443290d0ce3
+    uses: elide-dev/build-infra/.github/workflows/release-please.yml@b92090c2407487ab5571c1bf8a6e4993fa4efb12
 
   publish:
     needs: [verify, release-please]

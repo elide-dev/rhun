@@ -71,7 +71,7 @@ jobs:
       actions: read
       contents: read
       id-token: write
-    uses: elide-dev/build-infra/.github/workflows/sign-release-assets.yml@3b6654d360520c97fd2ff235220d7443290d0ce3
+    uses: elide-dev/build-infra/.github/workflows/sign-release-assets.yml@b92090c2407487ab5571c1bf8a6e4993fa4efb12
     with:
       artifact: ${{ needs.stage.outputs.artifact }}
       # Keep internal provenance in GitHub's private Sigstore instance.
