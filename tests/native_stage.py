@@ -12,8 +12,6 @@ from test import ARCH, BUILDER, OS, run
 
 
 def exercise(root):
-    if OS == "windows":
-        os.environ["PATH"] += os.pathsep + str(Path(os.environ["ProgramFiles"]) / "Git/usr/bin")
     scratch = root / "private & temp"
     scratch.mkdir()
     tool = root / "rhun.exe"

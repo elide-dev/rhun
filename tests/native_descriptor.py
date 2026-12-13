@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 import os
 from pathlib import Path
+import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
@@ -15,24 +16,46 @@ def signing_key(root):
     """Yield the public key and detached signer for a disposable test keyring."""
     with TemporaryDirectory() as home:
         env = dict(os.environ, GNUPGHOME=home)
+        if os.name == "nt":
+            # Git for Windows uses MSYS paths internally. Keep gpg and its
+            # agent on one installation with the same private home directory.
+            tools = Path(env["ProgramFiles"]) / "Git/usr/bin"
+            if (tools / "gpg.exe").exists():
+                env["PATH"] = str(tools) + os.pathsep + env["PATH"]
+                env["GNUPGHOME"] = subprocess.check_output(
+                    [tools / "cygpath.exe", "-u", home], text=True).strip()
 
-        def gpg(*args):
-            return subprocess.check_output(["gpg", "--no-options", "--batch", *args],
-                                           env=env, stderr=subprocess.PIPE)
+        def gpg(*args, data=b""):
+            result = subprocess.run([shutil.which("gpg", path=env["PATH"]), "--no-options",
+                                     "--batch", *args], input=data, env=env,
+                                    capture_output=True, timeout=45)
+            if result.returncode:
+                raise AssertionError(result.stderr.decode(errors="replace"))
+            return result.stdout
 
         def sign(descriptor):
             signature = Path(str(descriptor) + ".sig")
-            gpg("--digest-algo", "SHA256", "--output", signature, "--detach-sign", descriptor)
+            signature.write_bytes(gpg("--digest-algo", "SHA256", "--detach-sign",
+                                      data=descriptor.read_bytes()))
             return signature
 
         try:
-            gpg("--pinentry-mode", "loopback", "--passphrase", "", "--quick-generate-key",
-                "Native fixture <test@example.invalid>", "rsa2048", "sign", "0")
+            # Stream binary input and output across the native/MSYS boundary.
+            gpg("--generate-key", data=b"""Key-Type: RSA
+Key-Length: 2048
+Key-Usage: sign
+Name-Real: Native fixture
+Name-Email: test@example.invalid
+Expire-Date: 0
+%no-protection
+%commit
+""")
             key = Path(root) / "native-test.gpg"
             key.write_bytes(gpg("--export"))
             yield key, sign
         finally:
-            subprocess.run(["gpgconf", "--kill", "gpg-agent"], env=env, stderr=subprocess.DEVNULL)
+            subprocess.run([shutil.which("gpgconf", path=env["PATH"]), "--kill", "gpg-agent"],
+                           env=env, stderr=subprocess.DEVNULL)
 
 
 HEADER = "Example 1 39\n"

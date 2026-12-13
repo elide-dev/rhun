@@ -7,7 +7,6 @@ import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
 
 
 SCRIPT = (Path(__file__).resolve().parents[1] / "scripts/native/windows.ps1").read_text("ascii")
@@ -39,10 +38,7 @@ def signed_stage(builder, archive, pin):
     from native_descriptor import signing_key
     from test import run
 
-    # Git for Windows bundles GnuPG in usr/bin outside the default PATH.
-    git_tools = Path(os.environ["ProgramFiles"]) / "Git/usr/bin"
-    path = os.environ["PATH"] + os.pathsep + str(git_tools)
-    with TemporaryDirectory() as directory, patch.dict(os.environ, PATH=path):
+    with TemporaryDirectory() as directory:
         root = Path(directory).resolve()
         scratch = root / "scratch [1] $ & path"
         scratch.mkdir()
@@ -122,8 +118,6 @@ def authenticode(root, builder):
     der = base64.b64decode(invoke(root, source, RHUN_NATIVE_PATH=str(path)).stdout)
     assert der
     pin = hashlib.sha256(der).hexdigest()
-    if builder:
-        signed_stage(builder, path, pin)
     valid = inputs(path, pin)
     verified = invoke(root, SCRIPT, **valid)
     assert b"publisher certificate verified" in verified.stderr and not verified.stdout.strip()
@@ -132,6 +126,8 @@ def authenticode(root, builder):
     for field in ("RHUN_NATIVE_SHA256", "RHUN_NATIVE_PUBLISHER"):
         rejected = invoke(root, SCRIPT, 1, **{**inputs(path, pin, "launch"), field: "0" * 64})
         assert b"verification failed" in rejected.stderr and not rejected.stdout.strip()
+    if builder:
+        signed_stage(builder, path, pin)
     for suffix in ("exe", "msi"):
         bad = root / f"payload.{suffix}"
         bad.write_bytes(b"Unsigned bytes with a matching content digest")
@@ -226,10 +222,10 @@ def simulated(root):
 if __name__ == "__main__":
     with TemporaryDirectory(prefix="handoff [a] $ & ") as directory:
         root = Path(directory).resolve()
+        simulated(root)
+        print("Simulated Windows elevation, cancellation, exit status and cleanup passed")
         if WINDOWS:
             authenticode(root, Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None)
             print("Windows Authenticode, certificate pin and signed utility launch passed")
             cached_msi(root)
-        simulated(root)
         assert not list(root.iterdir())
-        print("Simulated Windows elevation, cancellation, exit status and cleanup passed")
