@@ -19,7 +19,7 @@ def signing_key(root):
         if os.name == "nt":
             # Git for Windows uses MSYS paths internally. Keep gpg and its
             # agent on one installation with the same private home directory.
-            tools = Path(env["ProgramFiles"]) / "Git/usr/bin"
+            tools = Path(os.environ["ProgramFiles"]) / "Git/usr/bin"
             if (tools / "gpg.exe").exists():
                 env["PATH"] = str(tools) + os.pathsep + env["PATH"]
                 env["GNUPGHOME"] = subprocess.check_output(

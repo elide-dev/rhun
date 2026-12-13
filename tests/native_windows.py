@@ -19,6 +19,10 @@ else:
 
 
 def invoke(root, script, expected=0, **inputs):
+    if WINDOWS:
+        # The runner uses PowerShell 7 by default. Windows PowerShell 5.1
+        # must resolve its own Security module, just like the embedded helper.
+        inputs["PSMODULEPATH"] = str(POWERSHELL.parent / "Modules")
     command = base64.b64encode(script.encode("utf-16le")).decode("ascii")
     result = subprocess.run([POWERSHELL, "-NoProfile", "-NonInteractive", "-OutputFormat", "Text",
                              "-EncodedCommand", command],
