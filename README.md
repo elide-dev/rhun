@@ -8,13 +8,13 @@
 
 **Rhun turns your release files into one branded installer for Linux, macOS and Windows.** Run the builder in CI, publish the installer and discard the builder. Users see your product name and version. They never install Rhun.
 
-Both the builder and the installer are [Cosmopolitan](https://github.com/jart/cosmopolitan) executables. The installer selects the right build for the host, downloads it in parallel and verifies it. It can extract a ZIP into a new directory or open your signed graphical installer.
+The builder and portable installer are [Cosmopolitan](https://github.com/jart/cosmopolitan) executables. The installer selects the right build for the host, downloads it in parallel and verifies it. It can extract a ZIP into a new directory or open your signed graphical installer.
 
 ![The signed Elide installer on macOS arm64 showing signature verification, download speed and progress through four installation steps](docs/elide-install.png)
 
 *Elide 1.7.0-rc.1 on macOS arm64, captured during an install signed with a disposable test key.*
 
-[Quick start](#quick-start) · [Verify a download](docs/releases.md) · [Adoption guide](docs/guide.md) · [Signing](docs/guide.md#sign-a-release) · [CDN layout](docs/distribution.md) · [CLI reference](docs/guide.md#reference)
+[Quick start](#quick-start) · [Verify a download](docs/releases.md) · [Adoption guide](docs/guide.md) · [Signing](docs/guide.md#sign-a-release) · [Mac packaging](docs/macos.md) · [CDN layout](docs/distribution.md) · [CLI reference](docs/guide.md#reference)
 
 ## Quick start
 
@@ -37,6 +37,7 @@ The build produces `build/rhun.exe` and an **unsigned development installer**. T
 
 - **Selects a build.** Match the OS, architecture and CPU capabilities. Offer variants such as `--musl` or an AVX2 build. When both stored and compressed ZIPs are available, the installer estimates which will finish sooner.
 - **Moves large archives efficiently.** Parallel HTTPS byte ranges, TLS 1.3, [proxy support](docs/guide.md#https-and-proxies) and concurrent extraction of independent ZIP entries are built in. The installer checks SHA-256 before extraction and refuses to overwrite an existing destination.
+- **Ships a [native Mac app or CLI](docs/macos.md).** Turn the same signed release into a Universal 2 executable, Finder app or disk image. Sign with Developer ID and notarize on your publishing Mac. [Preview the Elide window](docs/elide-macos.png).
 - **Opens [native installers](docs/guide.md#native-installers).** Offer Windows MSI or EXE and macOS PKG or DMG. A signed descriptor pins the publisher. Users can check the file with `--verify-only` and open it with `--allow-native`.
 - **Previews changes.** Use `--plan --json` for automation or `--list-files` for a verified inventory. On Linux, [`--plan --require-sandbox`](docs/sandbox.md) requires both Landlock and seccomp.
 - **Adapts to the terminal.** Choose a [skin and RGB palette](docs/guide.md#style-the-installer). Capable terminals get 24-bit animation or [native Tern surfaces](docs/tern-help.png). CI, agents and redirected output get plain text.
