@@ -44,6 +44,22 @@ class Signing(unittest.TestCase):
             self.assertIn("GitHub provenance: elide-dev/runtime", plan)
             run(BUILDER, "--verify", key, "build/elide-install.exe", ok=False)
             original = exe.read_bytes()
+            def streamed(data, *options):
+                return subprocess.run(["sh", BUILDER, "--run-stdin", key, "--", *options],
+                                      input=data, capture_output=True, timeout=20,
+                                      env=dict(env, TMPDIR=tmp))
+            good = streamed(original, "--plan", "--require-attestation", "--prefix", "path with spaces")
+            self.assertEqual(good.returncode, 0, good.stderr)
+            self.assertIn(b"Destination: path with spaces", good.stdout)
+            self.assertFalse(list(root.glob("rhun-run-*")))
+            self.assertNotEqual(streamed(original, "--invalid").returncode, 0)
+            self.assertFalse(list(root.glob("rhun-run-*")))
+            for data in (original[:-1], original+b"extra", b"echo hello", b""):
+                rejected = streamed(data, "--plan")
+                self.assertNotEqual(rejected.returncode, 0)
+                self.assertFalse(rejected.stdout)
+                self.assertNotIn(b"OpenPGP signature and stage", rejected.stderr)
+                self.assertFalse(list(root.glob("rhun-run-*")))
             # Preserve runnable code while changing a byte of the stage's ZIP directory.
             for offset in (stage_end - 25, original.index(source.read_bytes()),
                            original.index(sig.read_bytes()) + 100,

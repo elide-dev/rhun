@@ -1,4 +1,6 @@
 #include "seal.h"
+#include <spawn.h>
+#include <sys/wait.h>
 asm(".pushsection .rodata\n"
     "stage:\n.incbin \"build/stage.exe\"\nendstage:\n"
     "sealed:\n.incbin \"build/signed-stage.exe\"\nendsealed:\n.popsection");
@@ -8,13 +10,14 @@ static Release release;
 static Byte raw[SLOT];
 
 static size_t readfile(const char *name, Byte *data, size_t cap) {
-  FILE *f = fopen(name, "rb");
+  FILE *f = name ? fopen(name, "rb") : stdin;
   if (!f)
     die("cannot open input");
   size_t n = fread(data, 1, cap, f);
   if (!n || fgetc(f) != EOF || ferror(f))
     die("empty, unreadable or oversized input");
-  fclose(f);
+  if (name)
+    fclose(f);
   return n;
 }
 static void save(const char *name, const Byte *data, size_t len, int mode) {
@@ -46,6 +49,52 @@ static Byte *personalize(Config *cfg, bool sign) {
     die("expected one key slot per architecture");
   return out;
 }
+// Buffer the complete signed image before the first executable byte reaches
+// disk. The installer reopens itself to check its APE and ZIP directory.
+static int run_verified(const Byte *data, size_t size, char **args) {
+  const char *base = getenv("TMPDIR");
+  if (!base || !*base)
+    base = IsWindows() ? getenv("TEMP") : "/tmp";
+  char dir[1024], path[1100];
+  if (!base || !*base || (base[0] != '/' && !(IsWindows() && base[1] == ':')) ||
+      snprintf(dir, sizeof dir, "%s/rhun-run-XXXXXX", base) >= sizeof dir ||
+      !mkdtemp(dir))
+    die("cannot create a private launcher directory");
+  snprintf(path, sizeof path, "%s/install.exe", dir);
+  int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0700);
+  int result = 1;
+  bool saved = fd >= 0 && write(fd, data, size) == size;
+  if (fd >= 0 && close(fd))
+    saved = false;
+  if (saved) {
+    // Reuse the consumed builder arguments as argv slots. Never interpolate
+    // paths or arguments into shell source.
+    *--args = path;
+    if (!IsWindows())
+      *--args = "/bin/sh";
+    int status;
+    pid_t child;
+    fflush(NULL);
+    if (!posix_spawn(&child, *args, NULL, NULL, args, environ)) {
+      pid_t finished;
+      do
+        finished = waitpid(child, &status, 0);
+      while (finished < 0 && errno == EINTR);
+      if (finished == child)
+        result =
+            WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+    } else
+      fprintf(stderr, "rhun: could not launch verified installer\n");
+  } else
+    fprintf(stderr, "rhun: could not save verified installer\n");
+  if ((fd >= 0 && unlink(path)) || rmdir(dir)) {
+    fprintf(stderr, "rhun: temporary launcher cleanup failed in %s\n", dir);
+    if (!result)
+      result = 1;
+  }
+  return result;
+}
+
 int main(int argc, char **argv) {
   if (argc == 2 && (!strcmp(argv[1], "--help") || !strcmp(argv[1], "-h"))) {
     puts("Rhun  |  Build and verify standalone installers\n"
@@ -54,6 +103,7 @@ int main(int argc, char **argv) {
          "  rhun.exe --prepare PUBLIC.gpg RELEASE.rhun elide.run\n"
          "  rhun.exe --seal PUBLIC.gpg elide.run elide.run.sig OUTPUT.exe\n"
          "  rhun.exe --verify PUBLIC.gpg INSTALLER.exe\n"
+         "  rhun.exe --run-stdin PUBLIC.gpg -- [OPTIONS] < INSTALLER.exe\n"
          "\nUse a trusted copy of the matching builder and public key.\n"
          "Sign elide.run between --prepare and --seal with GnuPG RSA/SHA-256.\n"
          "The generated installer supports --help, --plan and --list-files.");
@@ -62,12 +112,15 @@ int main(int argc, char **argv) {
   bool prep = argc == 5 && !strcmp(argv[1], "--prepare");
   bool seal = argc == 6 && !strcmp(argv[1], "--seal");
   bool verify = argc == 4 && !strcmp(argv[1], "--verify");
-  bool sign = prep || seal || verify;
+  bool stream =
+      argc >= 4 && !strcmp(argv[1], "--run-stdin") && !strcmp(argv[3], "--");
+  bool sign = prep || seal || verify || stream;
   if (!sign && (argc != 3 || argv[1][0] == '-'))
     die("usage: rhun.exe RELEASE OUTPUT.exe\n"
         "  --prepare PUBLIC.gpg RELEASE elide.run\n"
         "  --seal PUBLIC.gpg elide.run elide.run.sig OUTPUT.exe\n"
-        "  --verify PUBLIC.gpg INSTALLER.exe");
+        "  --verify PUBLIC.gpg INSTALLER.exe\n"
+        "  --run-stdin PUBLIC.gpg -- [OPTIONS] < INSTALLER.exe");
   Config cfg = {STAMP};
   if (sign) {
     Byte packet[sizeof cfg.key];
@@ -80,14 +133,16 @@ int main(int argc, char **argv) {
   }
   Byte *image = personalize(&cfg, sign);
   const char *output = argv[argc - 1];
-  if (verify) {
+  if (verify || stream) {
     Byte *candidate = malloc(MAX_IMAGE);
     if (!candidate)
       die("out of memory");
-    size_t n = readfile(argv[3], candidate, MAX_IMAGE);
+    size_t n = readfile(stream ? NULL : argv[3], candidate, MAX_IMAGE);
     if (n < cfg.length || memcmp(candidate, image, cfg.length))
       die("installer differs from trusted stage or key");
     inspect(candidate, n, &cfg, &release);
+    if (stream)
+      return run_verified(candidate, n, argv + 4);
     puts("Verified stage and OpenPGP signature");
     return 0;
   }
