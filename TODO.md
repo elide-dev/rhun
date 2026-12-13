@@ -2,8 +2,8 @@
 
 ## Next release · 0.2
 
-- [ ] Add a final install step that downloads and launches a native second-stage installer. Support Windows MSI and EXE installers and macOS PKG and DMG distributions with graphical handoff.
-- [ ] Bind the second stage to the signed descriptor, verify the download and its native publisher identity before handoff, and show the proposed action in the offline plan without launching it.
+- [x] Add a final install step that downloads and launches a native second-stage installer. Support Windows MSI and EXE installers and macOS PKG and DMG distributions with graphical handoff.
+- [x] Bind the second stage to the signed descriptor, verify the download and its native publisher identity before handoff, and show the proposed action in the offline plan without launching it.
 - [ ] Test cancellation, exit status, elevation prompts and temporary file or mounted image cleanup on native Windows and macOS hosts. Keep unattended runs predictable.
 - [ ] Ship as `0.2` only after the implementation PR passes CI and merges.
 
@@ -25,6 +25,8 @@
 - [x] Check cleanup after an interrupted download, a stalled local archive and a complete piped installation.
 
 ## Reproduce the checks
+
+- On macOS or Windows, run `python3 tests/native_stage.py` after building. It needs GnuPG. Run `python3 tests/native_macos.py` or `python tests/native_windows.py build/rhun.exe` on the corresponding OS. The [native guide](docs/guide.md#native-installers) covers product-specific desktop tests.
 
 - `mise run container` verifies upstream releases, runs the installer suites and compares a signed Linux installation against the ZIP in Docker.
 - `mise run integrations` exercises Cargo, the GitHub Action, Bazel and the publisher's TUF checks.

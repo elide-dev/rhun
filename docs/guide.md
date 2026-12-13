@@ -6,7 +6,7 @@ This guide takes you from an offline test with a tiny ZIP to a signed, multi-pla
 
 **Rhun is a release tool.** Run it in a temporary workspace, publish your product installer and discard the builder. Your users see your product name and version. They never install Rhun. The same executable runs on Linux, macOS and Windows, either directly or through [generated curl and PowerShell launchers](distribution.md).
 
-HTTPS, ZIP extraction and signature checks are built in. A normal install leaves only the software tree. PATH integration, Windows registration, guided setup and [installation reports](reporting.md) are optional. No background service, post-install script or updater runs.
+HTTPS, ZIP extraction and signature checks are built in. A ZIP install leaves only the software tree by default. Signed releases can also open a [native graphical installer](#native-installers). PATH integration, Windows registration, guided setup and [installation reports](reporting.md) are optional. No background service, post-install script or updater runs.
 
 The launchers clean up their temporary executable on exit. A copy you download yourself stays where you saved it. Neither route creates a Rhun directory, a loader cache or a settings file in your home directory.
 
@@ -113,7 +113,7 @@ Remove `--plan` to install. For Windows, distribute the native executable direct
 
 ### Read a descriptor
 
-The first line sets the product name, release version and ANSI color index, with an optional skin and palette. Each distribution row describes one ZIP. This is the Linux arm64 row from the working Elide example.
+The first line sets the product name, release version and ANSI color index, with an optional skin and palette. Each distribution row describes one file. This is the Linux arm64 row from the working Elide example.
 
 ```text
 Elide 1.7.0-rc.1 39 aurora #A58AFF #28BBFF #4EEBCD
@@ -126,14 +126,74 @@ linux arm64 base default zip 627381691 6914f1433bad00fea5b4b36c78f63d831bbe3a740
 | Architecture | `amd64` or `arm64` |
 | CPU | `base` for compatibility or `avx2` for an optimized amd64 build |
 | Variant | `default` needs no flag. A row named `musl` becomes `--musl` |
-| Format | `zip` allows Deflate and stored entries. `store` requires all entries to be stored |
-| Bytes | Exact compressed archive length in decimal |
+| Format | `zip` allows Deflate and stored entries. `store` requires stored entries. Signed [native installers](#native-installers) accept `msi`, `exe`, `pkg` or `dmg` |
+| Bytes | Exact file length in decimal |
 | SHA-256 | 64 lowercase hexadecimal digits |
 | URL | Direct HTTPS URL without credentials or spaces |
 
 Fields are whitespace-delimited. Use letters, digits, dots, underscores and hyphens in the name, version and variant. Variant names cannot collide with installer options. Keep the descriptor under 32 KiB including its generated header and terminating NUL. Up to 64 distributions are supported. Each combination of OS, architecture, CPU, variant and format must be unique.
 
 An optional `contents` line directly after a ZIP records the number of central directory entries, total expanded bytes and comma-separated top-level names. For the Linux arm64 row above, the line is `contents 1882 1713889874 LICENSE.txt,README.txt,bin,conf,doc,include,lib,release`. Rhun compares all three fields with the verified ZIP before extracting it.
+
+## Native installers
+
+Use a native distribution when your product already has a graphical setup program. A release can offer a ZIP by default and a separate `--desktop` variant. The native installer owns the destination, prompts and system changes. Rhun verifies one payload and hands control to it. There is no configurable command line or post-install hook.
+
+### Describe the installer
+
+Give each native row a `publisher` line immediately below it. These example lengths, digests, certificate pins and Team IDs are placeholders. Replace them with values from your authenticated release artifacts. Keep the files below 4 GiB.
+
+```text
+Example 2.0 39 aurora
+windows amd64 base desktop msi 1048576 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa https://downloads.example.org/2/Example.msi
+publisher sha256 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+macos arm64 base desktop dmg 2097152 cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc https://downloads.example.org/2/Example.dmg
+publisher team AB12CD34EF Example Setup.app
+macos amd64 base desktop pkg 3145728 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd https://downloads.example.org/2/Example.pkg
+publisher team AB12CD34EF
+windows amd64 base wizard exe 4194304 eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee https://downloads.example.org/2/Setup.exe
+publisher sha256 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+```
+
+Select one native format per OS, architecture and variant. Use different variants for alternative formats on the same host. A native row cannot have a ZIP `contents` line. [Sign the release](#sign-a-release) with `--prepare`, GnuPG and `--seal`. Even one native row makes signing mandatory for the entire installer. The signature covers the URL, byte count, digest, publisher, image member and the stage containing the platform helpers.
+
+**Windows** requires a valid [Authenticode signature](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.security/get-authenticodesignature?view=powershell-5.1) and a SHA-256 pin of the signing certificate's DER bytes. In Windows PowerShell, print the byte count, file digest and certificate pin in order. Compare the pin with your release signing records before using it.
+
+```powershell
+$file = Get-Item -LiteralPath .\Example.msi
+$sig = Get-AuthenticodeSignature -LiteralPath $file.FullName
+if ($sig.Status -ne 'Valid') { throw 'Invalid signature' }
+$file.Length
+(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+$sha = [Security.Cryptography.SHA256]::Create()
+try {
+  [BitConverter]::ToString($sha.ComputeHash($sig.SignerCertificate.RawData)).Replace('-', '').ToLowerInvariant()
+} finally { $sha.Dispose() }
+```
+
+The [Windows helper](../scripts/native/windows.ps1) runs in system Windows PowerShell with profiles disabled. It locks the local copy against writes and deletion through verification and process exit. MSI uses Windows Installer with `/i` and `/norestart`. EXE starts without arguments. An EXE gets a UAC request only if Windows reports that elevation is required. Windows Installer manages its own authorization.
+
+**macOS** requires a ten-character Apple Team ID and [notarized Developer ID software](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution). Use `pkgutil --check-signature Example.pkg` to inspect the first Developer ID Installer certificate. For an image, check `codesign -dv --verbose=4 Example.dmg` and the code signature of the enclosed installer against your Apple developer account.
+
+The [macOS helper](../scripts/native/macos.sh) uses system tools available on macOS 12 and later. It checks Gatekeeper policy, the Developer ID signature and the team. For a DMG, it verifies the image before mounting it read-only, then independently checks the named app or package against the same team. Use a single-volume image with one installer at its root. The member name starts with a letter or digit and accepts ASCII letters, digits, spaces, periods, underscores and hyphens. It must end in `.app` or `.pkg`. Paths and symbolic links are rejected. An app should be a setup wizard that can run from a read-only image. Rhun does not copy drag-and-drop apps into Applications.
+
+### Review and launch
+
+```sh
+sh ./setup.exe --desktop --plan --json
+sh ./setup.exe --desktop --verify-only
+sh ./setup.exe --desktop --allow-native
+```
+
+On Windows, use `.\setup.exe` directly with the same flags. Only the last command can launch the GUI.
+
+- **Plan offline.** The `native` object describes the expected publisher, action, optional image member and possible elevation. The destination, inventory and integration fields are null. No file is fetched, mounted or opened for installation.
+- **Check before opening.** `--verify-only` downloads and checks the payload, including any image member. Use `--archive FILE` to supply the exact bytes locally. The OS may still contact its trust services. An unavailable trust check fails closed. `--require-attestation` separately requires signed upstream provenance.
+- **Approve explicitly.** Without `--allow-native` a native installation stops before downloading. Reserve this flag for a desktop session. Adding `--interactive` requests a final confirmation if the release and terminal support it. ZIP-specific options such as `--prefix`, `--list-files`, `--add-path` and `--register` are rejected. Use a ZIP variant for unattended installation.
+
+Rhun waits for the launched process. On Windows it prints the native exit code, treats [MSI reboot statuses](https://learn.microsoft.com/en-us/windows/win32/msi/error-codes) 1641 and 3010 as success with a restart notice, and reports recognized cancellations with exit 130. Other failures exit 1. On macOS, exit 0 confirms the GUI handoff. Closing Installer can also mean the user cancelled. Only the native installer knows the final result. Optional [reports](reporting.md) describe the handoff separately from a ZIP install.
+
+Once the GUI opens, cancel in that window. Rhun waits before removing staged files and ejecting an image. If the image stays busy, close anything using it and eject the reported mount manually. A forced kill or power loss can leave staging files. Validate the actual GUI, privilege prompts, receipts and installed files for your product in clean Windows and macOS virtual machines before publishing.
 
 ## Inspect an install
 
@@ -389,14 +449,16 @@ For a new version, independently review the runtime commit and update `VERSION` 
 | `--require-sandbox` | Require both Linux protections for `--plan` or `--dry-run` |
 | `--telemetry` · `--no-telemetry` | Enable reporting to the configured endpoint or veto all reports and reporting questions |
 | `--list` · `--version` | Show every target and variant or print product and release |
-| `--list-files` · `--verify-only` | Verify the selected ZIP without installing. The first also emits the file list |
+| `--verify-only` | Verify a ZIP or native installer and its publisher without installing |
+| `--list-files` | Verify a ZIP and emit its file list |
+| `--allow-native` | Authorize a [native graphical installer](#native-installers) after verification |
 | `--interactive` | Ask the questions enabled by the release in a supported human terminal |
 | `--require-attestation` | Reject unsigned installers and missing upstream proof |
 | `--add-path` · `--shell NAME` | Append the installed bin directory to user PATH. Select the Unix profile explicitly if needed |
 | `--register` | Register the launcher in Windows App Paths for the current user |
 | `--proxy URL` · `--no-proxy` | Override proxy routing or connect directly |
 | `--prefix DIR` | Choose a new directory. The default is `$HOME/.NAME-VERSION-VARIANT` |
-| `--archive FILE` | Use a local copy of the selected ZIP with the same length and digest checks |
+| `--archive FILE` | Use a local copy of the selected file with the same length and digest checks |
 | `--jobs N` | Use 1–16 workers. Defaults to at most eight. Use 1 to disable parallel transfers |
 | `--mbps N` | Override the throughput estimate when both ZIP formats are offered |
 | `--help` · `--licenses` | List available variant flags or print embedded dependency notices |

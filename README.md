@@ -6,9 +6,9 @@
 [![HTTPS with TLS 1.3](https://img.shields.io/badge/HTTPS-TLS_1.3-087BB5?style=flat&labelColor=202C40&logo=curl&logoColor=white)](docs/guide.md#https-and-proxies)
 [![OpenPGP signing](https://img.shields.io/badge/Signing-OpenPGP-087F72?style=flat&labelColor=202C40&logo=gnuprivacyguard&logoColor=white)](docs/guide.md#sign-a-release)
 
-**Rhun turns your release ZIPs into one branded installer for Linux, macOS and Windows.** Run the builder in CI, publish the installer and discard the builder. Users see your product name and version. They never install Rhun.
+**Rhun turns your release files into one branded installer for Linux, macOS and Windows.** Run the builder in CI, publish the installer and discard the builder. Users see your product name and version. They never install Rhun.
 
-Both the builder and the installer are [Cosmopolitan](https://github.com/jart/cosmopolitan) executables. The installer selects the right ZIP for the host, downloads it in parallel, verifies it and extracts it into a new directory. A default install leaves only your software.
+Both the builder and the installer are [Cosmopolitan](https://github.com/jart/cosmopolitan) executables. The installer selects the right build for the host, downloads it in parallel and verifies it. It can extract a ZIP into a new directory or open your signed graphical installer.
 
 ![The signed Elide installer on macOS arm64 showing signature verification, download speed and progress through four installation steps](docs/elide-install.png)
 
@@ -37,6 +37,7 @@ The build produces `build/rhun.exe` and an **unsigned development installer**. T
 
 - **Selects a build.** Match the OS, architecture and CPU capabilities. Offer variants such as `--musl` or an AVX2 build. When both stored and compressed ZIPs are available, the installer estimates which will finish sooner.
 - **Moves large archives efficiently.** Parallel HTTPS byte ranges, TLS 1.3, [proxy support](docs/guide.md#https-and-proxies) and concurrent extraction of independent ZIP entries are built in. The installer checks SHA-256 before extraction and refuses to overwrite an existing destination.
+- **Opens [native installers](docs/guide.md#native-installers).** Offer Windows MSI or EXE and macOS PKG or DMG. A signed descriptor pins the publisher. Users can check the file with `--verify-only` and open it with `--allow-native`.
 - **Previews changes.** Use `--plan --json` for automation or `--list-files` for a verified inventory. On Linux, [`--plan --require-sandbox`](docs/sandbox.md) requires both Landlock and seccomp.
 - **Adapts to the terminal.** Choose a [skin and RGB palette](docs/guide.md#style-the-installer). Capable terminals get 24-bit animation or [native Tern surfaces](docs/tern-help.png). CI, agents and redirected output get plain text.
 - **Offers guided setup.** Define [guided questions](docs/guide.md#guided-installation) at build time. Users can request `--interactive` in a supported terminal, review [PATH and Windows registration options](docs/guide.md#user-path-and-windows-registration) and cancel before installation.
@@ -45,7 +46,7 @@ The build produces `build/rhun.exe` and an **unsigned development installer**. T
 
 ## Ship your own release
 
-### 1. Describe the ZIPs
+### 1. Describe the release
 
 Write one [descriptor](docs/guide.md#read-a-descriptor) with a product header and one row per distribution. Each row pins the exact size, SHA-256 and HTTPS URL. This excerpt selects the Linux arm64 build of Elide.
 
