@@ -106,3 +106,12 @@ jobs:
           EXPECTED_TARGET: ${{ matrix.target }}
           EXPECTED_BUILDER: ${{ needs.build.outputs.digest }}
         run: python tests/ci.py build/rhun.exe build/elide-install.exe
+      - name: Check signed native plans, approval and rejection before launch
+        if: runner.os != 'Linux'
+        run: python tests/native_stage.py
+      - name: Exercise macOS publisher checks and disk image cleanup
+        if: runner.os == 'macOS'
+        run: python tests/native_macos.py
+      - name: Exercise Windows Authenticode, elevation and process exit handling
+        if: runner.os == 'Windows'
+        run: python tests/native_windows.py build/rhun.exe
