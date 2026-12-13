@@ -141,6 +141,15 @@ static void send_report(const Plan *p, Result final, long long elapsed) {
     transport_post(r->endpoint, r->project, json);
 }
 
+// A launcher waits on this process. Keep it alive until the worker releases
+// any open installer or mounted image. Windows console interrupts already
+// reach the worker, and kill() there can terminate it without cleanup.
+static volatile sig_atomic_t worker;
+static void forward(int sig) {
+  if (worker > 0 && !IsWindows())
+    kill(worker, sig);
+}
+
 // Only a configured, eligible install needs a supervisor. An exit callback
 // transfers a small fixed record. If the worker faults, the parent can still
 // ask for consent without relying on possibly corrupted process state.
@@ -148,7 +157,7 @@ void report_begin(const Plan *p) {
   if (!p->report_success && !p->report_failure && !p->ask_failure)
     return;
   int fds[2];
-  if (pipe(fds))
+  if (pipe2(fds, O_CLOEXEC))
     return;
   fflush(NULL);
   signal(SIGPIPE, SIG_IGN);
@@ -165,11 +174,20 @@ void report_begin(const Plan *p) {
     close(fds[0]);
     return;
   }
+  if (native_asset(p->app.asset)) {
+    worker = child;
+    struct sigaction sa = {.sa_handler = forward};
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGINT, &sa, NULL);
+    sigaction(SIGHUP, &sa, NULL);
+    sigaction(SIGTERM, &sa, NULL);
+  }
   int status;
   pid_t done;
   do
     done = waitpid(child, &status, 0);
   while (done < 0 && errno == EINTR);
+  worker = 0;
   if (done != child)
     _Exit(1);
   Result final = {0};

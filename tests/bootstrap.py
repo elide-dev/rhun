@@ -183,7 +183,7 @@ class Bootstrap(unittest.TestCase):
         for cmd in commands:
             p = subprocess.run(cmd, cwd=self.home, env=self.env, capture_output=True, timeout=20)
             self.assertNotEqual(p.returncode, 0)
-            self.assertIn(b"Eject the image", p.stderr)
+            self.assertIn(b"Close the installer", p.stderr)
             work, = self.scratch.iterdir()
             self.assertTrue((work / "install-test/image").is_dir())
             self.assertFalse((work / "installer.exe").exists())

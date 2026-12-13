@@ -25,13 +25,9 @@ try {
     $status = $LASTEXITCODE
 } finally {
     $env:TMPDIR, $env:TEMP, $env:TMP = $previous
-    if ($IsMacOS) {
-        foreach ($dir in [IO.Directory]::EnumerateDirectories($work.FullName, 'install-*')) {
-            if ([IO.Directory]::Exists([IO.Path]::Combine($dir, 'image'))) {
-                [IO.File]::Delete($installer)
-                throw "Eject the image before removing $($work.FullName)"
-            }
-        }
+    if ([IO.Directory]::GetDirectories($work.FullName, 'install-*').Length) {
+        [IO.File]::Delete($installer)
+        throw "Close the installer and eject any image before removing $($work.FullName)"
     }
     [System.IO.Directory]::Delete($work.FullName, $true)
 }

@@ -27,10 +27,10 @@
     trap '' HUP INT TERM
     # A native installer can still have a read-only disk image open.
     if [ -n "$work" ]; then
-      for image in "$work"/install-*/image; do
-        if [ -d "$image" ]; then
+      for stage in "$work"/install-*; do
+        if [ -d "$stage" ]; then
           rm -f -- "$work/installer.exe"
-          echo "Eject the image before removing $work" >&2
+          echo "Close the installer and eject any image before removing $work" >&2
           exit 1
         fi
       done
