@@ -8,6 +8,7 @@ import plistlib
 import shlex
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 from tempfile import mkdtemp
@@ -47,13 +48,26 @@ def stand_in(tool, *args):
         if scenario == "busy":
             # Simulate an unremovable mount point without leaking a real disk.
             if args[0] == "attach":
-                Path(args[args.index("-mountpoint") + 1]).mkdir()
+                (Path(args[args.index("-mountrandom") + 1]) / "busy").mkdir()
                 return 0
             return 1
+        if scenario == "partial":
+            if args[0] == "attach":
+                sys.stdout.buffer.write(plistlib.dumps({
+                    "system-entities": [{"dev-entry": "/dev/disk999999"}],
+                }))
+                return 1
+            assert args[-1] == "/dev/disk999999"
+            return 0
         subprocess.run(["/usr/bin/hdiutil", *args], check=True)
         if args[0] == "attach":
-            mount = Path(args[args.index("-mountpoint") + 1])
-            assert mount.is_mount() and os.statvfs(mount).f_flag & os.ST_RDONLY
+            mount = Path(args[args.index("-mountrandom") + 1])
+            volumes = list(mount.iterdir())
+            assert len(volumes) == (2 if scenario == "multi" else 1)
+            for volume in volumes:
+                assert volume.is_mount() and os.statvfs(volume).f_flag & os.ST_RDONLY
+            with open(os.environ["TRACE"], "a") as f:
+                print(json.dumps(["mounted", *map(str, volumes)]), file=f)
             if scenario == "interrupt":
                 os.kill(int(os.environ["ADAPTER_PID"]), signal.SIGTERM)
         return 0
@@ -74,6 +88,25 @@ def instrument(real):
         assert tool + " " in script
         script = script.replace(tool + " ", command + " ")
     return script.replace("/bin/sleep ", "true ")
+
+
+def two_volumes(root):
+    # Build a two-partition MBR fixture entirely in files, never writing to
+    # device nodes. Give each volume a distinct filesystem UUID.
+    data = bytearray(8 * 512)
+    data[510:512] = b"\x55\xaa"
+    for i in range(2):
+        part = root / f"part{i}.dmg"
+        subprocess.run(["/usr/bin/hdiutil", "create", "-quiet", "-size", "4m",
+                        "-layout", "NONE", "-fs", "HFS+", "-volname", f"Test {i}",
+                        part], check=True)
+        volume = part.read_bytes()
+        struct.pack_into("<B3xB3xII", data, 446 + 16 * i, 0, 0xAF, len(data) // 512,
+                         len(volume) // 512)
+        data.extend(volume)
+    path = root / "multi.dmg"
+    path.write_bytes(data)
+    return path
 
 
 def exercise(root):
@@ -103,15 +136,22 @@ def exercise(root):
         assert result.returncode == status, (result, calls)
         if scenario == "busy":
             assert sum(c[:2] == ["hdiutil", "detach"] for c in calls) == 3
+            (mount / "busy").rmdir()
             mount.rmdir()
         assert not mount.exists(), calls
+        volumes = [Path(v) for c in calls if c[0] == "mounted" for v in c[1:]]
+        assert all(v.parent == mount for v in volumes)
+        if scenario == "multi":
+            assert len(volumes) == 2
+        if scenario == "partial":
+            assert calls[-1] == ["hdiutil", "detach", "-quiet", "/dev/disk999999"]
         expected = ["open", "-n", "-W", "-a"]
-        target = mount / member if member else payload
+        target = volumes[0] / member if volumes else payload
         if target.suffix == ".pkg":
             expected.append(INSTALLER)
         expected.append(str(target))
         assert [c for c in calls if c[0] == "open"] == ([expected] if opened else []), calls
-        return calls
+        return [c for c in calls if c[0] != "mounted"]
 
     for payload, member in [(pkg, ""), (dmg, APP)]:
         check(payload, 1, member, real=True)
@@ -138,6 +178,8 @@ def exercise(root):
     check(dmg, 3, APP, launch=True, scenario="interrupt")
     check(dmg, 3, APP, launch=True, opened=True, scenario="cancel")
     check(dmg, 4, APP, launch=True, scenario="busy")
+    check(dmg, 1, APP, launch=True, scenario="partial")
+    check(two_volumes(root), 1, APP, launch=True, scenario="multi")
     print("Verified macOS publisher checks, GUI handoff, cancellation and image cleanup")
 
 
@@ -149,6 +191,9 @@ if __name__ == "__main__":
         exercise(workspace)
     finally:
         image = workspace / "image"
-        if image.is_mount():
-            subprocess.run(["/usr/bin/hdiutil", "detach", str(image)], check=True)
+        if image.exists():
+            for volume in sorted(image.iterdir()):
+                if volume.is_mount():
+                    subprocess.run(["/usr/bin/hdiutil", "detach", volume], check=True)
+            image.rmdir()
         shutil.rmtree(workspace)

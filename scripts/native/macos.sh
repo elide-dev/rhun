@@ -52,13 +52,27 @@ detach() {
   status=$?
   trap - 0
   trap '' HUP INT TERM
-  # The private mount point was absent before attach. hdiutil removes it
-  # when ejected. Never force an in-use volume off the system.
+  # Eject by private mount path. One detach may remove several volumes.
+  # Never force a busy disk off the system or descend into its contents.
   for delay in 0 1 2; do
     if [ "$delay" -gt 0 ]; then /bin/sleep "$delay"; fi
     [ ! -L "$mount" ] || exit 4
     [ -d "$mount" ] || exit "$status"
-    /usr/bin/hdiutil detach -quiet "$mount" && exit "$status"
+    for volume in "$mount"/*; do
+      [ ! -L "$volume" ] || exit 4
+      [ -d "$volume" ] || continue
+      attachment=
+      /usr/bin/hdiutil detach -quiet "$volume" || :
+    done
+    # A partial attach can return a device without mounting a filesystem.
+    # Never reuse a saved disk number after control has passed to a GUI.
+    if [ -n "$attachment" ]; then
+      device=$(printf '%s\n' "$attachment" | /usr/bin/plutil -extract system-entities.0.dev-entry raw -) || break
+      printf '%s\n' "$device" | /usr/bin/grep -Eq '^/dev/disk[0-9]+(s[0-9]+)*$' || break
+      /usr/bin/hdiutil detach -quiet "$device" || continue
+      attachment=
+    fi
+    /bin/rmdir "$mount" 2>/dev/null && exit "$status"
   done
   printf 'Could not eject the installer image at %s. Close it and eject it manually.\n' "$mount" >&2
   exit 4
@@ -81,12 +95,19 @@ case "$format" in
       check_bytes || exit 1
     mount=${payload%/*}/image
     [ ! -e "$mount" ] && [ ! -L "$mount" ] || exit 1
+    attachment=
     trap detach 0
+    /bin/mkdir -m 700 "$mount" || exit 1
     # Defer cancellation until attach finishes so the exit trap can eject.
-    (trap '' HUP INT TERM
-     /usr/bin/hdiutil attach -quiet -readonly -nobrowse -noautoopen -verify \
-       -noignorebadchecksums -stdinpass -mountpoint "$mount" "$payload") || exit 1
-    target=$mount/$member
+    # -mountpoint assumes one volume. Keep every volume in our private root
+    # and reject multi-volume images before considering any member.
+    attachment=$(trap '' HUP INT TERM
+      /usr/bin/hdiutil attach -plist -readonly -nobrowse -noautoopen -verify \
+        -noignorebadchecksums -stdinpass -mount required -mountrandom "$mount" "$payload") || exit 1
+    set -- "$mount"/*
+    [ "$#" -eq 1 ] && [ -d "$1" ] && [ ! -L "$1" ] || exit 1
+    attachment=
+    target=$1/$member
     [ ! -L "$mount" ] && [ ! -L "$target" ] || exit 1
     case "$member" in
       *.app) [ -d "$target" ] && application "$target" && assess --type execute "$target" || exit 1 ;;
