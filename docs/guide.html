@@ -1,0 +1,503 @@
+<!doctype html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Rhun · Adoption guide</title><style>
+
+*{box-sizing:border-box}body{margin:0}#term{font:16px/1.64 Menlo,monospace;background:#0c1420;color:#d3deec;border:1px solid #2b394b;border-radius:18px;overflow:hidden;text-align:left}
+#term header{font:600 14px -apple-system,BlinkMacSystemFont,sans-serif;letter-spacing:.35px;color:#a8bbce;background:#172333;display:flex;align-items:center;justify-content:center;height:51px;position:relative}
+#term header span{width:11px;height:11px;background:#ff756d;border-radius:50%;position:absolute;left:24px;box-shadow:19px 0 #ffd064,38px 0 #54d99c}
+#term main{padding:24px 29px 28px;overflow:auto}#term pre{margin:0;font:inherit;background:transparent;color:inherit;padding:0;white-space:pre;border:0;overflow:visible}
+#term i{color:#41c5fa;font-style:normal}#term strong{color:#fff;font-weight:600}#term b{font-weight:500;color:#00afff}#term em{color:#74e6bb;font-style:normal}#term small{color:#95abc6;font-size:inherit}#term .gap{margin-top:14px}
+#term main{container-type:inline-size}#term #screen{font-size:2.03cqw;white-space:pre;line-height:1.5}#term header{letter-spacing:0}img{max-width:100%;height:auto}
+body{background:#fafbf9;color:#1a2937;font:17px/1.6 -apple-system,BlinkMacSystemFont,sans-serif}
+.layout{display:grid;grid-template-columns:205px minmax(0,964px);max-width:1300px;gap:54px;padding:52px 36px 100px;margin:auto}
+nav{position:sticky;top:52px;align-self:start;font-size:14px}
+nav a{display:block;padding:8px 0;color:#40586a;text-decoration:none}nav a:hover,nav a.current{color:#007460;font-weight:600}
+.logo{font-size:22px;font-weight:750;letter-spacing:-.5px;display:flex;align-items:center;gap:10px;border-bottom:1px solid #d9e2e5;padding-bottom:18px;margin-bottom:18px;color:#142939}
+.logo svg{width:36px;height:36px}
+.kicker{color:#00745f;letter-spacing:1.55px;font-size:12px;font-weight:700}h1,h2,h3{letter-spacing:-.034em;line-height:1.16;color:#0d2234}h1{font-size:64px;margin:12px 0 18px}h2{font-size:34px;border-top:1px solid #d7e2e3;padding-top:35px;margin:45px 0 16px;scroll-margin-top:20px}h3{font-size:24px;margin-top:32px}
+article{min-width:0}p{max-width:84ch;margin:12px 0}h1+p{font-size:21px;line-height:1.48}a{color:#006e66;text-underline-offset:3px}li{margin:8px 0}code{font: .86em/1.6 Menlo,monospace;background:#e9efef;border-radius:5px;padding:.16em .35em;overflow-wrap:anywhere}article>pre{background:#102030;padding:18px 22px;overflow:auto;border-radius:12px;color:#def0f6;line-height:1.4}pre code{background:none;padding:0}blockquote{margin:24px 0;background:#e9f4ef;border-left:4px solid #00826a;padding:6px 20px}.scroll{overflow:auto}table{width:100%;font-size:16px;border-collapse:collapse}td,th{padding:11px 12px;text-align:left;border-bottom:1px solid #dae1e2}th{background:#eaf0ef}td:first-child{min-width:170px}
+#player{position:relative;margin:28px 0 0}#term{font-size:clamp(12px,1.24vw,16px)}#term main{padding:2.5% 3% 3%}#replay{position:absolute;right:16px;top:10px;background:#213b50;border:1px solid #375266;color:#bdeaff;font:600 13px -apple-system,BlinkMacSystemFont,sans-serif;border-radius:7px;padding:6px 10px;cursor:pointer}#replay:hover{background:#275572}.note{font-size:14px;color:#526677;max-width:none}
+@media(max-width:960px){.layout{display:block;padding:24px}nav{position:static;display:flex;font-size:13px;gap:0 19px;flex-wrap:wrap;margin-bottom:24px}.logo{display:none}h1{font-size:50px}h2{font-size:29px}body{font-size:16px}h1+p{font-size:18px}}
+@media(max-width:700px){.layout{padding:20px 14px}#term pre{white-space:pre-wrap;overflow-wrap:anywhere}#term header{justify-content:start;padding-left:16px}#term header span{display:none}#term{font-size:clamp(9px,2.45vw,13px)}td:first-child{min-width:110px}td,th{padding:9px 7px}table{font-size:14px}}
+</style></head><body><div class="layout"><nav><div class="logo"><svg viewBox="0 0 36 36"><rect width="36" height="36" rx="9" fill="#073b3d"/><path d="M9 26V10h9a6 6 0 0 1 0 12h-4m5-1 8 6" stroke="#8ef0ce" stroke-width="3" fill="none"/></svg>Rhun</div><a href="#try-it-locally">Try it locally</a><a href="#adopt-rhun">Adopt Rhun</a><a href="#inspect-an-install">Inspect an install</a><a href="#guided-installation">Guided installation</a><a href="#style-the-installer">Style the installer</a><a href="#sign-a-release">Sign a release</a><a href="#give-users-an-install-command">Give users an install command</a><a href="#test-elide-in-docker">Test Elide in Docker</a><a href="#reference">Reference</a></nav><article><div class="kicker">RELEASE ENGINEERING &nbsp; / &nbsp; ADOPTION GUIDE</div><h1>Rhun</h1>
+<p><strong>Ship one installer for your release ZIPs.</strong> Give Rhun a list of platforms, URLs and SHA-256 digests. It builds a single <a href="https://github.com/jart/cosmopolitan/releases/tag/5.0.0">Cosmopolitan</a> executable that picks the right archive, downloads it in parallel, verifies it and installs it into a new directory.</p>
+<p>The same file runs on Linux, macOS and Windows. HTTPS, ZIP extraction and signature verification are built in. Rhun runs no post-install scripts. Guided setup, PATH integration and Windows registration are opt-in.</p>
+<section id="player" aria-label="Captured Elide installer output"><div id="term"><header><span></span>Elide &nbsp; / &nbsp; macOS arm64</header><main><pre><strong><i>❯</i> sh ./elide-install.exe --prefix ./elide</strong></pre><pre class="gap" id="screen"></pre></main></div><button id="replay" type="button">▶ &nbsp;Replay</button></section>
+<p><em>Captured from a real Elide install on macOS arm64 using a disposable test key.</em> <a href="../docs/skins.html">Replay the three skins and compare color modes</a>.</p>
+
+<h2 id="try-it-locally">Try it locally</h2>
+<p>Start with a tiny ZIP and an <strong>unsigned development installer</strong>. The example uses a local archive, so you can test the whole install without publishing anything.</p>
+<p>If you already have a trusted <code>rhun.exe</code>, put it in <code>build/</code> and skip the source build. Otherwise, from the repository root on macOS or Linux, review <a href="../mise.toml">mise.toml</a> and <a href="../mise.lock">mise.lock</a>, then run the following commands.</p>
+<pre><code class="language-sh">mise trust
+mise install
+mise run build
+</code></pre>
+<p>The source build needs mise, make, curl, tar with xz and bzip2 support, and shasum. It downloads Cosmocc 5.0.0 and the pinned Elide development CLI. The <a href="../scripts/deps.sh">bootstrap script</a> verifies the Mbed TLS, curl and CA bundle downloads before building. Once you have <code>build/rhun.exe</code>, you can package new releases without recompiling C.</p>
+<h3>Build your first installer</h3>
+<p>Run this from the repository root with Python 3.11 or newer. The command creates a fresh working directory and prints its location.</p>
+<pre><code class="language-sh">demo=$(mktemp -d)
+echo &quot;$demo&quot;
+python3 - &quot;$demo&quot; &lt;&lt;'PY'
+import hashlib, pathlib, platform, sys, zipfile
+
+root = pathlib.Path(sys.argv[1])
+os = {&quot;Darwin&quot;: &quot;macos&quot;, &quot;Linux&quot;: &quot;linux&quot;}[platform.system()]
+arch = {&quot;aarch64&quot;: &quot;arm64&quot;, &quot;arm64&quot;: &quot;arm64&quot;, &quot;x86_64&quot;: &quot;amd64&quot;}[platform.machine()]
+with zipfile.ZipFile(root / &quot;hello.zip&quot;, &quot;w&quot;, zipfile.ZIP_DEFLATED) as archive:
+    archive.writestr(&quot;share/hello.txt&quot;, &quot;Hello from Rhun!\n&quot;)
+data = (root / &quot;hello.zip&quot;).read_bytes()
+(root / &quot;hello.rhun&quot;).write_text(
+    &quot;Hello 1.0.0 39\n&quot;
+    f&quot;{os} {arch} base default zip {len(data)} &quot;
+    f&quot;{hashlib.sha256(data).hexdigest()} https://example.invalid/hello.zip\n&quot;
+)
+PY
+
+sh build/rhun.exe &quot;$demo/hello.rhun&quot; &quot;$demo/install.exe&quot;
+sh &quot;$demo/install.exe&quot; --plan --prefix &quot;$demo/app&quot;
+sh &quot;$demo/install.exe&quot; --archive &quot;$demo/hello.zip&quot; --prefix &quot;$demo/app&quot;
+cat &quot;$demo/app/share/hello.txt&quot;
+</code></pre>
+<p>You should see <strong>Hello from Rhun!</strong> Try the install command again. Rhun refuses to overwrite the existing directory. Change a byte in the ZIP and choose a new destination to see integrity verification fail.</p>
+<h2 id="adopt-rhun">Adopt Rhun</h2>
+<p>The <strong>builder</strong> belongs in your release pipeline. The <strong>installer</strong> is the only executable you hand to users. A descriptor connects them.</p>
+<ol>
+<li><strong>Package the installed tree.</strong> Put <code>bin/mytool</code> at the ZIP root if you want <code>$prefix/bin/mytool</code>. Rhun keeps every directory level. Preserve Unix executable bits and keep the Windows ZIP free of symlinks.</li>
+<li><strong>Verify your release artifacts.</strong> Enforce your signing and provenance policy before generating the descriptor. Compute the byte count and SHA-256 from each verified ZIP. Publish those exact bytes at stable HTTPS URLs with byte-range support.</li>
+<li><strong>Write one row per distribution.</strong> Start from <a href="../examples/elide.rhun">the Elide descriptor</a>. Use <code>default</code> for the usual download and name optional variants after the flags you want users to type.</li>
+<li><strong>Package and test.</strong> Use the unsigned builder command below while iterating. For a release, follow <a href="#sign-a-release">Sign a release</a> using the same reviewed input.</li>
+</ol>
+<pre><code class="language-sh">sh build/rhun.exe examples/elide.rhun ./try-elide.exe
+sh ./try-elide.exe --help
+sh ./try-elide.exe --plan
+</code></pre>
+<h3>Read a descriptor</h3>
+<p>The first line sets the product name, release version and ANSI color index, with an optional skin and palette. Each distribution row describes one ZIP. This is the Linux arm64 row from the working Elide example.</p>
+<pre><code class="language-text">Elide 1.7.0-rc.1 39 aurora #A58AFF #28BBFF #4EEBCD
+linux arm64 base default zip 627381691 6914f1433bad00fea5b4b36c78f63d831bbe3a740f891ccea320fc99acfda696 https://github.com/elide-dev/elide/releases/download/v1.7.0-rc.1/elide.linux-arm64.zip
+</code></pre>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Field, in order</th>
+<th>What to put there</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>OS</td>
+<td><code>linux</code>, <code>macos</code> or <code>windows</code></td>
+</tr>
+<tr>
+<td>Architecture</td>
+<td><code>amd64</code> or <code>arm64</code></td>
+</tr>
+<tr>
+<td>CPU</td>
+<td><code>base</code> for compatibility or <code>avx2</code> for an optimized amd64 build</td>
+</tr>
+<tr>
+<td>Variant</td>
+<td><code>default</code> needs no flag. A row named <code>musl</code> becomes <code>--musl</code></td>
+</tr>
+<tr>
+<td>Format</td>
+<td><code>zip</code> allows Deflate and stored entries. <code>store</code> requires all entries to be stored</td>
+</tr>
+<tr>
+<td>Bytes</td>
+<td>Exact compressed archive length in decimal</td>
+</tr>
+<tr>
+<td>SHA-256</td>
+<td>64 lowercase hexadecimal digits</td>
+</tr>
+<tr>
+<td>URL</td>
+<td>Direct HTTPS URL without credentials or spaces</td>
+</tr>
+</tbody>
+</table></div>
+<p>Fields are whitespace-delimited. Use letters, digits, dots, underscores and hyphens in the name, version and variant. Variant names cannot collide with installer options. Keep the descriptor under 32 KiB including its generated header and terminating NUL. Up to 64 distributions are supported. Each combination of OS, architecture, CPU, variant and format must be unique.</p>
+<p>An optional <code>contents</code> line directly after a ZIP records the number of central directory entries, total expanded bytes and comma-separated top-level names. For the Linux arm64 row above, the line is <code>contents 1882 1713889874 LICENSE.txt,README.txt,bin,conf,doc,include,lib,release</code>. Rhun compares all three fields with the verified ZIP before extracting it.</p>
+<h2 id="inspect-an-install">Inspect an install</h2>
+<pre><code class="language-sh">sh build/elide-install.exe --help
+sh build/elide-install.exe --list
+sh build/elide-install.exe --plan --add-path --shell zsh
+sh build/elide-install.exe --plan --json
+</code></pre>
+<p><strong>No download is needed for these commands.</strong> The plan includes the selected build, SHA-256, transfer policy, signature status, source commit, destination and any requested profile or registry changes. It shows the inventory when the publisher supplied one. A JSON plan goes to stdout and diagnostics go to stderr. The default installation makes no changes to PATH or the registry.</p>
+<p>For a file-by-file review, use a cached ZIP or omit <code>--archive</code> to fetch the selected distribution. Both commands use temporary storage and leave the install destination untouched.</p>
+<pre><code class="language-sh">zip=build/assets/1.7.0-rc.1/elide.macos-arm64.zip
+sh build/elide-install.exe --verify-only --archive &quot;$zip&quot;
+sh build/elide-install.exe --list-files --archive &quot;$zip&quot; &gt; inventory.tsv
+</code></pre>
+<p><code>--verify-only</code> checks the archive length, SHA-256 and ZIP inventory. <code>--list-files</code> does the same checks, then emits one tab-separated row per entry with type, expanded bytes and relative path. These checks skip decompression. Installation additionally checks the extracted data and CRCs.</p>
+<h2 id="guided-installation">Guided installation</h2>
+<p>Enable prompts <strong>when building the installer</strong> by placing <code>interactive on</code> and the desired questions between the product header and the first distribution. Rebuild and sign the descriptor to change them. The checked-in Elide example uses these settings.</p>
+<pre><code class="language-text">interactive on
+question method How would you like to install Elide?
+question path Add Elide to your user PATH?
+question cleanup Archive a previous Rhun installation?
+question confirm Install Elide with these settings?
+</code></pre>
+<p><img src="../docs/guided.png" alt="Signed Elide installer showing the proposed PATH edit, ZIP inventory and final confirmation"></p>
+<p><em>Captured on macOS with a disposable signing key and temporary home shown as <code>~</code>. Declining at the final prompt left the destination and shell profile untouched.</em></p>
+<p>The user starts it with <code>sh ./elide-install.exe --interactive</code>. Omitting the flag always runs unattended. Omitting <code>interactive on</code> disables the feature even if the questions are present. A guided build must include a final <code>confirm</code> question. Each question has a fixed purpose and a printable ASCII label of at most 127 characters. Descriptors cannot supply executable commands.</p>
+<p>Guided setup requires a shared, foreground terminal with line input, color support and at least 40 columns by 8 rows. Redirects, recognized agents and CI, plain mode and unsupported terminals make an explicit interactive request fail before any payload transfer or changes. The installer shows its plan and requires a final <strong>yes</strong>. Press Enter at confirmation, type <code>q</code> or send EOF to leave without installing. The Cosmopolitan shell bootstrap may cache its own <code>.ape-*</code> loader files under the home directory before Rhun starts, even for help or a cancelled run.</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Question</th>
+<th>Behavior</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>method</code></td>
+<td>Offer Rhun's ZIP. For Elide's default destination, detected mise or apt-get can also show instructions and exit. Rhun never launches those programs. Their version and trust policy may differ. A local ZIP or <code>--require-attestation</code> suppresses these alternatives.</td>
+</tr>
+<tr>
+<td><code>path</code></td>
+<td>Offer user PATH integration, defaulting to no. An explicit <code>--add-path</code> already selects it.</td>
+</tr>
+<tr>
+<td><code>cleanup</code></td>
+<td>Report Elide launchers on PATH. At the default destination, offer to move one earlier guided installation with a matching <code>.rhun-install</code> receipt to a private <code>$HOME/.rhun-backup-*</code> directory. The move happens only after the new installation and requested integration succeed. Keep all by default.</td>
+</tr>
+<tr>
+<td><code>confirm</code></td>
+<td>Review the chosen settings and approve the installation. This question is required.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Only a guided install with cleanup enabled at the default location writes the receipt. Rhun leaves unmanaged directories, package-manager installs and shell entries for earlier versions alone. To restore an archived install, move the original directory from its printed backup path back to its old location.</p>
+<h2 id="style-the-installer">Style the installer</h2>
+<p>Run a four-second simulation in your own terminal. It exercises the renderer without downloading, reading or installing a payload. Use <code>--plan</code> for the actual distribution choice.</p>
+<pre><code class="language-sh">sh build/elide-install.exe --preview --skin aurora
+sh build/elide-install.exe --preview --skin ember
+sh build/elide-install.exe --preview --skin tide
+sh build/elide-install.exe --preview --plain
+</code></pre>
+<p><strong>Aurora</strong> draws drifting ribbons of light. <strong>Ember</strong> builds a fire from shaded cells and sparks. <strong>Tide</strong> draws a wave in eighth-cell steps. The <a href="../docs/skins.html">offline gallery</a> replays recorded terminal output from all three at four levels of detail.</p>
+<p>To ship your own colors, add a skin and three RGB stops to the first line of the descriptor before signing. These colors control the artwork, the progress bar and the native Tern theme. Keep the header on one line.</p>
+<pre><code class="language-text">MyTool 2.0.0 39 tide #557DFF #26D7DF #B4F57F
+</code></pre>
+<p>The original three-field header still works. Without a palette the ANSI index supplies the middle stop. Without a skin the artwork defaults to Aurora. Users can override both with a built-in preset via <code>--skin</code> or <code>RHUN_SKIN</code>. The command line wins. The descriptor cannot inject terminal commands or run custom code.</p>
+<h3>How Rhun adapts</h3>
+<p>Rhun detects colors and glyphs independently. A terminal can keep smooth gradients even if it needs ASCII. The full panel collapses to a single line below 54 columns or nine rows. Below 24 columns Rhun uses plain text.</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Preference</th>
+<th>Setting</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Use a built-in preset</td>
+<td><code>RHUN_SKIN=aurora</code>, <code>ember</code> or <code>tide</code></td>
+</tr>
+<tr>
+<td>Choose color depth</td>
+<td><code>RHUN_COLOR=auto</code>, <code>truecolor</code>, <code>256</code>, <code>16</code> or <code>never</code></td>
+</tr>
+<tr>
+<td>Choose glyphs</td>
+<td><code>RHUN_GLYPHS=auto</code>, <code>emoji</code>, <code>unicode</code> or <code>ascii</code></td>
+</tr>
+<tr>
+<td>Keep Unicode but suppress emoji</td>
+<td>Set <code>NO_EMOJI=1</code>. Font coverage is inferred from the terminal and locale</td>
+</tr>
+<tr>
+<td>Use plain logs</td>
+<td><code>--plain</code>, <code>NO_COLOR=1</code>, <code>RHUN_MOTION=off</code> or <code>RHUN_AGENT=1</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>Plain output takes priority over styling. Redirecting stdout or stderr, running under a recognized <a href="../src/terminal.c">agent or CI environment</a>, or using a dumb terminal suppresses animation, emoji, ANSI escapes and terminal queries. A plain preview finishes immediately. Set <code>RHUN_AGENT=1</code> in an automated runner that allocates a PTY without identifying itself.</p>
+<h3>Tern surfaces</h3>
+<p><img src="../docs/tern.png" alt="Elide preview rendered by Tern with a native spinner and gradient progress bar"></p>
+<p>When Tern identifies itself, Rhun attempts a short <a href="https://docs.stencil.so/tern/protocol/handshake.html">Tern Surface Protocol v1 handshake</a> on a shared interactive terminal. A compatible host draws the progress bar, spinner and <a href="../docs/tern-help.png">grouped help page</a> natively. Help uses the same theme in 24-bit, 256-color and 16-color terminals, then falls back to plain text. Guided questions use ordinary terminal line input. If the handshake fails, the ordinary terminal renderer takes over. Rhun skips the probe inside known multiplexers. Set <code>TERN_TSP=0</code> to opt out or <code>TERN_TSP=1</code> to request a probe when a compatible host does not identify itself. Plain mode always skips it.</p>
+<h2 id="sign-a-release">Sign a release</h2>
+<p>A signed installer embeds <strong><code>elide.run</code></strong> and <strong><code>elide.run.sig</code></strong> as ordinary ZIP members. These filenames are fixed even for a different product. The first line of <code>elide.run</code> binds the descriptor to the SHA-256 of the executable stage, including both architecture slices and the pinned public key. The remaining lines are your release descriptor.</p>
+<p>Use a trusted builder, unused output paths and the full fingerprint of a signing-capable GPG primary key. Replace <code>release.rhun</code> with your reviewed input. The private key stays with GnuPG.</p>
+<pre><code class="language-sh">export RHUN_SIGNING_FINGERPRINT=&quot;YOUR_40_HEX_DIGIT_PRIMARY_FINGERPRINT&quot;
+gpg --export &quot;$RHUN_SIGNING_FINGERPRINT&quot; &gt; release.gpg
+sh build/rhun.exe --prepare release.gpg release.rhun elide.run
+gpg --no-options --local-user &quot;${RHUN_SIGNING_FINGERPRINT}!&quot; \
+  --digest-algo SHA256 --detach-sign elide.run
+sh build/rhun.exe --seal release.gpg elide.run elide.run.sig install.exe
+sh build/rhun.exe --verify release.gpg install.exe
+</code></pre>
+<p>You can move the signing step to an offline machine. Return the exact descriptor and detached signature to the same builder. Use <code>unzip -p install.exe elide.run</code> to inspect what you are shipping.</p>
+<blockquote>
+<p><strong>Verify the installer before first use.</strong> A self-check starts after executable code is already running. Someone who replaces the entire installer can replace its verifier and key. Use <code>--verify</code> with an independently trusted matching builder and public key, or authenticate the final executable through your distribution channel.</p>
+</blockquote>
+<p>The signed stage checks the signature and stage digest before processing even <code>--plan</code>. It rejects modified ZIP directories, appended data and repacking. The supported <a href="https://www.rfc-editor.org/rfc/rfc9580.html#section-5.2">OpenPGP profile</a> uses GnuPG v4 RSA primary keys of 2048, 3072 or 4096 bits with exponent 65537 and binary detached SHA-256 signatures. Signing subkeys and Ed25519 are unsupported. Enforce key revocation, expiry and rollback policy in your release process.</p>
+<h3>Verify upstream provenance</h3>
+<p>The <a href="../scripts/elide.py">Elide release generator</a> verifies the Sigstore build bundle for every ZIP and the GitHub SLSA publication statement. It checks the workflow identities, source repository and commit, signed timestamps, and signed artifact names and digests. The generator emits a final <code>@github-v1</code> line with the publication payload, original ECDSA signatures and public keys. The release signer authenticates these pins when signing <code>elide.run</code>.</p>
+<p>At launch, Rhun verifies the original signatures offline and matches every ZIP to the signed publication statement. This verifier supports the compact GitHub-hosted SLSA v1 profile used by Elide. Certificate identities, trust roots, timestamps and transparency evidence are checked during release generation. The installer relies on the release signer for those checks.</p>
+<p>Use <code>--require-attestation</code> to require <strong>both</strong> a signed installer and valid upstream proof. The JSON plan distinguishes a valid embedded proof (<code>attested</code>) from a proof with signed key pins (<code>trusted_attestation</code>). Unsigned development builds fail this policy. A malformed proof fails even without the flag. Generic descriptors may omit upstream proof.</p>
+<h2 id="give-users-an-install-command">Give users an install command</h2>
+<p>After authenticating the download, users can preview the selected archive without fetching it. Choose a new destination under an existing, trusted parent. These commands assume the installer was distributed as <code>elide-install.exe</code>.</p>
+<p><strong>macOS and Linux</strong> can use the APE shell bootstrap.</p>
+<pre><code class="language-sh">sh ./elide-install.exe --plan
+sh ./elide-install.exe --prefix &quot;$HOME/elide-1.7.0-rc.1&quot;
+&quot;$HOME/elide-1.7.0-rc.1/bin/elide&quot; --version
+</code></pre>
+<p><strong>Windows PowerShell</strong> runs the same executable directly.</p>
+<pre><code class="language-powershell">.\elide-install.exe --plan
+.\elide-install.exe --prefix &quot;$HOME\elide-1.7.0-rc.1&quot;
+&amp; &quot;$HOME\elide-1.7.0-rc.1\bin\elide.exe&quot; --version
+</code></pre>
+<p>For upgrades, install into a new versioned directory, check the new launcher, then switch your PATH or application pointer. Keep the previous directory until you are ready to remove it.</p>
+<h3>User PATH and Windows registration</h3>
+<p>Pass the same integration options to <code>--plan</code> first to review exactly which profile or registry key will change.</p>
+<pre><code class="language-sh">sh ./elide-install.exe --plan --add-path --shell zsh
+sh ./elide-install.exe --add-path --shell zsh
+</code></pre>
+<p>On Unix, <code>--add-path</code> appends a quoted, repeat-safe entry for the installed <code>bin</code> directory. The shell defaults to <code>$SHELL</code>, falling back to sh when unset. Rhun checks file ownership and refuses unsafe profiles. Start a new shell to pick up the change.</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Shell</th>
+<th>Profile</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>bash</td>
+<td><code>~/.bashrc</code></td>
+</tr>
+<tr>
+<td>zsh</td>
+<td><code>${ZDOTDIR:-$HOME}/.zshrc</code></td>
+</tr>
+<tr>
+<td>fish</td>
+<td><code>${XDG_CONFIG_HOME:-$HOME/.config}/fish/config.fish</code></td>
+</tr>
+<tr>
+<td>sh</td>
+<td><code>~/.profile</code></td>
+</tr>
+</tbody>
+</table></div>
+<pre><code class="language-powershell">.\elide-install.exe --plan --add-path --register
+.\elide-install.exe --add-path --register
+</code></pre>
+<p>On Windows, <code>--add-path</code> updates the current user's <code>HKCU\Environment\Path</code>. Separately, <code>--register</code> creates a per-user <a href="https://learn.microsoft.com/en-us/windows/win32/shell/app-registration">App Paths</a> entry for <code>bin\elide.exe</code> using the lowercase product name. Existing conflicting registrations are refused. Sign out and back in to refresh the Windows environment.</p>
+<p>Existing PATH entries stay first, so check which executable your shell resolves after an upgrade. Integration runs after the verified tree is in place. If it fails, Rhun returns an error and leaves the installed files and any completed integration steps in place.</p>
+<h3>HTTPS and proxies</h3>
+<p>Rhun uses TLS 1.3 with certificate-chain and hostname verification against the embedded CA bundle. The same checks apply to the speed sample, byte ranges, single-request retries, redirect targets and HTTPS proxies. Redirects must stay on HTTPS. There is no certificate bypass. A network that requires TLS 1.2 or a private CA outside the embedded bundle needs a verified local ZIP or a separately reviewed build with the appropriate trust roots.</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Routing</th>
+<th>Behavior</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Default</td>
+<td>libcurl consults <code>https_proxy</code>, <code>all_proxy</code> and <code>no_proxy</code> or their uppercase equivalents for each destination.</td>
+</tr>
+<tr>
+<td><code>--proxy https://proxy.example:8443</code></td>
+<td>Force the given HTTPS proxy even if the destination matches <code>NO_PROXY</code>. An HTTP CONNECT proxy is also supported.</td>
+</tr>
+<tr>
+<td><code>--no-proxy</code></td>
+<td>Connect directly and ignore proxy environment variables.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Proxy credentials are rejected on the command line. For authenticated proxies, use an HTTPS proxy through the environment. Plans report routing policy without printing proxy URLs or credentials. A plain HTTP proxy can see the CONNECT destination. Use an HTTPS proxy to protect the connection to the proxy itself.</p>
+<h2 id="test-elide-in-docker">Test Elide in Docker</h2>
+<p>The <a href="https://github.com/elide-dev/elide/releases/tag/v1.7.0-rc.1">Elide 1.7.0-rc.1</a> example has five ZIPs. It covers macOS arm64, Windows amd64, Linux arm64 and Linux amd64, plus a Linux amd64 <code>--musl</code> variant. The development CLI installed by mise is separately pinned to 1.6.4.</p>
+<p>For the full run, install Python 3.11+ with TLS 1.3, GnuPG, OpenSSL, Cosign with signed timestamp support, GitHub CLI with source and signer digest support, and Docker. Authenticate <code>gh</code> with read access to <code>elide-dev/runtime</code>. Allow about 2.8 GB for cached ZIPs, additional scratch space and 4 GiB of container memory.</p>
+<pre><code class="language-sh">mise run container
+</code></pre>
+<p>The host verifies the release and generates a disposable signing identity. The container requires attestation and checks the offline JSON plan against the ZIP. The container has no network, a read-only root filesystem and a writable temporary filesystem. It installs the matching Linux ZIP, checks the complete tree against the archive, retries to confirm overwrite protection, then runs the installed launcher.</p>
+<p>To try the guided flow from the same test build, open a human terminal and run the following command. Decline at the last prompt for a preview. The disposable key is for testing only.</p>
+<pre><code class="language-sh">sh build/demo-signed/elide-install.exe --interactive --require-attestation
+</code></pre>
+<p><strong>Recorded result on Linux arm64</strong></p>
+<pre><code class="language-text">Matched 1882 paths including 1630 regular files and 8 links
+Installed Elide 1.7.0-rc.1+6468be8
+</code></pre>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Command</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>mise run test</code></td>
+<td>Offline packaging, signature, PTY, integration and local TLS/proxy tests after the source build</td>
+</tr>
+<tr>
+<td><code>mise run verify</code></td>
+<td>Verify all five upstream ZIPs and compare the generated descriptor with the checked-in example</td>
+</tr>
+<tr>
+<td><code>mise run candidate</code></td>
+<td>Run tests and verification, then build an <strong>unsigned</strong> candidate</td>
+</tr>
+<tr>
+<td><code>mise run container</code></td>
+<td>Build a test-only signed installer under <code>build/demo-signed/</code> and exercise it in Docker</td>
+</tr>
+<tr>
+<td><code>mise run sign</code></td>
+<td>Use <code>RHUN_SIGNING_FINGERPRINT</code> to produce the signed Elide installer under <code>build/signed/</code></td>
+</tr>
+<tr>
+<td><code>sh tests/container.sh build/signed</code></td>
+<td>Exercise the existing signed release on the Docker host's Linux architecture</td>
+</tr>
+</tbody>
+</table></div>
+<h3>Update the Elide release</h3>
+<p><a href="../scripts/elide.py">The verifier</a> fetches ZIPs and Sigstore bundles from <code>elide-dev/elide</code>. It pins the GitHub OIDC issuer, source commit and two workflow identities in <code>elide-dev/runtime</code>. Cosign checks <code>job.build-dist.yml</code>. <a href="https://cli.github.com/manual/gh_attestation_verify">GitHub CLI</a> checks a SLSA v1 statement from <code>job.publish-release.yml</code> and the verifier matches the signed filename and digest. See <a href="https://docs.sigstore.dev/cosign/verifying/verify/">Sigstore verification</a> and <a href="https://docs.github.com/en/actions/concepts/security/artifact-attestations">GitHub artifact attestations</a> for the upstream trust models.</p>
+<p>For a new version, independently review the runtime commit and update <code>VERSION</code> and <code>COMMIT</code> in the verifier. Generate the new descriptor into a temporary file, review the diff against <a href="../examples/elide.rhun">examples/elide.rhun</a>, then replace the example and rerun the container test. Publish only outputs from a successful run in a clean workspace. The generic builder trusts the supplied descriptor.</p>
+<h2 id="reference">Reference</h2>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Option</th>
+<th>Behavior</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--preview</code> · <code>--skin NAME</code> · <code>--plain</code></td>
+<td>Simulate progress, choose artwork or suppress styling</td>
+</tr>
+<tr>
+<td><code>--plan</code> · <code>--dry-run</code></td>
+<td>Review the selection, inventory, trust and destination offline. Add <code>--json</code> for automation</td>
+</tr>
+<tr>
+<td><code>--list</code> · <code>--version</code></td>
+<td>Show every target and variant or print product and release</td>
+</tr>
+<tr>
+<td><code>--list-files</code> · <code>--verify-only</code></td>
+<td>Verify the selected ZIP without installing. The first also emits the file list</td>
+</tr>
+<tr>
+<td><code>--interactive</code></td>
+<td>Ask the questions enabled by the release in a supported human terminal</td>
+</tr>
+<tr>
+<td><code>--require-attestation</code></td>
+<td>Reject unsigned installers and missing upstream proof</td>
+</tr>
+<tr>
+<td><code>--add-path</code> · <code>--shell NAME</code></td>
+<td>Append the installed bin directory to user PATH. Select the Unix profile explicitly if needed</td>
+</tr>
+<tr>
+<td><code>--register</code></td>
+<td>Register the launcher in Windows App Paths for the current user</td>
+</tr>
+<tr>
+<td><code>--proxy URL</code> · <code>--no-proxy</code></td>
+<td>Override proxy routing or connect directly</td>
+</tr>
+<tr>
+<td><code>--prefix DIR</code></td>
+<td>Choose a new directory. The default is <code>$HOME/.NAME-VERSION-VARIANT</code></td>
+</tr>
+<tr>
+<td><code>--archive FILE</code></td>
+<td>Use a local copy of the selected ZIP with the same length and digest checks</td>
+</tr>
+<tr>
+<td><code>--jobs N</code></td>
+<td>Use 1–16 workers. Defaults to at most eight. Use 1 to disable parallel transfers</td>
+</tr>
+<tr>
+<td><code>--mbps N</code></td>
+<td>Override the throughput estimate when both ZIP formats are offered</td>
+</tr>
+<tr>
+<td><code>--help</code> · <code>--licenses</code></td>
+<td>List available variant flags or print embedded dependency notices</td>
+</tr>
+<tr>
+<td><code>NO_COLOR=1</code></td>
+<td>Disable the terminal progress bar. Redirected output also omits it</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>Selection.</strong> Rhun checks the host OS, architecture and usable AVX2 support. An eligible AVX2 row wins over the baseline for the chosen variant. If both formats are available, Rhun samples up to 1 MiB to estimate transfer and decode time. Local archives, guided installation, previews and <code>--plan</code> assume 100 Mbps unless overridden, so their selection can differ from a live run.</p>
+<p><strong>Transfer and extraction.</strong> Large downloads use HTTPS byte ranges. A failed range batch retries as one GET. Rhun verifies the full SHA-256 before extracting, inflates independent ZIP entries concurrently, checks CRCs, creates relative links last and renames the staged tree into place. A single Deflate stream uses one worker. Reserve space for the archive and expanded tree. An interruption can leave a sibling staging directory.</p>
+<p><strong>Archive limits.</strong> Use classic ZIP below 4 GiB, at most 30,000 entries and at most 8 GiB expanded. Use simple ASCII paths without traversal components or Windows device names. Archive comments, Windows symlinks, ZIP64, xz and zstd are unsupported. See <a href="../src/unpack.c">the extractor</a> for the exact path and link checks.</p>
+</article></div>
+<script>
+const update=()=>{let links=[...document.querySelectorAll('nav a')];let index=links.filter(el=>document.querySelector(el.hash).getBoundingClientRect().top<110).length;links.forEach((a,i)=>a.classList.toggle('current',i===index-1))};window.addEventListener('scroll',update);update();
+const $=id=>document.getElementById(id);
+const basic=['#151a22','#e77279','#7acb99','#e6bd6e','#779cff','#c993ee','#6fced3','#c7d0dc','#8492a4','#ff8f92','#94e99d','#ffdf87','#a0bfff','#e9b6ff','#85f0ec','#ffffff'];
+function indexed(i){
+  if(i<16)return basic[i];
+  if(i>=232){const n=8+(i-232)*10;return 'rgb('+[n,n,n]+')'}
+  const channel=n=>[0,95,135,175,215,255][Math.floor((i-16)/n)%6];
+  return 'rgb('+[36,6,1].map(channel)+')';
+}
+function display(text){
+  const body=document.createDocumentFragment();
+  let color='',bold=false,dim=false;
+  const parts=text.split(/\x1b\[([0-9;]*)m/);
+  for(let i=0;i<parts.length;i++){
+    if(i%2){
+      const codes=parts[i].split(';').map(Number);
+      while(codes.length){
+        const n=codes.shift();
+        if(n===0){color='';bold=dim=false}
+        else if(n===1)bold=true;
+        else if(n===2)dim=true;
+        else if(n===22)dim=bold=false;
+        else if(n===39)color='';
+        else if(n>=30&&n<=37)color=indexed(n-30);
+        else if(n>=90&&n<=97)color=indexed(n-82);
+        else if(n===38)color=codes.shift()===2?'rgb('+codes.splice(0,3)+')':indexed(codes.shift());
+      }
+    }else if(parts[i]){
+      const span=document.createElement('span');
+      span.textContent=parts[i];
+      span.style.color=color;
+      // Browser fallback fonts can give Braille or emoji a proportional width.
+      // Each preview glyph uses one column, except surrogate pairs (two).
+      if(!parts[i].includes('\n')&&/[^ -~]/.test(parts[i])){
+        span.style.display='inline-block';
+        span.style.width=parts[i].length+'ch';
+      }
+      if(bold)span.style.fontWeight='bold';
+      if(dim)span.style.opacity='.7';
+      body.appendChild(span);
+    }
+  }
+  $('screen').replaceChildren(body);
+}
+
+const bytes=Uint8Array.from(atob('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'),c=>c.charCodeAt(0));
+new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate'))).json().then(frames=>{
+  display(frames[30]);
+  const replay=$('replay');
+  replay.onclick=()=>{
+    replay.disabled=true; replay.textContent='Playing…';
+    let i=0;
+    const timer=setInterval(()=>{
+      display(frames[i++]);
+      if(i===frames.length){
+        clearInterval(timer);
+        replay.disabled=false;replay.textContent='▶  Replay';
+      }
+    },40);
+  };
+});
+</script></body></html>

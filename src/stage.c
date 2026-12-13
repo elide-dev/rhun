@@ -1,0 +1,410 @@
+#include "guide.h"
+#include "seal.h"
+#include "transport.h"
+#include "work.h"
+#include <libc/x/x.h>
+#include <mbedtls/sha256.h>
+#include <signal.h>
+#include <sys/mman.h>
+#include <time.h>
+
+asm(".pushsection .rodata\nlicenses:\n.incbin \"build/curl-8.24.0/COPYING\"\n"
+    ".incbin \"build/tls/LICENSE\"\n.byte 0\n.popsection");
+extern char licenses[];
+static volatile Config settings = {STAMP};
+static Release r;
+
+static char tmp[1024];
+int jobs;
+static void failure(const char *message) {
+  ui_finish(false);
+  die(message);
+}
+bool parallel(void *(*fn)(void *), int n) {
+  pthread_t t[MAX_JOBS];
+  int i = 0;
+  for (; i < n; i++)
+    if (pthread_create(t + i, NULL, fn, (void *)(intptr_t)i))
+      break;
+  bool ok = i == n;
+  while (i)
+    pthread_join(t[--i], NULL);
+  return ok;
+}
+static int fd = -1;
+static unsigned char *buf = MAP_FAILED;
+static size_t mapped;
+static void cleanup(void) {
+  if (buf != MAP_FAILED)
+    munmap(buf, mapped);
+  if (fd >= 0)
+    close(fd);
+  if (*tmp)
+    rmrf(tmp);
+}
+static bool avx2(void) {
+#ifdef __x86_64__
+  if (X86_HAVE(AVX2) && X86_HAVE(AVX) && X86_HAVE(OSXSAVE)) {
+    unsigned lo, hi;
+    asm volatile("xgetbv" : "=a"(lo), "=d"(hi) : "c"(0));
+    return (lo & 6) == 6;
+  }
+#endif
+  return false;
+}
+static void verify(Asset *a, unsigned char *buf) {
+  unsigned char hash[32];
+  char hex[65];
+  ui_phase(VERIFY, a->size);
+  mbedtls_sha256_context ctx;
+  mbedtls_sha256_init(&ctx);
+  if (mbedtls_sha256_starts(&ctx, 0))
+    failure("SHA-256 failed");
+  for (size_t i = 0; i < a->size;) {
+    size_t n = a->size - i;
+    if (n > 1 << 20)
+      n = 1 << 20;
+    if (mbedtls_sha256_update(&ctx, buf + i, n))
+      failure("SHA-256 failed");
+    i += n;
+    ui_update(i);
+  }
+  if (mbedtls_sha256_finish(&ctx, hash))
+    failure("SHA-256 failed");
+  mbedtls_sha256_free(&ctx);
+  for (int i = 0; i < 32; i++)
+    sprintf(hex + i * 2, "%02x", hash[i]);
+  if (strcmp(hex, a->sha))
+    failure("SHA-256 mismatch");
+}
+static int number(char *s) {
+  char *end;
+  long n = strtol(s, &end, 10);
+  if (*end || n < 1 || n > 10000000)
+    die("invalid positive number");
+  return n;
+}
+int main(int argc, char **argv) {
+  Config cfg = settings;
+  int self = open(GetProgramExecutableName(), O_RDONLY);
+  struct stat info;
+  if (self < 0 || fstat(self, &info) || info.st_size <= 0 ||
+      info.st_size > MAX_IMAGE)
+    die("cannot read installer for verification");
+  Byte *image = mmap(NULL, info.st_size, PROT_READ, MAP_PRIVATE, self, 0);
+  if (image == MAP_FAILED)
+    die("cannot map installer");
+  inspect(image, info.st_size, &cfg, &r);
+  munmap(image, info.st_size);
+  close(self);
+#ifdef REQUIRE_SIGNATURE
+  fprintf(stderr, "OpenPGP signature and stage SHA-256 verified\n");
+  if (r.attested)
+    fprintf(stderr, "Upstream build signatures and GitHub provenance verified "
+                    "against signed keys\n");
+#else
+  fprintf(stderr, "Unsigned development installer\n");
+#endif
+  const char *os = IsWindows() ? "windows"
+                   : IsXnu()   ? "macos"
+                   : IsLinux() ? "linux"
+                               : "unsupported";
+#ifdef __aarch64__
+  const char *arch = "arm64";
+#else
+  const char *arch = "amd64";
+#endif
+  enum {
+    INSTALL_MODE,
+    HELP,
+    VERSION,
+    LIST,
+    PLAN,
+    PREVIEW,
+    LICENSES,
+    FILES,
+    VERIFY_ONLY
+  } mode = INSTALL_MODE;
+  bool selected = false, json = false, no_proxy = false;
+  const char *variant = "default", *prefix = NULL, *archive = NULL,
+             *proxy = NULL;
+  Plan plan = {.app = {
+                   .release = &r,
+#ifdef REQUIRE_SIGNATURE
+                   .signed_stage = true,
+#endif
+               }};
+  Presentation *app = &plan.app;
+  const char *skin = getenv("RHUN_SKIN");
+  if (skin && valid_skin(skin))
+    app->skin = skin;
+  double mbps = 0;
+  jobs = sysconf(_SC_NPROCESSORS_ONLN);
+  if (jobs < 1)
+    jobs = 1;
+  if (jobs > 8)
+    jobs = 8;
+  for (int i = 1; i < argc; i++) {
+    const char *arg = argv[i];
+    int action = INSTALL_MODE;
+    if (!strcmp(arg, "--help") || !strcmp(arg, "-h"))
+      action = HELP;
+    else if (!strcmp(arg, "--version"))
+      action = VERSION;
+    else if (!strcmp(arg, "--licenses"))
+      action = LICENSES;
+    else if (!strcmp(arg, "--list"))
+      action = LIST;
+    else if (!strcmp(arg, "--plan") || !strcmp(arg, "--dry-run"))
+      action = PLAN;
+    else if (!strcmp(arg, "--list-files"))
+      action = FILES;
+    else if (!strcmp(arg, "--verify-only"))
+      action = VERIFY_ONLY;
+    else if (!strcmp(arg, "--preview"))
+      action = PREVIEW;
+    else if (!strcmp(arg, "--interactive"))
+      plan.interactive = true;
+    else if (!strcmp(arg, "--require-attestation"))
+      plan.require_attestation = true;
+    else if (!strcmp(arg, "--plain"))
+      app->plain = true;
+    else if (!strcmp(arg, "--json"))
+      json = true;
+    else if (!strcmp(arg, "--add-path"))
+      plan.integration.add_path = true;
+    else if (!strcmp(arg, "--register"))
+      plan.integration.reg = true;
+    else if (!strcmp(arg, "--no-proxy"))
+      no_proxy = true;
+    else if (!strcmp(arg, "--skin") || !strcmp(arg, "--shell") ||
+             !strcmp(arg, "--proxy") || !strcmp(arg, "--prefix") ||
+             !strcmp(arg, "--archive") || !strcmp(arg, "--jobs") ||
+             !strcmp(arg, "--mbps")) {
+      if (++i >= argc || !*argv[i] || !strncmp(argv[i], "--", 2) ||
+          !strcmp(argv[i], "-h"))
+        die("expected a value after option (see --help)");
+      char *value = argv[i];
+      for (unsigned char *p = (unsigned char *)value; *p; p++)
+        if (*p < 32 || *p == 127)
+          die("control character in option value");
+      if (!strcmp(arg, "--skin")) {
+        if (!valid_skin(value))
+          die("expected --skin aurora, ember or tide");
+        app->skin = value;
+      } else if (!strcmp(arg, "--shell"))
+        plan.integration.shell = value;
+      else if (!strcmp(arg, "--proxy"))
+        proxy = value;
+      else if (!strcmp(arg, "--prefix"))
+        prefix = value;
+      else if (!strcmp(arg, "--archive"))
+        archive = value;
+      else if (!strcmp(arg, "--jobs"))
+        jobs = number(value);
+      else
+        mbps = number(value);
+    } else if (!strncmp(arg, "--", 2) && !selected) {
+      for (unsigned k = 0; k < r.count; k++)
+        if (!strcmp(arg + 2, r.assets[k].flavor))
+          selected = true;
+      if (!selected)
+        die("unknown option or variant (see --help)");
+      variant = arg + 2;
+    } else
+      die("unknown option or conflicting variants (see --help)");
+    if (action) {
+      if (mode)
+        die("choose a single action (see --help)");
+      mode = action;
+    }
+  }
+  if (jobs < 1 || jobs > MAX_JOBS)
+    die("invalid job count (1 to 16)");
+  if (json && mode != PLAN)
+    die("--json requires --plan");
+  if (plan.interactive && mode != INSTALL_MODE)
+    die("--interactive is only for installation");
+  if (plan.require_attestation && (!app->signed_stage || !r.attested))
+    die("--require-attestation needs a signed installer and verified upstream "
+        "provenance");
+  if (mode == HELP) {
+    help(*app);
+    return 0;
+  }
+  if (mode == VERSION) {
+    printf("%s %s\n", r.name, r.version);
+    return 0;
+  }
+  if (mode == LIST) {
+    distributions(&r);
+    return 0;
+  }
+  if (mode == LICENSES) {
+    puts(licenses);
+    return 0;
+  }
+  if (plan.interactive)
+    check_terminal(&plan);
+  if (!transport_configure(proxy, no_proxy))
+    die("invalid proxy options (use --proxy http[s]://host[:port] or "
+        "--no-proxy)");
+  bool readonly = mode == FILES || mode == VERIFY_ONLY;
+  bool fast = avx2();
+  Asset *compressed = NULL, *stored = NULL;
+  bool tuned = false;
+  for (unsigned i = 0; i < r.count; i++) {
+    Asset *a = &r.assets[i];
+    if (strcmp(os, a->os) || strcmp(arch, a->arch) ||
+        strcmp(variant, a->flavor) || (!fast && strcmp(a->cpu, "base")))
+      continue;
+    bool optimized = !strcmp(a->cpu, "avx2");
+    if (tuned && !optimized)
+      continue;
+    if (!tuned && optimized) {
+      compressed = stored = NULL;
+      tuned = true;
+    }
+    if (!strcmp(a->format, "store"))
+      stored = a;
+    else
+      compressed = a;
+  }
+  Asset *best = compressed ? compressed : stored;
+  if (compressed && stored) {
+    signal(SIGPIPE, SIG_IGN);
+    if (!mbps)
+      mbps = (mode == PLAN || mode == PREVIEW || archive || plan.interactive)
+                 ? 100
+                 : sample_mbps(compressed);
+    // Estimate sequential transfer + decode using conservative per-core MB/s.
+    double deflate = compressed->size * (8.0 / mbps + 1.0 / (jobs * 100));
+    double copy = stored->size * (8.0 / mbps + 1.0 / (jobs * 1500));
+    if (copy < deflate)
+      best = stored;
+  }
+  if (!best)
+    die("unsupported host or variant (see --help)");
+  app->asset = best;
+  app->jobs = jobs;
+  app->preview = mode == PREVIEW;
+  plan.archive = archive;
+  if (app->preview) {
+    if (!ui_start(*app))
+      printf("%s %s | %s-%s | simulated preview\n", r.name, r.version, os,
+             arch);
+    fflush(stdout);
+    ui_preview(best->size);
+    return 0;
+  }
+  bool animated = false;
+  struct stat st;
+  char dest[901];
+  if (readonly) {
+    const char *base = getenv("TMPDIR");
+    if (!base || !*base)
+      base = IsWindows() ? getenv("TEMP") : "/tmp";
+    if (!base || !*base ||
+        snprintf(tmp, sizeof tmp, "%s/rhun-XXXXXX", base) >= sizeof tmp ||
+        !mkdtemp(tmp))
+      die("cannot create private verification directory");
+    app->plain = true;
+    ui_start(*app);
+  } else {
+    if (!prefix) {
+      plan.home = getenv("HOME");
+      if (!plan.home || !*plan.home)
+        plan.home = getenv("USERPROFILE");
+      if (!plan.home || !*plan.home ||
+          snprintf(dest, sizeof dest, "%s/.%s-%s-%s", plan.home, r.name,
+                   r.version, variant) >= sizeof dest)
+        die("specify --prefix");
+      prefix = dest;
+    }
+    if (!*prefix || strlen(prefix) > 900)
+      die("invalid prefix");
+    for (const unsigned char *p = (const unsigned char *)prefix; *p; p++)
+      if (*p < 32 || *p == 127)
+        die("control character in prefix");
+    plan.prefix = prefix;
+    if (plan.interactive) {
+      if (!questions(&plan))
+        return 0;
+    } else {
+      if (!integration_plan(&plan.integration, prefix, r.name))
+        return 1;
+      if (mode == PLAN) {
+        describe(&plan, json);
+        return 0;
+      }
+    }
+    if (!plan.interactive &&
+        (plan.integration.reg || plan.integration.add_path))
+      fprintf(stderr, "%s\n", plan.integration.summary);
+    animated = ui_start(*app);
+    if (!animated && !plan.interactive)
+      describe(&plan, false);
+    if (!lstat(prefix, &st) || errno != ENOENT)
+      failure("destination must be new");
+    snprintf(tmp, sizeof tmp, "%s.rhun-XXXXXX", prefix);
+    if (!mkdtemp(tmp))
+      failure("cannot stage beside destination");
+  }
+  atexit(cleanup);
+  char path[1100], root[1100];
+  snprintf(path, sizeof path, "%s/payload", tmp);
+  snprintf(root, sizeof root, "%s/tree", tmp);
+  fd = open(path, O_RDWR | O_CREAT | O_EXCL, 0600);
+  if (fd < 0 || ftruncate(fd, best->size))
+    failure("cannot allocate payload");
+  mapped = best->size;
+  buf = mmap(NULL, best->size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+  if (buf == MAP_FAILED)
+    failure("cannot map payload");
+  signal(SIGPIPE, SIG_IGN);
+  ui_phase(archive ? READ_ARCHIVE : DOWNLOAD, best->size);
+  if (archive) {
+    FILE *f = fopen(archive, "rb");
+    if (!f)
+      failure("cannot open local archive");
+    for (size_t i = 0; i < best->size;) {
+      size_t n = best->size - i;
+      if (n > 1 << 20)
+        n = 1 << 20;
+      if (fread(buf + i, 1, n, f) != n)
+        failure("wrong archive length or read error");
+      i += n;
+      ui_update(i);
+    }
+    if (fgetc(f) != EOF || ferror(f))
+      failure("wrong archive length or read error");
+    fclose(f);
+  } else if (!fetch(best, buf))
+    failure("download failed");
+  verify(best, buf);
+  if (readonly) {
+    if (!unpack(buf, best->size, NULL, best, mode == FILES))
+      failure("invalid archive or inventory mismatch");
+    fprintf(stderr, "SHA-256 and ZIP inventory verified\n");
+    return fflush(stdout) || ferror(stdout) ? 1 : 0;
+  }
+  if (!animated) {
+    puts("SHA-256 verified");
+    fflush(stdout);
+  }
+  if (mkdir(root, 0700) || !unpack(buf, best->size, root, best, false))
+    failure("invalid archive or extraction error");
+  if (!record_install(&plan, root))
+    failure("cannot record installation");
+  ui_phase(INSTALL, 1);
+  if (!lstat(prefix, &st) || errno != ENOENT || rename(root, prefix))
+    failure("cannot publish installation");
+  ui_finish(true);
+  if (animated)
+    puts("SHA-256 verified");
+  printf("Installed %s in %s\n", r.name, prefix);
+  if (!integration_apply(&plan.integration) || !archive_previous(&plan)) {
+    fprintf(stderr, "The installed files were kept in %s.\n", prefix);
+    return 1;
+  }
+}

@@ -1,0 +1,6 @@
+Elide 1.6.4 39
+macos arm64 base default zip 610998201 b26ebafc8a7a629e40ba55f7c68d16d29d398f5373feeeda6a1e0d71e0b86789 https://github.com/elide-dev/elide/releases/download/v1.6.4/elide.macos-arm64.zip
+linux amd64 base default zip 671519713 1d20070b4df4e35c6aec828963e80966eaba4cbdc92dc89f544b4a63fb276a98 https://github.com/elide-dev/elide/releases/download/v1.6.4/elide.linux-amd64.zip
+linux arm64 base default zip 632307100 aa30aa86ab226f7a447251d2d037c993a635d4db297c85eb581bc1f62fc78da5 https://github.com/elide-dev/elide/releases/download/v1.6.4/elide.linux-arm64.zip
+windows amd64 base default zip 581727573 34ba8fb6f069ca98de633e6838d972e5108b2d53b8fb31b38116972de7182dfb https://github.com/elide-dev/elide/releases/download/v1.6.4/elide.windows-amd64.zip
+linux amd64 base musl zip 273473488 db949aa9a9c36117d2d427373d39ac1554f037c5d1a18bd21011359444199786 https://github.com/elide-dev/elide/releases/download/v1.6.4/elide.linux-amd64-musl.zip

@@ -1,0 +1,39 @@
+[tools]
+"github:elide-dev/elide" = "1.6.4"
+"github:jart/cosmopolitan" = { version = "5.0.0", asset_pattern = "cosmocc-5.0.0.zip", filter_bins = "cosmocc" }
+
+[tasks.build]
+run = 'make COSMO="$(mise where github:jart/cosmopolitan)"'
+
+[tasks.test]
+depends = ["build"]
+run = """
+set -eu
+for suite in test signing provenance ui tern guide integration transport; do
+  python3 "tests/$suite.py"
+done
+"""
+
+[tasks.verify]
+run = "mkdir -p build && python3 scripts/elide.py > build/verified.rhun && diff -u examples/elide.rhun build/verified.rhun"
+
+[tasks.candidate]
+depends = ["verify", "test"]
+run = """
+set -eu
+mkdir -p build/candidate
+out=build/candidate/elide-install.exe
+rm -f "$out.tmp"
+sh build/rhun.exe build/verified.rhun "$out.tmp"
+cmp build/elide-install.exe "$out.tmp"
+mv "$out.tmp" "$out"
+shasum -a 256 "$out"
+"""
+
+[tasks.sign]
+depends = ["candidate"]
+run = "python3 scripts/sign.py"
+
+[tasks.container]
+depends = ["candidate"]
+run = "python3 tests/demo.py && sh tests/container.sh build/demo-signed"

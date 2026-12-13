@@ -1,0 +1,114 @@
+#include "seal.h"
+asm(".pushsection .rodata\n"
+    "stage:\n.incbin \"build/stage.exe\"\nendstage:\n"
+    "sealed:\n.incbin \"build/signed-stage.exe\"\nendsealed:\n.popsection");
+extern const Byte stage[], endstage[], sealed[], endsealed[];
+static Envelope envelope;
+static Release release;
+static Byte raw[SLOT];
+
+static size_t readfile(const char *name, Byte *data, size_t cap) {
+  FILE *f = fopen(name, "rb");
+  if (!f)
+    die("cannot open input");
+  size_t n = fread(data, 1, cap, f);
+  if (!n || fgetc(f) != EOF || ferror(f))
+    die("empty, unreadable or oversized input");
+  fclose(f);
+  return n;
+}
+static void save(const char *name, const Byte *data, size_t len, int mode) {
+  int fd = open(name, O_CREAT | O_EXCL | O_WRONLY, mode);
+  if (fd < 0)
+    die("cannot create output (already exists?)");
+  bool ok = write(fd, data, len) == len;
+  if (close(fd) || !ok) {
+    unlink(name);
+    die("cannot write output");
+  }
+}
+static Byte *personalize(Config *cfg, bool sign) {
+  const Byte *base = sign ? sealed : stage;
+  size_t len = cfg->length = sign ? endsealed - sealed : endstage - stage;
+  Byte *out = malloc(len);
+  if (!out)
+    die("out of memory");
+  memcpy(out, base, len);
+  int patches = 0;
+  for (size_t i = 0; i + sizeof *cfg <= len; i++) {
+    if (!memcmp(base + i, STAMP, sizeof(STAMP))) {
+      memcpy(out + i, cfg, sizeof *cfg);
+      i += sizeof *cfg - 1;
+      patches++;
+    }
+  }
+  if (patches != 2)
+    die("expected one key slot per architecture");
+  return out;
+}
+int main(int argc, char **argv) {
+  if (argc == 2 && (!strcmp(argv[1], "--help") || !strcmp(argv[1], "-h"))) {
+    puts("Rhun  |  Build and verify standalone installers\n"
+         "\n  rhun.exe RELEASE.rhun OUTPUT.exe           Unsigned development "
+         "build\n"
+         "  rhun.exe --prepare PUBLIC.gpg RELEASE.rhun elide.run\n"
+         "  rhun.exe --seal PUBLIC.gpg elide.run elide.run.sig OUTPUT.exe\n"
+         "  rhun.exe --verify PUBLIC.gpg INSTALLER.exe\n"
+         "\nUse a trusted copy of the matching builder and public key.\n"
+         "Sign elide.run between --prepare and --seal with GnuPG RSA/SHA-256.\n"
+         "The generated installer supports --help, --plan and --list-files.");
+    return 0;
+  }
+  bool prep = argc == 5 && !strcmp(argv[1], "--prepare");
+  bool seal = argc == 6 && !strcmp(argv[1], "--seal");
+  bool verify = argc == 4 && !strcmp(argv[1], "--verify");
+  bool sign = prep || seal || verify;
+  if (!sign && (argc != 3 || argv[1][0] == '-'))
+    die("usage: rhun.exe RELEASE OUTPUT.exe\n"
+        "  --prepare PUBLIC.gpg RELEASE elide.run\n"
+        "  --seal PUBLIC.gpg elide.run elide.run.sig OUTPUT.exe\n"
+        "  --verify PUBLIC.gpg INSTALLER.exe");
+  Config cfg = {STAMP};
+  if (sign) {
+    Byte packet[sizeof cfg.key];
+    FILE *f = fopen(argv[2], "rb");
+    if (!f)
+      die("cannot open public key");
+    size_t n = fread(packet, 1, sizeof packet, f);
+    fclose(f);
+    public_key(&cfg, packet, n);
+  }
+  Byte *image = personalize(&cfg, sign);
+  const char *output = argv[argc - 1];
+  if (verify) {
+    Byte *candidate = malloc(MAX_IMAGE);
+    if (!candidate)
+      die("out of memory");
+    size_t n = readfile(argv[3], candidate, MAX_IMAGE);
+    if (n < cfg.length || memcmp(candidate, image, cfg.length))
+      die("installer differs from trusted stage or key");
+    inspect(candidate, n, &cfg, &release);
+    puts("Verified stage and OpenPGP signature");
+    return 0;
+  }
+  if (seal) {
+    envelope.n = readfile(argv[3], envelope.run, SLOT - 1);
+    envelope.s = readfile(argv[4], envelope.sig, MAX_SIG);
+  } else {
+    size_t n = readfile(argv[prep ? 3 : 1], raw, sizeof raw - 1);
+    prepare(image, &cfg, &envelope, raw, n);
+    if (prep) {
+      if (memchr(raw, 0, n))
+        die("invalid release descriptor");
+      parse_checked((char *)raw, &release);
+      save(output, envelope.run, envelope.n, 0600);
+      return 0;
+    }
+  }
+  validate(image, &cfg, &envelope, &release);
+  size_t len;
+  Byte *out = package(image, &cfg, &envelope, &len);
+  save(output, out, len, 0700);
+  printf("%s %s | %u distributions | %s | %s\n", release.name, release.version,
+         release.count, seal ? "signed" : "unsigned", output);
+}

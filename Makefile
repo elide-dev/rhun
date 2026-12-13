@@ -1,0 +1,31 @@
+COSMO := $(shell mise where github:jart/cosmopolitan)
+export PATH := $(COSMO)/bin:$(PATH)
+CURL = build/curl-8.24.0
+TLS = build/tls
+FLAGS = -Os -D_COSMO_SOURCE -I$(CURL)/include -I$(TLS)/include
+LIBS = $(CURL)/lib/.libs/libcurl.a $(TLS)/library/libmbedtls.a $(TLS)/library/libmbedx509.a $(TLS)/library/libmbedcrypto.a
+
+all: build/elide-install.exe
+
+build/deps: scripts/deps.sh scripts/configure.sh
+	sh scripts/deps.sh
+	touch $@
+
+COMMON = src/provenance.c src/provenance.h src/release.h src/seal.h src/seal.c build/deps
+UI = src/integration.h src/transport.h src/guide.h src/skin.h src/ui.h src/terminal.h src/tern.h
+STAGE = src/provenance.c src/integration.c src/guide.c src/questions.c src/stage.c src/skin.c src/ui.c src/terminal.c src/tern.c src/unpack.c src/fetch.c src/seal.c
+CRYPTO = $(TLS)/library/libmbedcrypto.a
+
+build/stage.exe: $(STAGE) $(UI) src/work.h $(COMMON)
+	$(COSMO)/bin/cosmocc $(FLAGS) -o $@ $(STAGE) $(LIBS)
+
+build/signed-stage.exe: $(STAGE) $(UI) src/work.h $(COMMON) src/pgp.c
+	$(COSMO)/bin/cosmocc $(FLAGS) -DREQUIRE_SIGNATURE -o $@ $(STAGE) src/pgp.c $(LIBS)
+
+build/rhun.exe: src/builder.c $(COMMON) src/pgp.c build/stage.exe build/signed-stage.exe
+	$(COSMO)/bin/cosmocc $(FLAGS) -DBUILDER -o $@ src/builder.c src/seal.c src/provenance.c src/pgp.c $(CRYPTO)
+
+build/elide-install.exe: build/rhun.exe examples/elide.rhun
+	rm -f $@.tmp
+	sh build/rhun.exe examples/elide.rhun $@.tmp
+	mv $@.tmp $@

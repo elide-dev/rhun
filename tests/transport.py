@@ -1,0 +1,220 @@
+"""Offline TLS and proxy checks with a disposable CA and a real APE installer."""
+from contextlib import contextmanager
+import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import io
+import os
+from pathlib import Path
+import select
+import socket
+import ssl
+import subprocess
+from tempfile import TemporaryDirectory
+import threading
+import unittest
+import zipfile
+
+from test import ARCH, OS, BUILDER, run
+
+
+def fixture_builder(root):
+    # Use the same sources and pinned libraries, but build the fixture in an
+    # isolated tree. The production root bundle and binaries stay untouched.
+    repo = BUILDER.parent.parent
+    build = root / "build"
+    build.mkdir()
+    (build / "ca.pem").symlink_to(root / "ca.pem")
+    (root / "src").symlink_to(repo / "src")
+    for path in [repo / "build/tls", *repo.glob("build/curl-*/")]:
+        (build / path.name).symlink_to(path)
+    subprocess.run(["make", "-s", "-f", repo / "Makefile", "-o", "build/deps",
+                    "build/rhun.exe"], cwd=root, check=True)
+    return build / "rhun.exe"
+
+
+def certificates(root):
+    def openssl(*args):
+        subprocess.run(["openssl", *args], cwd=root, check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+
+    openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+            "-subj", "/CN=Rhun test root", "-keyout", "root.key", "-out", "ca.pem",
+            "-addext", "basicConstraints=critical,CA:TRUE")
+    openssl("req", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=localhost",
+            "-keyout", "key.pem", "-out", "server.csr")
+    (root / "ext").write_text("subjectAltName=DNS:localhost\n")
+    openssl("x509", "-req", "-in", "server.csr", "-CA", "ca.pem", "-CAkey",
+            "root.key", "-CAcreateserial", "-days", "1", "-extfile", "ext",
+            "-out", "server.pem")
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        version = self.connection.version() if isinstance(self.connection, ssl.SSLSocket) else None
+        self.server.requests.append((version, self.headers))
+        if self.path == "/redirect":
+            self.send_response(302)
+            self.send_header("Location", self.server.location)
+            self.end_headers()
+            return
+        data = self.server.payload
+        if "Range" in self.headers:
+            lo, hi = map(int, self.headers["Range"].removeprefix("bytes=").split("-"))
+            if self.path == "/bad-range":
+                lo = hi = 0
+            self.send_response(206)
+            self.send_header("Content-Range", f"bytes {lo}-{hi}/{len(data)}")
+            data = data[lo:hi + 1]
+        else:
+            self.send_response(200)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_CONNECT(self):
+        if self.path != f"localhost:{self.server.origin}":
+            self.send_error(403)
+            return
+        self.server.requests.append((self.path, self.headers))
+        with socket.create_connection(("127.0.0.1", self.server.origin), 5) as remote:
+            self.send_response(200)
+            self.end_headers()
+            sockets = [self.connection, remote]
+            while active := select.select(sockets, [], [], 5)[0]:
+                for source in active:
+                    block = source.recv(65536)
+                    if not block:
+                        return
+                    dest = remote if source is self.connection else self.connection
+                    dest.sendall(block)
+
+
+@contextmanager
+def serve(root, tls=ssl.TLSVersion.TLSv1_3, **attributes):
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        if tls:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.minimum_version = context.maximum_version = tls
+            context.load_cert_chain(root / "server.pem", root / "key.pem")
+            server.socket = context.wrap_socket(server.socket, server_side=True)
+        server.requests = []
+        server.__dict__.update(attributes)
+        scheme = "https" if tls else "http"
+        server.url = f"{scheme}://localhost:{server.server_port}"
+        thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
+        thread.start()
+        try:
+            yield server
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+class Transport(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        tmp = TemporaryDirectory(dir=BUILDER.parent)
+        cls.addClassCleanup(tmp.cleanup)
+        cls.root = Path(tmp.name)
+        certificates(cls.root)
+        cls.builder = fixture_builder(cls.root)
+        cls.file = b"rhun" * 40000
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as payload:
+            payload.writestr("bin/tool", cls.file)
+        cls.payload = buf.getvalue()
+
+    def install(self, url, *flags, ok=True, builder=None, **env):
+        with TemporaryDirectory(dir=self.root) as tmp:
+            dest = Path(tmp) / "install"
+            release = Path(tmp) / "release"
+            setup = Path(tmp) / "setup.exe"
+            release.write_text(f"Example 1 39\n{OS} {ARCH} base default zip "
+                               f"{len(self.payload)} {hashlib.sha256(self.payload).hexdigest()} "
+                               f"{url}\n")
+            run(builder or self.builder, release, setup)
+            clean = {k: v for k, v in os.environ.items() if not k.lower().endswith("_proxy")}
+            result = subprocess.run(["sh", setup, "--prefix", dest, "--jobs", "2", *flags],
+                                    text=True, capture_output=True, timeout=20, env={**clean, **env})
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode == 0, ok, output)
+            self.assertNotIn("SECRET", output)
+            self.assertFalse(list(Path(tmp).glob("install.rhun-*")))
+            if ok and "--plan" not in flags:
+                self.assertEqual((dest / "bin/tool").read_bytes(), self.file)
+            else:
+                self.assertFalse(dest.exists())
+            return output
+
+    def test_origin(self):
+        with serve(self.root, payload=self.payload) as origin:
+            self.install(origin.url)
+            self.assertEqual([v for v, _ in origin.requests], ["TLSv1.3"] * 2)
+            self.assertTrue(all("Range" in h for _, h in origin.requests))
+            wrong_host = self.install(origin.url.replace("localhost", "127.0.0.1"), ok=False)
+            self.assertIn("certificate or hostname verification failed", wrong_host)
+            untrusted = self.install(origin.url, builder=BUILDER, ok=False,
+                                     SSL_CERT_FILE=str(self.root / "ca.pem"))
+            self.assertIn("certificate or hostname verification failed", untrusted)
+            with serve(self.root, None, payload=self.payload) as plain:
+                origin.location = plain.url
+                self.install(origin.url + "/redirect", ok=False)
+                self.assertFalse(plain.requests)
+            origin.location = origin.url.replace("://", "://SECRET@")
+            self.install(origin.url + "/redirect", ok=False)
+            origin.location = origin.url
+            self.install(origin.url + "/redirect")
+        with serve(self.root, ssl.TLSVersion.TLSv1_2, payload=self.payload) as old:
+            self.assertIn("TLS 1.3 required", self.install(old.url, ok=False))
+            self.assertFalse(old.requests)
+
+    def test_proxies(self):
+        with serve(self.root, payload=self.payload) as origin, \
+                serve(self.root, None, origin=origin.server_port) as proxy:
+            plan = self.install(origin.url, "--plan", "--proxy", proxy.url)
+            self.assertIn("Explicit HTTP CONNECT", plan)
+            self.assertNotIn(proxy.url, plan)
+            self.install(origin.url, "--proxy", proxy.url, NO_PROXY="*")
+            self.install(origin.url, https_proxy=proxy.url)
+            self.install(origin.url, ALL_PROXY=proxy.url)
+            self.assertEqual(len(proxy.requests), 6)
+            self.install(origin.url, "--no-proxy", HTTPS_PROXY=proxy.url)
+            self.install(origin.url, HTTPS_PROXY=proxy.url, NO_PROXY="localhost")
+            auth = proxy.url.replace("://", "://user:SECRET@")
+            self.install(origin.url, "--plan", HTTPS_PROXY=auth)
+            denied = self.install(origin.url, HTTPS_PROXY=auth, ok=False)
+            self.assertIn("proxy credentials require an HTTPS proxy", denied)
+            self.assertEqual(len(proxy.requests), 6)
+            self.install(origin.url, "--proxy", proxy.url, "--no-proxy", ok=False)
+            for bad in ["http://user:SECRET@localhost:80", "socks5://localhost",
+                        "http://", "http://localhost:0", "http://localhost:65536",
+                        "https://localhost/path"]:
+                self.install(origin.url, "--plan", "--proxy", bad, ok=False)
+            self.assertEqual(len(origin.requests), 10)
+            with serve(self.root, origin=origin.server_port) as secure:
+                auth = secure.url.replace("://", "://user:SECRET@")
+                self.install(origin.url, HTTPS_PROXY=auth)
+                self.assertEqual(len(secure.requests), 2)
+                self.assertTrue(all("Proxy-Authorization" in h for _, h in secure.requests))
+                self.assertTrue(all("Proxy-Authorization" not in h for _, h in origin.requests))
+                self.install(origin.url, "--proxy", secure.url.replace("localhost", "127.0.0.1"),
+                             ok=False)
+            with serve(self.root, ssl.TLSVersion.TLSv1_2, origin=origin.server_port) as old:
+                rejected = self.install(origin.url, "--proxy", old.url, ok=False)
+                self.assertIn("TLS 1.3 required", rejected)
+                self.assertFalse(old.requests)
+
+    def test_range_retry(self):
+        with serve(self.root, payload=self.payload) as origin, \
+                serve(self.root, None, origin=origin.server_port) as proxy:
+            self.install(origin.url + "/bad-range", "--proxy", proxy.url)
+            self.assertEqual(len(proxy.requests), 3)
+            self.assertEqual(["Range" in h for _, h in origin.requests], [True, True, False])
+            self.assertTrue(all(version == "TLSv1.3" for version, _ in origin.requests))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,84 @@
+"""Run real GnuPG round trips in an isolated, disposable keyring."""
+from contextlib import ExitStack
+import os
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+import unittest
+import zipfile
+
+from test import BUILDER, run
+
+
+class Signing(unittest.TestCase):
+    def test_signed_installer(self):
+        with TemporaryDirectory() as tmp, ExitStack() as cleanup:
+            root = Path(tmp)
+            env = dict(os.environ, GNUPGHOME=tmp)
+            cleanup.callback(subprocess.run, ["gpgconf", "--kill", "gpg-agent"], env=env,
+                             stderr=subprocess.DEVNULL)
+
+            def gpg(*args):
+                return subprocess.check_output(["gpg", "--no-options", "--batch", *args],
+                                               env=env, stderr=subprocess.PIPE)
+
+            gpg("--pinentry-mode", "loopback", "--passphrase", "", "--quick-generate-key",
+                "Rhun disposable test <test@example.invalid>", "rsa2048", "sign", "0")
+            key = root / "test.gpg"
+            key.write_bytes(gpg("--export"))
+            desc, sig, exe = [root / name for name in ("elide.run", "elide.run.sig", "test.exe")]
+            source = Path("examples/elide.rhun")
+            run(BUILDER, "--prepare", key, source, desc)
+            gpg("--digest-algo", "SHA256", "--detach-sign", desc)
+            run(BUILDER, "--seal", key, desc, sig, exe)
+            with zipfile.ZipFile(exe) as z:
+                self.assertIsNone(z.testzip())
+                self.assertEqual(z.read(desc.name), desc.read_bytes())
+                self.assertEqual(z.read(sig.name), sig.read_bytes())
+                self.assertEqual(z.read(desc.name).split(b"\n", 1)[1], source.read_bytes())
+                stage_end = z.getinfo(desc.name).header_offset
+            gpg("--verify", sig, desc)
+            run(BUILDER, "--verify", key, exe)
+            plan = run(exe, "--plan", "--require-attestation")
+            self.assertIn("OpenPGP signature", plan)
+            self.assertIn("GitHub provenance: elide-dev/runtime", plan)
+            run(BUILDER, "--verify", key, "build/elide-install.exe", ok=False)
+            original = exe.read_bytes()
+            # Preserve runnable code while changing a byte of the stage's ZIP directory.
+            for offset in (stage_end - 25, original.index(source.read_bytes()),
+                           original.index(sig.read_bytes()) + 100,
+                           original.rindex(b"elide.run.sig"), len(original)):
+                with self.subTest(offset=offset):
+                    modified = bytearray(original)
+                    if offset == len(original):
+                        modified.extend(b"extra")
+                    else:
+                        modified[offset] ^= 1
+                    exe.write_bytes(modified)
+                    run(BUILDER, "--verify", key, exe, ok=False)
+                    error = run(exe, "--plan", ok=False)
+                    self.assertRegex(error, "integrity check failed|invalid or unsupported OpenPGP")
+                    self.assertNotIn("Destination", error)
+            exe.write_bytes(original)
+            # A valid publisher signature alone cannot satisfy upstream policy.
+            plain = root / "no-proof.rhun"
+            plain.write_bytes(source.read_bytes().split(b"@github-v1 ")[0])
+            prepared = root / "plain.run"
+            run(BUILDER, "--prepare", key, plain, prepared)
+            gpg("--digest-algo", "SHA256", "--detach-sign", prepared)
+            unsigned_proof = root / "no-proof.exe"
+            run(BUILDER, "--seal", key, prepared, root / "plain.run.sig", unsigned_proof)
+            run(unsigned_proof, "--plan")
+            run(unsigned_proof, "--require-attestation", "--plan", ok=False)
+            wrong = bytearray(key.read_bytes())
+            wrong[40] ^= 1
+            other = root / "wrong.gpg"
+            other.write_bytes(wrong)
+            run(BUILDER, "--verify", other, exe, ok=False)
+            desc.write_bytes(desc.read_bytes().replace(b"Elide", b"Other"))
+            run(BUILDER, "--seal", key, desc, sig, root / "bad.exe", ok=False)
+            self.assertFalse((root / "bad.exe").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
