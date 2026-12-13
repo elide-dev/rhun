@@ -1,11 +1,11 @@
 # Rhun work list
 
-## Next release · 0.2
+## Native installers · 0.2
 
 - [x] Add a final install step that downloads and launches a native second-stage installer. Support Windows MSI and EXE installers and macOS PKG and DMG distributions with graphical handoff.
 - [x] Bind the second stage to the signed descriptor, verify the download and its native publisher identity before handoff, and show the proposed action in the offline plan without launching it.
-- [ ] Test cancellation, exit status, elevation prompts and temporary file or mounted image cleanup on native Windows and macOS hosts. Keep unattended runs predictable.
-- [ ] Ship as `0.2` only after the implementation PR passes CI and merges.
+- [x] [Test native handoff](https://github.com/elide-dev/rhun/actions/runs/49177863376) on Windows and both Mac architectures. Cover cancellation, exit codes, simulated elevation and GUI responses, temporary files, and mounted image cleanup. Require explicit approval for unattended launches.
+- [x] Gate `0.2` on a passing, merged [implementation PR](https://github.com/elide-dev/rhun/pull/2).
 
 ## Initial release · 0.1
 
