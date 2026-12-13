@@ -5,7 +5,7 @@
 typedef struct {
   Presentation app;
   Integration integration;
-  const char *prefix, *archive, *home;
+  const char *prefix, *archive, *home, *sandbox;
   bool interactive, require_attestation;
   char previous[1024];
   dev_t device;

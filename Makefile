@@ -12,8 +12,8 @@ build/deps: scripts/deps.sh scripts/configure.sh
 	touch $@
 
 COMMON = src/provenance.c src/provenance.h src/release.h src/seal.h src/seal.c build/deps
-UI = src/integration.h src/transport.h src/guide.h src/skin.h src/ui.h src/terminal.h src/tern.h
-STAGE = src/provenance.c src/integration.c src/guide.c src/questions.c src/stage.c src/skin.c src/ui.c src/terminal.c src/tern.c src/unpack.c src/fetch.c src/seal.c
+UI = src/sandbox.h src/integration.h src/transport.h src/guide.h src/skin.h src/ui.h src/terminal.h src/tern.h
+STAGE = src/sandbox.c src/provenance.c src/integration.c src/guide.c src/questions.c src/stage.c src/skin.c src/ui.c src/terminal.c src/tern.c src/unpack.c src/fetch.c src/seal.c
 CRYPTO = $(TLS)/library/libmbedcrypto.a
 
 build/stage.exe: $(STAGE) $(UI) src/work.h $(COMMON)

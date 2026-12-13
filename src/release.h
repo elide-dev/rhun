@@ -85,6 +85,7 @@ static bool reserved(const char *s) {
                                 "proxy",
                                 "no-proxy",
                                 "require-attestation",
+                                "require-sandbox",
                                 "list-files",
                                 "verify-only",
                                 "json",

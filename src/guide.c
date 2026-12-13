@@ -63,6 +63,7 @@ void help(Presentation app) {
   row(p, "--version", "Show product and version.");
   row(p, "--list", "List all builds for this release.");
   row(p, "--plan, --dry-run", "Show the selection and changes offline.");
+  row(p, "--require-sandbox", "Require Landlock and seccomp for a Linux plan.");
   row(p, "--plan --json", "Write a machine-readable plan to stdout.");
   row(p, "--verify-only", "Fetch and check the ZIP without installing.");
   row(p, "--list-files", "Verify the ZIP and list type, bytes and path.");
@@ -161,6 +162,8 @@ void describe(const Plan *plan, bool json) {
     string(plan->archive);
     printf(",\"destination\":");
     string(plan->prefix);
+    printf(",\"sandbox\":");
+    string(plan->sandbox);
     printf(",\"transport\":");
     string(route);
     printf(",\"add_path\":%s,\"register\":%s,\"integration\":",
@@ -188,6 +191,8 @@ void describe(const Plan *plan, bool json) {
     printf("Local ZIP: %s\n", plan->archive);
   else
     printf("TLS 1.3 | %s\n", route);
+  if (plan->sandbox)
+    printf("Plan sandbox: %s\n", plan->sandbox);
   printf("Installer: %s\n", p->signed_stage ? "OpenPGP signature verified"
                                             : "unsigned development build");
   if (r->attested)

@@ -1,4 +1,5 @@
 #include "guide.h"
+#include "sandbox.h"
 #include "seal.h"
 #include "transport.h"
 #include "work.h"
@@ -125,6 +126,7 @@ int main(int argc, char **argv) {
     FILES,
     VERIFY_ONLY
   } mode = INSTALL_MODE;
+  bool require_sandbox = false;
   bool selected = false, json = false, no_proxy = false;
   const char *variant = "default", *prefix = NULL, *archive = NULL,
              *proxy = NULL;
@@ -165,6 +167,8 @@ int main(int argc, char **argv) {
       action = PREVIEW;
     else if (!strcmp(arg, "--interactive"))
       plan.interactive = true;
+    else if (!strcmp(arg, "--require-sandbox"))
+      require_sandbox = true;
     else if (!strcmp(arg, "--require-attestation"))
       plan.require_attestation = true;
     else if (!strcmp(arg, "--plain"))
@@ -228,6 +232,13 @@ int main(int argc, char **argv) {
   if (plan.require_attestation && (!app->signed_stage || !r.attested))
     die("--require-attestation needs a signed installer and verified upstream "
         "provenance");
+  if (require_sandbox && mode != PLAN)
+    die("--require-sandbox requires --plan or --dry-run");
+  if (mode == PLAN) {
+    plan.sandbox = sandbox_plan(require_sandbox);
+    if (!plan.sandbox)
+      die("cannot enforce the requested plan sandbox");
+  }
   if (mode == HELP) {
     help(*app);
     return 0;
