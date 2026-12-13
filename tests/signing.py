@@ -43,6 +43,10 @@ class Signing(unittest.TestCase):
             self.assertIn("OpenPGP signature", plan)
             self.assertIn("GitHub provenance: elide-dev/runtime", plan)
             run(BUILDER, "--verify", key, "build/elide-install.exe", ok=False)
+            cdn = root / "published"
+            run(BUILDER, "--bootstrap", "https://downloads.example.org", "products/elide", exe, cdn)
+            self.assertEqual((cdn / "installer.exe").read_bytes(), exe.read_bytes())
+            run(BUILDER, "--verify", key, cdn / "installer.exe")
             original = exe.read_bytes()
             def streamed(data, *options):
                 return subprocess.run(["sh", BUILDER, "--run-stdin", key, "--", *options],

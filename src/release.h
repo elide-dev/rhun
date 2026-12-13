@@ -19,9 +19,10 @@ typedef struct {
   unsigned long long expanded;
   char roots[512];
 } Asset;
-enum Question { METHOD, PATH_CHANGE, CLEANUP, CONFIRM, QUESTION_COUNT };
+enum Question { METHOD, PATH_CHANGE, CLEANUP, CONFIRM, REPORT, QUESTION_COUNT };
 typedef struct {
-  bool attested, interactive;
+  bool attested, interactive, opt_out;
+  char endpoint[512], project[129];
   char *proof;
   char source[160], commit[41];
   char questions[QUESTION_COUNT][128];
@@ -86,6 +87,8 @@ static bool reserved(const char *s) {
                                 "no-proxy",
                                 "require-attestation",
                                 "require-sandbox",
+                                "telemetry",
+                                "no-telemetry",
                                 "list-files",
                                 "verify-only",
                                 "json",
@@ -97,7 +100,7 @@ static bool reserved(const char *s) {
 }
 
 static bool question(Release *r, char *p) {
-  static const char *ids[] = {"method", "path", "cleanup", "confirm"};
+  static const char *ids[] = {"method", "path", "cleanup", "confirm", "report"};
   char *label = strchr(p, ' ');
   if (!label || r->count)
     return false;
@@ -140,6 +143,47 @@ static bool contents(Asset *a, const char *p) {
   return true;
 }
 
+// This data is public in the ZIP descriptor. Accept only a PostHog project
+// token or an unauthenticated collector. No arbitrary headers, query, fragment
+// or userinfo. Every network destination is fixed before signing.
+static bool reporting(Release *r, const char *p) {
+  char mode[12], extra;
+  int n =
+      sscanf(p, "%11s %511s %128s %c", mode, r->endpoint, r->project, &extra);
+  if ((n != 2 && n != 3) || (strcmp(mode, "opt-in") && strcmp(mode, "opt-out")))
+    return false;
+  r->opt_out = !strcmp(mode, "opt-out");
+  if (n == 3 &&
+      (strncmp(r->project, "phc_", 4) || !r->project[4] || !token(r->project)))
+    return false;
+  if (strncmp(r->endpoint, "https://", 8))
+    return false;
+  const char *host = r->endpoint + 8;
+  size_t len = strspn(
+      host, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.-");
+  if (!len || host[0] == '.' || host[len - 1] == '.')
+    return false;
+  const char *path = host + len;
+  if (*path == ':') {
+    char *end;
+    long port = strtol(path + 1, &end, 10);
+    if (port < 1 || port > 65535 || end - path > 6 || path[1] < '0' ||
+        path[1] > '9')
+      return false;
+    path = end;
+  }
+  size_t size = strlen(path);
+  if (*path != '/' || size < 8 || strcmp(path + size - 8, "/v1/logs") ||
+      strstr(path, "//") || strstr(path, "/."))
+    return false;
+  for (; *path; path++)
+    if (*path != '/' && *path != '-' && *path != '_' && *path != '.' &&
+        !(*path >= 'A' && *path <= 'Z') && !(*path >= 'a' && *path <= 'z') &&
+        !(*path >= '0' && *path <= '9'))
+      return false;
+  return true;
+}
+
 static bool parse(char *data, Release *r) {
   char *save, *line = strtok_r(data, "\n", &save), extra;
   if (!line || !branding(line, r))
@@ -151,6 +195,11 @@ static bool parse(char *data, Release *r) {
       if (r->interactive || r->count)
         return false;
       r->interactive = true;
+      continue;
+    }
+    if (!strncmp(line, "telemetry ", 10)) {
+      if (r->count || *r->endpoint || !reporting(r, line + 10))
+        return false;
       continue;
     }
     if (!strncmp(line, "question ", 9)) {
@@ -194,6 +243,8 @@ static bool parse(char *data, Release *r) {
         return false;
     }
   }
+  if (*r->questions[REPORT] && !*r->endpoint)
+    return false;
   if (r->interactive && !*r->questions[CONFIRM])
     return false;
   return r->count > 0;

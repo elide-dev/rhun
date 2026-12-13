@@ -7,10 +7,7 @@
 static Terminal term;
 static Skin skin;
 
-void check_terminal(const Plan *p) {
-  const Release *r = p->app.release;
-  if (!r->interactive || !*r->questions[CONFIRM])
-    die("this release was built without interactive installation");
+bool prompt_supported(const Plan *p) {
   term = terminal_detect(2);
   struct stat in, out, err;
   struct termios tty;
@@ -18,11 +15,20 @@ void check_terminal(const Plan *p) {
       !isatty(0) || fstat(0, &in) || fstat(1, &out) || fstat(2, &err) ||
       in.st_rdev != out.st_rdev || in.st_rdev != err.st_rdev ||
       tcgetattr(0, &tty) || !(tty.c_lflag & ICANON))
-    die("--interactive requires a supported human terminal");
+    return false;
   int group = tcgetpgrp(0);
   if (group > 0 && group != getpgrp())
-    die("--interactive requires a foreground terminal");
+    return false;
   skin = choose_skin(p->app);
+  return true;
+}
+
+void check_terminal(const Plan *p) {
+  const Release *r = p->app.release;
+  if (!r->interactive || !*r->questions[CONFIRM])
+    die("this release was built without interactive installation");
+  if (!prompt_supported(p))
+    die("--interactive requires a supported human terminal");
 }
 
 static void heading(const char *message) {
@@ -53,6 +59,18 @@ static int choice(const char *label, int max) {
       return line[0] - '0';
     fputs("  Invalid choice. Enter q to cancel.\n", stderr);
   }
+}
+
+bool report_consent(const Plan *p, const char *category) {
+  const Release *r = p->app.release;
+  if (!r->interactive || !*r->questions[REPORT] || !prompt_supported(p))
+    return false;
+  heading(r->questions[REPORT]);
+  fprintf(stderr,
+          "  Send error category '%s', version %s, OS and coarse timings to\n  "
+          "%s? The server can see your IP address.\n",
+          category, r->version, r->endpoint);
+  return choice("Send [y/N]", 0) == 1;
 }
 
 // Inspect executable paths only. Running discovered programs could execute
@@ -297,6 +315,10 @@ static void review(const Plan *p) {
     detail("Provenance", "No upstream proof");
   detail("Destination", p->prefix);
   detail("Integration", p->integration.summary);
+  if (*r->endpoint)
+    detail("Reporting", p->report_success ? r->endpoint
+                        : p->ask_failure  ? "Ask on failure only"
+                                          : "Off");
   if (enabled(p))
     detail("Receipt", ".install-receipt for future cleanup");
   if (*p->previous)

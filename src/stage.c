@@ -1,4 +1,5 @@
 #include "guide.h"
+#include "report.h"
 #include "sandbox.h"
 #include "seal.h"
 #include "transport.h"
@@ -126,6 +127,7 @@ int main(int argc, char **argv) {
     FILES,
     VERIFY_ONLY
   } mode = INSTALL_MODE;
+  bool allow_reports = false, no_reports = false;
   bool require_sandbox = false;
   bool selected = false, json = false, no_proxy = false;
   const char *variant = "default", *prefix = NULL, *archive = NULL,
@@ -165,6 +167,10 @@ int main(int argc, char **argv) {
       action = VERIFY_ONLY;
     else if (!strcmp(arg, "--preview"))
       action = PREVIEW;
+    else if (!strcmp(arg, "--telemetry"))
+      allow_reports = true;
+    else if (!strcmp(arg, "--no-telemetry"))
+      no_reports = true;
     else if (!strcmp(arg, "--interactive"))
       plan.interactive = true;
     else if (!strcmp(arg, "--require-sandbox"))
@@ -232,6 +238,10 @@ int main(int argc, char **argv) {
   if (plan.require_attestation && (!app->signed_stage || !r.attested))
     die("--require-attestation needs a signed installer and verified upstream "
         "provenance");
+  // Record terminal eligibility before a Linux plan closes its input.
+  plan.archive = archive;
+  if (mode == INSTALL_MODE || mode == PLAN)
+    report_policy(&plan, allow_reports, no_reports);
   if (require_sandbox && mode != PLAN)
     die("--require-sandbox requires --plan or --dry-run");
   if (mode == PLAN) {
@@ -299,7 +309,6 @@ int main(int argc, char **argv) {
   app->asset = best;
   app->jobs = jobs;
   app->preview = mode == PREVIEW;
-  plan.archive = archive;
   if (app->preview) {
     if (!ui_start(*app))
       printf("%s %s | %s-%s | simulated preview\n", r.name, r.version, os,
@@ -338,10 +347,19 @@ int main(int argc, char **argv) {
       if (*p < 32 || *p == 127)
         die("control character in prefix");
     plan.prefix = prefix;
+    if (mode != PLAN && (plan.report_success || plan.report_failure))
+      fprintf(
+          stderr,
+          "Install reporting to %s includes result, version, OS and timings. "
+          "Disable with --no-telemetry or INSTALLER_TELEMETRY=0.\n",
+          r.endpoint);
     if (plan.interactive) {
       if (!questions(&plan))
         return 0;
+      report_begin(&plan);
     } else {
+      if (mode != PLAN)
+        report_begin(&plan);
       if (!integration_plan(&plan.integration, prefix, r.name))
         return 1;
       if (mode == PLAN) {
@@ -373,6 +391,7 @@ int main(int argc, char **argv) {
   if (buf == MAP_FAILED)
     failure("cannot map payload");
   signal(SIGPIPE, SIG_IGN);
+  report_phase(archive ? VERIFY_ERROR : DOWNLOAD_ERROR);
   ui_phase(archive ? READ_ARCHIVE : DOWNLOAD, best->size);
   if (archive) {
     FILE *f = fopen(archive, "rb");
@@ -392,6 +411,7 @@ int main(int argc, char **argv) {
     fclose(f);
   } else if (!fetch(best, buf))
     failure("download failed");
+  report_phase(VERIFY_ERROR);
   verify(best, buf);
   if (readonly) {
     if (!unpack(buf, best->size, NULL, best, mode == FILES))
@@ -403,8 +423,10 @@ int main(int argc, char **argv) {
     puts("SHA-256 verified");
     fflush(stdout);
   }
+  report_phase(EXTRACT_ERROR);
   if (mkdir(root, 0700) || !unpack(buf, best->size, root, best, false))
     failure("invalid archive or extraction error");
+  report_phase(INSTALL_ERROR);
   if (!record_install(&plan, root))
     failure("cannot record installation");
   ui_phase(INSTALL, 1);
@@ -414,8 +436,11 @@ int main(int argc, char **argv) {
   if (animated)
     puts("SHA-256 verified");
   printf("Installed %s in %s\n", r.name, prefix);
+  report_phase(INTEGRATION_ERROR);
   if (!integration_apply(&plan.integration) || !archive_previous(&plan)) {
     fprintf(stderr, "The installed files were kept in %s.\n", prefix);
     return 1;
   }
+  report_phase(SUCCESS);
+  return 0;
 }

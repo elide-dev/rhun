@@ -1,4 +1,5 @@
 #include "guide.h"
+#include "report.h"
 #include "skin.h"
 #include "tern.h"
 #include "transport.h"
@@ -45,8 +46,7 @@ void help(Presentation app) {
   if (p->term.interactive && p->term.width >= 40)
     p->native = tern_help(r->name, r->version, p->skin.color);
   char title[128];
-  snprintf(title, sizeof title, "%s %s  |  Installer", r->name,
-           r->version);
+  snprintf(title, sizeof title, "%s %s  |  Installer", r->name, r->version);
   if (!p->native && p->term.emoji)
     printf("%s ", p->skin.emoji);
   if (p->native)
@@ -96,6 +96,16 @@ void help(Presentation app) {
   row(p, "--mbps N", "Choose ZIP encoding for this link speed in Mb/s.");
   row(p, "--proxy URL", "Override environment routing with HTTP or HTTPS.");
   row(p, "--no-proxy", "Ignore HTTPS_PROXY, ALL_PROXY and NO_PROXY.");
+  if (*r->endpoint) {
+    row(p, "Install reporting", "");
+    row(p, "--telemetry", "Share outcome, version, OS and coarse timings.");
+    row(p, "--no-telemetry",
+        "Disable reports and questions about sending them.");
+    row(p, "INSTALLER_TELEMETRY=0", "Disable reporting for this process.");
+    row(p, "Default",
+        r->opt_out ? "On unless disabled. Review with --plan."
+                   : "Off unless enabled. Review with --plan.");
+  }
   row(p, "Display", "");
   row(p, "--preview", "Simulate progress offline without installing.");
   row(p, "--skin NAME", "Choose aurora, ember or tide.");
@@ -169,6 +179,16 @@ void describe(const Plan *plan, bool json) {
     printf(",\"add_path\":%s,\"register\":%s,\"integration\":",
            boolean(i->add_path), boolean(i->reg));
     string(i->summary);
+    printf(",\"telemetry\":");
+    if (!*r->endpoint)
+      printf("null");
+    else {
+      printf("{\"mode\":\"%s\",\"success\":%s,\"failure\":\"%s\",\"endpoint\":",
+             r->opt_out ? "opt-out" : "opt-in", boolean(plan->report_success),
+             failure_policy(plan));
+      string(r->endpoint);
+      putchar('}');
+    }
     printf(",\"inventory\":");
     if (!a->entries)
       printf("null");
@@ -205,6 +225,11 @@ void describe(const Plan *plan, bool json) {
            a->entries, a->expanded, a->roots);
   else
     puts("Contents: use --list-files to inspect the verified ZIP");
+  if (*r->endpoint)
+    printf("Reporting: %s | success %s | failure %s | %s\n",
+           r->opt_out ? "opt-out" : "opt-in",
+           plan->report_success ? "send" : "off", failure_policy(plan),
+           r->endpoint);
   printf("Destination: %s\n%s\n", plan->prefix, i->summary);
   fflush(stdout);
 }

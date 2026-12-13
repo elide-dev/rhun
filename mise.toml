@@ -9,7 +9,7 @@ run = 'make COSMO="$(mise where github:jart/cosmopolitan)"'
 depends = ["build"]
 run = """
 set -eu
-for suite in test signing cdn bootstrap provenance ui tern guide sandbox ephemeral integration transport; do
+for suite in test signing cdn bootstrap provenance ui tern guide sandbox ephemeral integration transport telemetry; do
   python3 "tests/$suite.py"
 done
 """
@@ -36,4 +36,21 @@ run = "python3 scripts/sign.py"
 
 [tasks.container]
 depends = ["candidate"]
-run = "python3 tests/demo.py && sh tests/container.sh build/demo-signed"
+run = """
+set -eu
+python3 tests/demo.py
+sh tests/container.sh build/demo-signed
+python3 tests/sandbox.py --docker
+python3 tests/crash.py
+python3 tests/try.py
+"""
+
+[tasks.integrations]
+depends = ["build"]
+run = """
+set -eu
+python3 cargo-rhun/tests/roundtrip.py
+python3 .github/test_action.py
+python3 bazel/test_rules.py
+python3 integrations/tuf/test.py
+"""
