@@ -36,7 +36,7 @@ ifeq ($(shell uname -s),Darwin)
 $(MACDEPS)/.ready: scripts/macos/deps.sh scripts/sources.sh scripts/configure.sh
 	sh scripts/macos/deps.sh
 
-build/macos-stage.z: $(MACSRC) $(UI) src/work.h src/release.h src/seal.h src/provenance.h src/macos/payload.h src/macos/include/cosmo.h scripts/native/macos.sh $(MACDEPS)/.ready Makefile
+build/macos-stage.z: $(MACSRC) $(UI) src/work.h src/release.h src/seal.h src/provenance.h src/macos/payload.h src/macos/include/cosmo.h scripts/native/macos.sh $(MACDEPS)/.ready $(firstword $(MAKEFILE_LIST))
 	mkdir -p build/macos/include/libc
 	cp "$(COSMO)/include/libc/zip.h" build/macos/include/libc/
 	PATH=/usr/bin:/bin:/usr/sbin:/sbin clang -Os -arch arm64 -arch x86_64 -mmacosx-version-min=12.0 -fobjc-arc \
@@ -59,7 +59,7 @@ build/mode-$(MACOS):
 	rm -f build/mode-0 build/mode-1
 	touch $@
 
-build/rhun.exe: build/mode-$(MACOS) Makefile $(APPLE) $(APPLE_DEPS) src/builder.h src/builder.c src/cdn.c src/cdn.h scripts/bootstrap/install.sh scripts/bootstrap/install.ps1 $(COMMON) src/pgp.c build/stage.exe build/signed-stage.exe
+build/rhun.exe: build/mode-$(MACOS) $(firstword $(MAKEFILE_LIST)) $(APPLE) $(APPLE_DEPS) src/builder.h src/builder.c src/cdn.c src/cdn.h scripts/bootstrap/install.sh scripts/bootstrap/install.ps1 $(COMMON) src/pgp.c build/stage.exe build/signed-stage.exe
 	$(COSMO)/bin/cosmocc $(FLAGS) -DBUILDER $(APPLE_FLAGS) -o $@ src/builder.c $(APPLE) src/cdn.c src/seal.c src/provenance.c src/pgp.c $(CRYPTO)
 	python3 scripts/ephemeral.py $@
 
