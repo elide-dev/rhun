@@ -16,8 +16,8 @@ permissions:
 jobs:
   build:
     name: Build on Linux x86-64
-    # Keep code from pull requests off the organization's private runners.
-    runs-on: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'linux-amd64-cipool' || 'ubuntu-24.04' }}
+    # Default to the hosted eight-core pool. Never schedule PRs on a private pool.
+    runs-on: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && (vars.RHUN_BUILD_RUNNER || 'ubuntu-latest-8-cores') || 'ubuntu-24.04' }}
     timeout-minutes: 30
     outputs:
       artifact: ${{ steps.manifest.outputs.artifact }}
@@ -87,6 +87,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        if: runner.os == 'Linux'
         with:
           egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
