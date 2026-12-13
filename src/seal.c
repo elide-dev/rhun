@@ -42,15 +42,25 @@ void validate(const Byte *stage, const Config *cfg, const Envelope *e,
   header(expected, stage, cfg);
   check(e->n > HEADER && e->n < SLOT && !memcmp(e->run, expected, HEADER) &&
         !memchr(e->run, 0, e->n));
+  bool signed_image = false;
 #ifdef REQUIRE_SIGNATURE
   check_signature(cfg, e);
+  signed_image = true;
 #elif defined(BUILDER)
-  if (cfg->key[0])
+  if (cfg->key[0]) {
     check_signature(cfg, e);
+    signed_image = true;
+  }
 #endif
   char text[SLOT] = {0};
   memcpy(text, e->run + HEADER, e->n - HEADER);
   parse_checked(text, r);
+  // The unsigned stage has no signature verifier, even if its key slot
+  // has been altered. Reject native releases at build and launch alike.
+  if (!signed_image)
+    for (unsigned i = 0; i < r->count; i++)
+      if (native_asset(&r->assets[i]))
+        die("native installers require a signed descriptor");
 }
 
 static void put16(Byte *p, unsigned v) {
