@@ -74,8 +74,7 @@ jobs:
     uses: elide-dev/build-infra/.github/workflows/sign-release-assets.yml@b92090c2407487ab5571c1bf8a6e4993fa4efb12
     with:
       artifact: ${{ needs.stage.outputs.artifact }}
-      # Keep internal provenance in GitHub's private Sigstore instance.
-      scheme: openpgp
+      scheme: both
 
   publish:
     needs: [stage, sign]
@@ -101,6 +100,9 @@ jobs:
         with:
           name: ${{ needs.sign.outputs.artifact }}
           path: signed
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.6
       - name: Verify provenance, signatures and uploaded bytes before publishing
         env:
           GH_TOKEN: ${{ github.token }}

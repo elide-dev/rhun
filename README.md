@@ -1,7 +1,7 @@
 # Rhun
 
 [![Cosmopolitan 5.0.0](https://img.shields.io/badge/Cosmopolitan-5.0.0-7357D9?style=flat&labelColor=202C40&logo=c&logoColor=white)](https://github.com/jart/cosmopolitan/releases/tag/5.0.0)
-[![GitHub Actions](https://img.shields.io/badge/GitHub_Actions-CI-3567CE?style=flat&labelColor=202C40&logo=githubactions&logoColor=white)](https://github.com/elide-dev/rhun/actions/workflows/on.push.yml)
+[![GitHub Actions](https://img.shields.io/github/actions/workflow/status/elide-dev/rhun/on.push.yml?branch=main&label=CI&style=flat&labelColor=202C40&logo=githubactions&logoColor=white)](https://github.com/elide-dev/rhun/actions/workflows/on.push.yml)
 [![HTTPS with TLS 1.3](https://img.shields.io/badge/HTTPS-TLS_1.3-087BB5?style=flat&labelColor=202C40&logo=curl&logoColor=white)](docs/guide.md#https-and-proxies)
 [![OpenPGP signing](https://img.shields.io/badge/Signing-OpenPGP-087F72?style=flat&labelColor=202C40&logo=gnuprivacyguard&logoColor=white)](docs/guide.md#sign-a-release)
 
@@ -13,7 +13,7 @@ Both the builder and the installer are [Cosmopolitan](https://github.com/jart/co
 
 *Elide 1.7.0-rc.1 on macOS arm64, captured during an install signed with a disposable test key.*
 
-[Quick start](#quick-start) · [Adoption guide](docs/guide.md) · [Signing](docs/guide.md#sign-a-release) · [CDN layout](docs/distribution.md) · [CLI reference](docs/guide.md#reference)
+[Quick start](#quick-start) · [Verify a download](docs/releases.md) · [Adoption guide](docs/guide.md) · [Signing](docs/guide.md#sign-a-release) · [CDN layout](docs/distribution.md) · [CLI reference](docs/guide.md#reference)
 
 ## Quick start
 

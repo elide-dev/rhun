@@ -25,6 +25,16 @@ TAG = {
 
 
 class Release(unittest.TestCase):
+    def test_workflows_and_verifier_pin_the_same_signer_revision(self):
+        workflows = SCRIPT.parent / "workflows"
+        shared = release.WORKFLOW.removeprefix("https://github.com/")
+        self.assertIn(f"uses: {shared}\n", (workflows / "job.publish.yml").read_text())
+        tag_signer = shared.replace("sign-release-assets.yml", "release-please.yml")
+        self.assertIn(f"uses: {tag_signer}\n", (workflows / "on.push.yml").read_text())
+        guide = (SCRIPT.parents[1] / "docs/releases.md").read_text()
+        self.assertIn(release.WORKFLOW, guide)
+        self.assertIn(release.SIGNER, guide)
+
     def test_short_version(self):
         for full, short in ((VERSION, "0.1"), ("10.22.0", "10.22"), ("2.0.0", "2.0")):
             self.assertEqual(release.short_version(full), short)

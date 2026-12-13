@@ -12,6 +12,8 @@ from tempfile import TemporaryDirectory
 
 # The default build-infra asset signing subkey, separate from the tag key.
 SIGNER = "82F3BA0161EDF78363D1536221359F95B8A56EE3"
+WORKFLOW = ("https://github.com/elide-dev/build-infra/.github/workflows/"
+            "sign-release-assets.yml@b92090c2407487ab5571c1bf8a6e4993fa4efb12")
 ASSETS = {"rhun.exe", "release.json", "SHA256SUMS"}
 
 
@@ -58,7 +60,7 @@ def api(endpoint, *args):
         ["gh", "api", f"repos/{os.environ['GITHUB_REPOSITORY']}/{endpoint}", *args]))
 
 
-def verify_signatures(assets, signed):
+def verify_signatures(assets, signed, sha):
     with TemporaryDirectory() as home:
         gpg = ["gpg", "--batch", "--no-options", "--homedir", home]
         key = signed / "release-key.asc"
@@ -68,6 +70,15 @@ def verify_signatures(assets, signed):
             result = subprocess.check_output(
                 [*gpg, "--status-fd=1", "--verify", signature, assets / name], text=True)
             require(f"[GNUPG:] VALIDSIG {SIGNER} " in result, "Unexpected asset signer")
+            bundle = signed / "signatures" / (name + ".sigstore.json")
+            subprocess.run([
+                "cosign", "verify-blob", assets / name, "--bundle", bundle,
+                "--certificate-identity", WORKFLOW,
+                "--certificate-oidc-issuer", "https://token.actions.githubusercontent.com",
+                "--certificate-github-workflow-repository", os.environ["GITHUB_REPOSITORY"],
+                "--certificate-github-workflow-sha", sha,
+            ], check=True)
+            shutil.copyfile(bundle, assets / bundle.name)
             shutil.copyfile(signature, assets / signature.name)
         shutil.copyfile(key, assets / key.name)
 
@@ -80,7 +91,7 @@ def publish(assets, version, sha, digest):
     require(json.loads((assets / "release.json").read_text()) ==
             {"version": short, "commit": sha, "sha256": digest}, "Release manifest mismatch")
     subprocess.run(["sha256sum", "--strict", "--check", "SHA256SUMS"], cwd=assets, check=True)
-    verify_signatures(assets, Path("signed"))
+    verify_signatures(assets, Path("signed"), sha)
     drafts = [r for r in api("releases?per_page=100") if r["tag_name"] == tag and r["draft"]]
     require(len(drafts) == 1, "Expected a single unpublished Release Please draft")
     draft = drafts[0]
