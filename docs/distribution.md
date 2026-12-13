@@ -84,6 +84,8 @@ pwsh -NoProfile -Command { param($source) & ([scriptblock]::Create($source)) --p
 
 The launcher downloads to a private temporary directory, compares the entire executable with the pinned digest, invokes it with the user's options, then removes temporary files. A plan still fetches the installer itself. It skips the product ZIP. The executable checks its own signed release envelope and selects the correct ZIP. A forced kill, crash or power loss can leave temporary files behind.
 
+When distributing the binary directly, remind macOS and Linux users to run `chmod +x installer.exe` after authenticating it. Both generated launchers already set the necessary permissions.
+
 ## What stays on disk
 
 | Invocation | Files and settings kept on the user's machine |

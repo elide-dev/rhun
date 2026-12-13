@@ -38,7 +38,14 @@ Check the OpenPGP signing subkey against an independently trusted fingerprint. T
 )
 ```
 
-Run `sh rhun.exe --help` on Unix or `.\rhun.exe --help` on Windows. You can discard the builder after packaging and verifying the product installer.
+On macOS and Linux, downloads can lose their executable bit. After verification, run both commands, even when launching through `sh`.
+
+```sh
+chmod +x rhun.exe
+sh ./rhun.exe --help
+```
+
+On Windows, run `.\rhun.exe --help` directly. You can discard the builder after packaging and verifying the product installer.
 
 ## Maintainer workflow
 

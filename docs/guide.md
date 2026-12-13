@@ -20,7 +20,7 @@ The launchers clean up their temporary executable on exit. A copy you download y
 
 Start with a tiny ZIP and an **unsigned development installer**. The example uses a local archive, so you can test the whole install without publishing anything.
 
-If you already have a trusted `rhun.exe`, put it in `build/` and skip the source build. Otherwise, from the repository root on macOS or Linux, review [mise.toml](../mise.toml) and [mise.lock](../mise.lock), then run the following commands.
+If you already have a [verified builder](releases.md#verify-a-download), put it in `build/`, run `chmod +x build/rhun.exe` on Unix and skip the source build. Otherwise, from the repository root on macOS or Linux, review [mise.toml](../mise.toml) and [mise.lock](../mise.lock), then run the following commands.
 
 ```sh
 mise trust
@@ -266,6 +266,7 @@ After authenticating the download, users can preview the selected archive withou
 **macOS and Linux** can use the APE shell bootstrap.
 
 ```sh
+chmod +x ./elide-install.exe
 sh ./elide-install.exe --plan
 sh ./elide-install.exe --prefix "$HOME/elide-1.7.0-rc.1"
 "$HOME/elide-1.7.0-rc.1/bin/elide" --version

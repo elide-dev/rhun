@@ -1,5 +1,6 @@
 # Rhun
 
+[![Latest release](https://img.shields.io/github/v/release/elide-dev/rhun?display_name=release&label=Release&style=flat&labelColor=202C40&logo=github&logoColor=white&color=6951cb)](https://github.com/elide-dev/rhun/releases/latest)
 [![Cosmopolitan 5.0.0](https://img.shields.io/badge/Cosmopolitan-5.0.0-7357D9?style=flat&labelColor=202C40&logo=c&logoColor=white)](https://github.com/jart/cosmopolitan/releases/tag/5.0.0)
 [![GitHub Actions](https://img.shields.io/github/actions/workflow/status/elide-dev/rhun/on.push.yml?branch=main&label=CI&style=flat&labelColor=202C40&logo=githubactions&logoColor=white)](https://github.com/elide-dev/rhun/actions/workflows/on.push.yml)
 [![HTTPS with TLS 1.3](https://img.shields.io/badge/HTTPS-TLS_1.3-087BB5?style=flat&labelColor=202C40&logo=curl&logoColor=white)](docs/guide.md#https-and-proxies)
@@ -17,7 +18,9 @@ Both the builder and the installer are [Cosmopolitan](https://github.com/jart/co
 
 ## Quick start
 
-From a checkout on macOS or Linux, review [mise.toml](mise.toml) and [mise.lock](mise.lock), then build the included [Elide example](examples/elide.rhun). The [build guide](docs/guide.md#try-it-locally) lists prerequisites and includes a tiny offline example.
+**Use a release.** Download `rhun.exe` from the [latest release](https://github.com/elide-dev/rhun/releases/latest) and [verify it](docs/releases.md#verify-a-download). On macOS or Linux, run `chmod +x rhun.exe` followed by `sh ./rhun.exe --help`. On Windows, run `.\rhun.exe --help` directly.
+
+**Build from source.** From a checkout on macOS or Linux, review [mise.toml](mise.toml) and [mise.lock](mise.lock), then build the included [Elide example](examples/elide.rhun). The [build guide](docs/guide.md#try-it-locally) lists prerequisites and includes a tiny offline example.
 
 ```sh
 mise trust

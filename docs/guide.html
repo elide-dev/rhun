@@ -27,7 +27,7 @@ article{min-width:0}p{max-width:84ch;margin:12px 0}h1+p{font-size:21px;line-heig
 
 <h2 id="try-it-locally">Try it locally</h2>
 <p>Start with a tiny ZIP and an <strong>unsigned development installer</strong>. The example uses a local archive, so you can test the whole install without publishing anything.</p>
-<p>If you already have a trusted <code>rhun.exe</code>, put it in <code>build/</code> and skip the source build. Otherwise, from the repository root on macOS or Linux, review <a href="../mise.toml">mise.toml</a> and <a href="../mise.lock">mise.lock</a>, then run the following commands.</p>
+<p>If you already have a <a href="../docs/releases.md#verify-a-download">verified builder</a>, put it in <code>build/</code>, run <code>chmod +x build/rhun.exe</code> on Unix and skip the source build. Otherwise, from the repository root on macOS or Linux, review <a href="../mise.toml">mise.toml</a> and <a href="../mise.lock">mise.lock</a>, then run the following commands.</p>
 <pre><code class="language-sh">mise trust
 mise install
 mise run build
@@ -294,7 +294,8 @@ sh build/rhun.exe --verify release.gpg install.exe
 <h2 id="give-users-an-install-command">Give users an install command</h2>
 <p>After authenticating the download, users can preview the selected archive without fetching it. Choose a new destination under an existing, trusted parent. These commands assume the installer was distributed as <code>elide-install.exe</code>.</p>
 <p><strong>macOS and Linux</strong> can use the APE shell bootstrap.</p>
-<pre><code class="language-sh">sh ./elide-install.exe --plan
+<pre><code class="language-sh">chmod +x ./elide-install.exe
+sh ./elide-install.exe --plan
 sh ./elide-install.exe --prefix &quot;$HOME/elide-1.7.0-rc.1&quot;
 &quot;$HOME/elide-1.7.0-rc.1/bin/elide&quot; --version
 </code></pre>
