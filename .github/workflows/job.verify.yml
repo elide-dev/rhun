@@ -64,6 +64,7 @@ jobs:
         run: |
           mise run test
           python .github/test_action.py
+          python tests/release.py
           (cd build && sha256sum --check SHA256SUMS)
 
   native:

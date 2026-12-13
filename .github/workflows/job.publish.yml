@@ -1,0 +1,110 @@
+name: Sign and publish
+on:
+  workflow_call:
+    inputs:
+      artifact:
+        required: true
+        type: string
+      digest:
+        required: true
+        type: string
+      release-tag:
+        type: string
+      release-sha:
+        type: string
+      resume:
+        type: string
+
+permissions: {}
+
+env:
+  BUILDER_SHA256: ${{ inputs.digest }}
+  RELEASE_TAG: ${{ inputs.release-tag }}
+  RELEASE_SHA: ${{ inputs.release-sha }}
+  RESUME: ${{ inputs.resume }}
+
+jobs:
+  stage:
+    if: github.ref == 'refs/heads/main' && github.ref_protected && github.repository == 'elide-dev/rhun'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      attestations: write
+      id-token: write
+    outputs:
+      artifact: ${{ steps.stage.outputs.artifact }}
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.artifact }}
+          path: build
+      - name: Bind the tested builder to the signed tag
+        id: stage
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 .github/release.py stage
+          echo "artifact=qualified-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - name: Attest the exact release files
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: qualified/*
+          create-storage-record: false
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.stage.outputs.artifact }}
+          path: qualified/
+          if-no-files-found: error
+          retention-days: 7
+
+  sign:
+    needs: stage
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    uses: elide-dev/build-infra/.github/workflows/sign-release-assets.yml@3b6654d360520c97fd2ff235220d7443290d0ce3
+    with:
+      artifact: ${{ needs.stage.outputs.artifact }}
+      # Keep internal provenance in GitHub's private Sigstore instance.
+      scheme: openpgp
+
+  publish:
+    needs: [stage, sign]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      actions: read
+      contents: write
+      attestations: read
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.stage.outputs.artifact }}
+          path: qualified
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.sign.outputs.artifact }}
+          path: signed
+      - name: Verify provenance, signatures and uploaded bytes before publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh attestation verify qualified/rhun.exe --repo "$GITHUB_REPOSITORY" \
+            --source-digest "$GITHUB_SHA" --deny-self-hosted-runners
+          python3 .github/release.py publish

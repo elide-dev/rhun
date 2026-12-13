@@ -3,6 +3,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      resume:
+        description: Resume a signed unpublished draft at the current main commit (major.minor)
+        type: string
+        default: ''
 
 permissions: {}
 
@@ -24,3 +29,22 @@ jobs:
       contents: read
       id-token: write
     uses: elide-dev/build-infra/.github/workflows/release-please.yml@3b6654d360520c97fd2ff235220d7443290d0ce3
+
+  publish:
+    needs: [verify, release-please]
+    if: >-
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      (needs.release-please.outputs.release_created == 'true' ||
+       (github.event_name == 'workflow_dispatch' && inputs.resume != ''))
+    permissions:
+      actions: read
+      contents: write
+      attestations: write
+      id-token: write
+    uses: ./.github/workflows/job.publish.yml
+    with:
+      artifact: ${{ needs.verify.outputs.artifact }}
+      digest: ${{ needs.verify.outputs.digest }}
+      release-tag: ${{ needs.release-please.outputs.tag_name }}
+      release-sha: ${{ needs.release-please.outputs.release_sha }}
+      resume: ${{ inputs.resume || '' }}
