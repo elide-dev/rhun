@@ -1,5 +1,12 @@
 # Rhun work list
 
+## Signable macOS installers · 0.3
+
+- [ ] Build a Universal 2 installer from a verified portable release. Run the shared verifier and installation code natively on Intel and Apple silicon.
+- [ ] Offer a branded Finder app with plan review, consent, installation and cancellation.
+- [ ] Package a CLI, app or disk image with Developer ID, hardened runtime, notarization and stapling where supported.
+- [ ] Cover signing, tampering, extraction and handoff on both Mac architectures. Document the publisher workflow and gate the release on CI.
+
 ## Native installers · 0.2
 
 - [x] Add a final install step that downloads and launches a native second-stage installer. Support Windows MSI and EXE installers and macOS PKG and DMG distributions with graphical handoff.
