@@ -1,5 +1,14 @@
 # Rhun work list
 
+## Next release · 0.2
+
+- [ ] Add a final install step that downloads and launches a native second-stage installer. Support Windows MSI and EXE installers and macOS PKG and DMG distributions with graphical handoff.
+- [ ] Bind the second stage to the signed descriptor, verify the download and its native publisher identity before handoff, and show the proposed action in the offline plan without launching it.
+- [ ] Test cancellation, exit status, elevation prompts and temporary file or mounted image cleanup on native Windows and macOS hosts. Keep unattended runs predictable.
+- [ ] Ship as `0.2` only after the implementation PR passes CI and merges.
+
+## Initial release · 0.1
+
 - [x] Record the existing Cosmopolitan builder, signed installer and Elide integration as a baseline.
 - [x] Package Rust binaries with a Cargo subcommand and exercise a real installation.
 - [x] Provide a reusable GitHub Action for installer builds and validate its inputs.
