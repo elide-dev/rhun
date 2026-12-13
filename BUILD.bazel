@@ -1,0 +1,8 @@
+load("//bazel:defs.bzl", "rhun_installer")
+
+# Build the local Cosmopolitan tool first with "mise run build".
+rhun_installer(
+    name = "elide_installer",
+    builder = "build/rhun.exe",
+    descriptor = "examples/elide.rhun",
+)
