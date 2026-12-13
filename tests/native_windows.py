@@ -66,10 +66,29 @@ def signed_stage(builder, archive, pin):
                                     env=env, capture_output=True, timeout=60)
             expected = (b"Native publisher verified" if not status else
                         b"native publisher verification failed")
-            assert result.returncode == status and expected in result.stderr, (
-                result.returncode, result.stdout, result.stderr)
+            # Cosmopolitan 5 returns POSIX wait status to a Win32 parent.
+            assert result.returncode == status << 8 and expected in result.stderr, (
+                flavor, result.returncode, result.stdout, result.stderr)
             assert b"exited with code" not in result.stderr
             assert not list(scratch.glob("install-*")), list(scratch.iterdir())
+        # The generated pwsh launcher normalizes ordinary exit codes for scripts.
+        dist = root / "dist"
+        run(builder, "--bootstrap", "https://example.invalid", "test", installer, dist)
+        wrapper = root / "wrapper.ps1"
+        wrapper.write_text(r"""
+function Invoke-WebRequest {
+    param($Uri, $OutFile, $SslProtocol, [switch]$AllowInsecureRedirect,
+          $MaximumRedirection, $ConnectionTimeoutSeconds, $OperationTimeoutSeconds)
+    [IO.File]::Copy($env:FIXTURE, $OutFile)
+}
+& "$PSScriptRoot/dist/install.ps1" @args
+exit $LASTEXITCODE
+""")
+        result = subprocess.run(["pwsh", "-NoProfile", "-File", wrapper, "--wrong",
+                                 "--verify-only", "--archive", archive], timeout=60,
+                                capture_output=True, env=dict(env, FIXTURE=str(installer)))
+        assert result.returncode == 1 and b"native publisher verification failed" in result.stderr, result
+        assert not list(scratch.glob("installer-*"))
         # This signed fixture is the OS hostname utility, with no installer side effects.
         result = subprocess.run([installer, "--allow-native", "--archive", archive],
                                 env=env, capture_output=True, timeout=60)

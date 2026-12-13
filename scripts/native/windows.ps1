@@ -57,6 +57,7 @@ function Start-Installer {
 }
 
 $status = 1
+$check = 'inputs'
 $file = $sha = $null
 try {
     if ($mode -cnotin 'verify', 'launch' -or $format -cnotin 'exe', 'msi' -or
@@ -67,18 +68,22 @@ try {
     }
     # Reject concurrent writers and replacement while checking both the
     # descriptor digest and the certificate returned by Windows trust policy.
+    $check = 'read lock'
     $file = [IO.File]::Open($path, 'Open', 'Read', 'Read')
     if ([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint) {
         throw 'Unexpected reparse point'
     }
+    $check = 'SHA-256'
     $sha = [Security.Cryptography.SHA256]::Create()
     if ([BitConverter]::ToString($sha.ComputeHash($file)).Replace('-', '') -ne $digest) {
         throw 'Payload changed'
     }
+    $check = 'Authenticode'
     $signature = Microsoft.PowerShell.Security\Get-AuthenticodeSignature -LiteralPath $path
     if ($signature.Status -ne 'Valid' -or $null -eq $signature.SignerCertificate) {
         throw 'Untrusted signature'
     }
+    $check = 'signing certificate'
     $leaf = $sha.ComputeHash($signature.SignerCertificate.RawData)
     if ([BitConverter]::ToString($leaf).Replace('-', '') -ne $publisher) {
         throw 'Unexpected publisher'
@@ -92,7 +97,7 @@ try {
     }
 } catch {
     if ($status -eq 1) {
-        [Console]::Error.WriteLine('Windows payload or publisher verification failed.')
+        [Console]::Error.WriteLine("Windows payload or publisher verification failed ($check).")
     } else {
         [Console]::Error.WriteLine('Windows could not start or monitor the installer.')
     }
