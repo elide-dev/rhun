@@ -9,7 +9,7 @@
 - [ ] Let users try an installation inside a disposable Docker container.
 - [ ] Add build-configured OTLP reporting with explicit privacy controls, bounded data and failure consent.
 - [ ] Exercise the features together, document trust boundaries and update the adoption guide.
-- [ ] Generate Bash-compatible POSIX sh and PowerShell launchers for curl-to-install with a verified ephemeral executable.
-- [ ] Document a versioned S3 and CDN layout and prefix for bootstraps, installer and ZIPs.
+- [x] Generate Bash-compatible POSIX sh and PowerShell launchers for curl-to-install with a verified ephemeral executable.
+- [x] Document a versioned S3 and CDN layout and prefix for bootstraps, installer and ZIPs.
 - [ ] Integrate tough for initial release target verification without implementing updates.
 - [x] Keep the installer product-branded and the APE loader ephemeral, including direct invocations.

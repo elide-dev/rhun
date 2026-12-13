@@ -24,8 +24,8 @@ build/signed-stage.exe: $(STAGE) $(UI) src/work.h $(COMMON) src/pgp.c
 	$(COSMO)/bin/cosmocc $(FLAGS) -DREQUIRE_SIGNATURE -o $@ $(STAGE) src/pgp.c $(LIBS)
 	python3 scripts/ephemeral.py $@
 
-build/rhun.exe: src/builder.c $(COMMON) src/pgp.c build/stage.exe build/signed-stage.exe
-	$(COSMO)/bin/cosmocc $(FLAGS) -DBUILDER -o $@ src/builder.c src/seal.c src/provenance.c src/pgp.c $(CRYPTO)
+build/rhun.exe: src/builder.c src/cdn.c src/cdn.h scripts/bootstrap/install.sh scripts/bootstrap/install.ps1 $(COMMON) src/pgp.c build/stage.exe build/signed-stage.exe
+	$(COSMO)/bin/cosmocc $(FLAGS) -DBUILDER -o $@ src/builder.c src/cdn.c src/seal.c src/provenance.c src/pgp.c $(CRYPTO)
 	python3 scripts/ephemeral.py $@
 
 build/elide-install.exe: build/rhun.exe examples/elide.rhun

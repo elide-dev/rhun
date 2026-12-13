@@ -1,3 +1,4 @@
+#include "cdn.h"
 #include "seal.h"
 #include <spawn.h>
 #include <sys/wait.h>
@@ -95,6 +96,33 @@ static int run_verified(const Byte *data, size_t size, char **args) {
   return result;
 }
 
+// Recognize this builder's exact unsigned or signed stage prior to emitting
+// launchers. Authenticating the publisher itself requires --verify with an
+// independently supplied key. An embedded key alone cannot provide that.
+static void check_installer(const Byte *data, size_t n) {
+  Config cfg = {STAMP};
+  Byte *image = personalize(&cfg, false);
+  if (n < cfg.length || memcmp(data, image, cfg.length)) {
+    size_t length = endsealed - sealed;
+    if (n < length)
+      die("invalid installer size");
+    size_t i = 0;
+    while (i + sizeof cfg <= length && memcmp(sealed + i, STAMP, sizeof(STAMP)))
+      i++;
+    if (i + sizeof cfg > length)
+      die("missing key slot");
+    Config candidate;
+    memcpy(&candidate, data + i, sizeof candidate);
+    public_key(&cfg, candidate.key, sizeof candidate.key);
+    free(image);
+    image = personalize(&cfg, true);
+    if (memcmp(data, image, cfg.length))
+      die("installer differs from this builder's stage");
+  }
+  free(image);
+  inspect(data, n, &cfg, &release);
+}
+
 int main(int argc, char **argv) {
   if (argc == 2 && (!strcmp(argv[1], "--help") || !strcmp(argv[1], "-h"))) {
     puts("Rhun  |  Build and verify standalone installers\n"
@@ -104,9 +132,26 @@ int main(int argc, char **argv) {
          "  rhun.exe --seal PUBLIC.gpg elide.run elide.run.sig OUTPUT.exe\n"
          "  rhun.exe --verify PUBLIC.gpg INSTALLER.exe\n"
          "  rhun.exe --run-stdin PUBLIC.gpg -- [OPTIONS] < INSTALLER.exe\n"
+         "  rhun.exe --cdn BASE_URL PREFIX RELEASE.rhun NEW.rhun\n"
+         "  rhun.exe --bootstrap BASE_URL PREFIX INSTALLER.exe NEW_DIR\n"
+         "Use - for an empty CDN prefix. Run --cdn before signing.\n"
          "\nUse a trusted copy of the matching builder and public key.\n"
          "Sign elide.run between --prepare and --seal with GnuPG RSA/SHA-256.\n"
          "The generated installer supports --help, --plan and --list-files.");
+    return 0;
+  }
+  if (argc == 6 && !strcmp(argv[1], "--cdn")) {
+    size_t n = readfile(argv[4], raw, sizeof raw - 1);
+    cdn_release(argv[2], argv[3], raw, n, argv[5]);
+    return 0;
+  }
+  if (argc == 6 && !strcmp(argv[1], "--bootstrap")) {
+    Byte *data = malloc(MAX_IMAGE);
+    if (!data)
+      die("out of memory");
+    size_t n = readfile(argv[4], data, MAX_IMAGE);
+    check_installer(data, n);
+    bootstrap(argv[2], argv[3], data, n, argv[5]);
     return 0;
   }
   bool prep = argc == 5 && !strcmp(argv[1], "--prepare");
