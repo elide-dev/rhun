@@ -1,7 +1,7 @@
 # Rhun work list
 
 - [x] Record the existing Cosmopolitan builder, signed installer and Elide integration as a baseline.
-- [ ] Package Rust binaries with a Cargo subcommand and exercise a real installation.
+- [x] Package Rust binaries with a Cargo subcommand and exercise a real installation.
 - [x] Provide a reusable GitHub Action for installer builds and validate its inputs.
 - [ ] Provide Bazel rules for installer builds and verify their outputs.
 - [x] Restrict dry-run plans with a kernel sandbox where supported and make strict enforcement selectable.
