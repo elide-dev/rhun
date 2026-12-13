@@ -183,7 +183,9 @@ void report_begin(const Plan *p) {
     _Exit(128 + sig);
   }
   int code = WEXITSTATUS(status);
-  if (size == sizeof final && ((final.outcome == SUCCESS) == (code == 0)))
+  // A user interrupt exits with 128 + signal. It isn't a reportable failure.
+  if (code < 128 && size == sizeof final &&
+      ((final.outcome == SUCCESS) == (code == 0)))
     send_report(p, final, millis() - start);
   _Exit(code);
 }

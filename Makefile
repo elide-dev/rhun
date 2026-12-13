@@ -1,4 +1,5 @@
 COSMO := $(shell mise where github:jart/cosmopolitan)
+.DELETE_ON_ERROR:
 export PATH := $(COSMO)/bin:$(PATH)
 CURL = build/curl-8.24.0
 TLS = build/tls

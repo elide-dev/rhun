@@ -203,6 +203,10 @@ finish:
   return ok;
 }
 
+static int progress(void *ctx, curl_off_t total, curl_off_t now,
+                    curl_off_t upload, curl_off_t sent) {
+  return interrupted != 0;
+}
 static void *transfer(void *idx) {
   Part *s = &parts[(intptr_t)idx];
   if (!proxy_override && insecure_proxy_credentials()) {
@@ -233,6 +237,8 @@ static void *transfer(void *idx) {
     goto finish;
   }
   SET(URL, s->a->url);
+  SET(XFERINFOFUNCTION, progress);
+  SET(NOPROGRESS, 0L);
   SET(FOLLOWLOCATION, 1L);
   SET(MAXREDIRS, 5L);
   SET(CONNECTTIMEOUT, 30L);
@@ -285,13 +291,13 @@ bool fetch(const Asset *a, unsigned char *dst) {
     ok = parallel(transfer, count);
     for (int i = 0; i < count; i++)
       ok &= parts[i].ok;
-    if (ok || count == 1)
+    if (ok || count == 1 || interrupted)
       break;
     ui_retry();
     count = 1;
   }
   curl_global_cleanup();
-  if (!ok && *problem) {
+  if (!ok && *problem && !interrupted) {
     ui_finish(false);
     fprintf(stderr, "%s\n", problem);
   }

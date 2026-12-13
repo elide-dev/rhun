@@ -6,6 +6,7 @@ import io
 import os
 from pathlib import Path
 import select
+import signal
 import socket
 import ssl
 import subprocess
@@ -56,6 +57,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         version = self.connection.version() if isinstance(self.connection, ssl.SSLSocket) else None
         self.server.requests.append((version, self.headers))
+        if self.path == "/stall":
+            if len(self.server.requests) >= 2:
+                self.server.ready.set()
+            self.server.release.wait(15)
+            return
         if self.path == "/redirect":
             self.send_response(302)
             self.send_header("Location", self.server.location)
@@ -215,6 +221,34 @@ class Transport(unittest.TestCase):
             self.assertEqual(len(proxy.requests), 3)
             self.assertEqual(["Range" in h for _, h in origin.requests], [True, True, False])
             self.assertTrue(all(version == "TLSv1.3" for version, _ in origin.requests))
+
+    def test_cancel_parallel_download(self):
+        with TemporaryDirectory(dir=self.root) as tmp, \
+                serve(self.root, ready=threading.Event(), release=threading.Event()) as origin:
+            root = Path(tmp)
+            release, setup = root / "input", root / "setup.exe"
+            release.write_text(f"Example 1 39\n{OS} {ARCH} base default zip "
+                               f"{len(self.payload)} {hashlib.sha256(self.payload).hexdigest()} "
+                               f"{origin.url}/stall\n")
+            run(self.builder, release, setup)
+            process = subprocess.Popen(
+                ["sh", setup, "--jobs", "2", "--no-proxy"], start_new_session=True,
+                env=dict(HOME=tmp, TMPDIR=tmp, PATH="/usr/bin:/bin"), text=True,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            try:
+                self.assertTrue(origin.ready.wait(10))
+                os.killpg(process.pid, signal.SIGINT)
+                _, error = process.communicate(timeout=6)
+                self.assertIn("Cancelled.", error)
+                self.assertNotEqual(process.returncode, 0)
+                self.assertEqual(len(origin.requests), 2)
+                self.assertTrue(all("Range" in h for _, h in origin.requests))
+                self.assertEqual(set(root.iterdir()), {release, setup})
+            finally:
+                origin.release.set()
+                if process.poll() is None:
+                    os.killpg(process.pid, signal.SIGKILL)
+                    process.wait()
 
 
 if __name__ == "__main__":

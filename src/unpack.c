@@ -55,7 +55,7 @@ static bool extract(Entry *e) {
     close(fd);
     return false;
   }
-  for (;;) {
+  while (!interrupted) {
     unsigned char *p = e->data;
     unsigned len = e->packed;
     int rc = Z_STREAM_END;
@@ -84,7 +84,7 @@ static bool extract(Entry *e) {
   return result == 0 && ok;
 }
 static void *worker(void *unused) {
-  while (!failed) {
+  while (!failed && !interrupted) {
     unsigned i = atomic_fetch_add(&cursor, 1);
     if (i >= count)
       break;
@@ -174,7 +174,7 @@ bool unpack(unsigned char *z, size_t len, const char *root, const Asset *asset,
   unsigned char *c = z + off;
   for (unsigned i = 0; i < count; i++) {
     Entry *e = &entries[i];
-    if (end - c < 46 || memcmp(c, "PK\001\002", 4) ||
+    if (interrupted || end - c < 46 || memcmp(c, "PK\001\002", 4) ||
         ZIP_CFILE_HDRSIZE(c) > end - c)
       return false;
     size_t n = ZIP_CFILE_NAMESIZE(c), local = ZIP_CFILE_OFFSET(c);
@@ -245,12 +245,12 @@ bool unpack(unsigned char *z, size_t len, const char *root, const Asset *asset,
     char *slash = strrchr(e->path, '/');
     if (!dir)
       *slash = 0;
-    if (makedirs(e->path, 0700) && errno != EEXIST)
+    if (interrupted || (makedirs(e->path, 0700) && errno != EEXIST))
       return false;
     if (!dir)
       *slash = '/';
   }
-  if (!parallel(worker, jobs))
+  if (!parallel(worker, jobs) || interrupted)
     return false;
   if (failed) {
     ui_finish(false);

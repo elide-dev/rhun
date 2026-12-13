@@ -12,6 +12,7 @@ private = b'''[ "$1" != --assimilate ]||exit 1
 type ape >/dev/null 2>&1&&exec ape "$o" "$@"
 d=$(mktemp -d "${TMPDIR:-/tmp}/s.XXXXXXXX")||exit 1
 trap 'rm -rf -- "$d"' 0
+trap : 1 2 15
 t=$d/a
 '''
 launch = b'exec "$t" "$o" "$@"'

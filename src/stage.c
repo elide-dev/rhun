@@ -18,7 +18,27 @@ static Release r;
 
 static char tmp[1024];
 int jobs;
+// A signal can reach any thread. Only the main thread cleans up, once the
+// transfer and extraction workers have stopped using the mapped archive.
+atomic_int interrupted;
+static void interrupt(int sig) { interrupted = sig; }
+static void watch_interrupts(void) {
+  struct sigaction sa = {.sa_handler = interrupt};
+  sigemptyset(&sa.sa_mask);
+  sigaction(SIGINT, &sa, NULL);
+  sigaction(SIGTERM, &sa, NULL);
+  sigaction(SIGHUP, &sa, NULL);
+}
+static void check_interrupt(void) {
+  int sig = interrupted;
+  if (sig) {
+    ui_finish(false);
+    fprintf(stderr, "Cancelled.\n");
+    exit(128 + sig);
+  }
+}
 static void failure(const char *message) {
+  check_interrupt();
   ui_finish(false);
   die(message);
 }
@@ -63,6 +83,7 @@ static void verify(Asset *a, unsigned char *buf) {
   if (mbedtls_sha256_starts(&ctx, 0))
     failure("SHA-256 failed");
   for (size_t i = 0; i < a->size;) {
+    check_interrupt();
     size_t n = a->size - i;
     if (n > 1 << 20)
       n = 1 << 20;
@@ -321,6 +342,7 @@ int main(int argc, char **argv) {
   struct stat st;
   char dest[901];
   if (readonly) {
+    watch_interrupts();
     const char *base = getenv("TMPDIR");
     if (!base || !*base)
       base = IsWindows() ? getenv("TEMP") : "/tmp";
@@ -375,11 +397,13 @@ int main(int argc, char **argv) {
       describe(&plan, false);
     if (!lstat(prefix, &st) || errno != ENOENT)
       failure("destination must be new");
+    watch_interrupts();
     snprintf(tmp, sizeof tmp, "%s.install-XXXXXX", prefix);
     if (!mkdtemp(tmp))
       failure("cannot stage beside destination");
   }
   atexit(cleanup);
+  check_interrupt();
   char path[1100], root[1100];
   snprintf(path, sizeof path, "%s/payload", tmp);
   snprintf(root, sizeof root, "%s/tree", tmp);
@@ -393,11 +417,13 @@ int main(int argc, char **argv) {
   signal(SIGPIPE, SIG_IGN);
   report_phase(archive ? VERIFY_ERROR : DOWNLOAD_ERROR);
   ui_phase(archive ? READ_ARCHIVE : DOWNLOAD, best->size);
+  check_interrupt();
   if (archive) {
     FILE *f = fopen(archive, "rb");
     if (!f)
       failure("cannot open local archive");
     for (size_t i = 0; i < best->size;) {
+      check_interrupt();
       size_t n = best->size - i;
       if (n > 1 << 20)
         n = 1 << 20;
@@ -416,6 +442,7 @@ int main(int argc, char **argv) {
   if (readonly) {
     if (!unpack(buf, best->size, NULL, best, mode == FILES))
       failure("invalid archive or inventory mismatch");
+    check_interrupt();
     fprintf(stderr, "SHA-256 and ZIP inventory verified\n");
     return fflush(stdout) || ferror(stdout) ? 1 : 0;
   }
@@ -430,6 +457,8 @@ int main(int argc, char **argv) {
   if (!record_install(&plan, root))
     failure("cannot record installation");
   ui_phase(INSTALL, 1);
+  // Once published, finish the requested integration steps as one operation.
+  check_interrupt();
   if (!lstat(prefix, &st) || errno != ENOENT || rename(root, prefix))
     failure("cannot publish installation");
   ui_finish(true);
