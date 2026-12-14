@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/elide-dev/rhun/compare/release-please-0.3.0...release-please-0.4.0) (2026-12-14)
+
+
+### Features
+
+* build Rhun and its installers from Zig with Cosmopolitan ([#7](https://github.com/elide-dev/rhun/issues/7)) ([6e5bdeb](https://github.com/elide-dev/rhun/commit/6e5bdeb1dae26346b7105611f4a2dcdd60373852))
+
 ## 0.3 (2026-12-14)
 
 Rhun can now turn a signed portable installer into a native Mac command, a Finder app or a read-only disk image. [Verify the builder](https://github.com/elide-dev/rhun/blob/0.3/docs/releases.md#verify-a-download), then follow the [Mac packaging guide](https://github.com/elide-dev/rhun/blob/0.3/docs/macos.md).
