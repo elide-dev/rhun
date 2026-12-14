@@ -149,6 +149,8 @@ test "plain mode takes precedence over explicit rich output on a PTY" {
 }
 
 test "color depth, locale and glyph coverage fall back independently" {
+    const unknown = detect(Fixture{ .rows = &.{.{ "TERM", "unknown-device" }} }, true);
+    try std.testing.expectEqual(0, unknown.colors);
     const console = detect(Fixture{ .rows = &.{ .{ "TERM", "linux" }, .{ "LANG", "en_US.UTF-8" }, .{ "COLORTERM", "24bit" } } }, true);
     try std.testing.expectEqual(16, console.colors);
     try std.testing.expect(!console.unicode and !console.emoji);

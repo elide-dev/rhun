@@ -3,3 +3,6 @@ __pycache__/
 /bazel-*
 
 /.codspeed/
+
+/.zig-cache/
+/zig-out/

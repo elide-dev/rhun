@@ -166,3 +166,33 @@ test "only canonical padded base64 is accepted" {
         try std.testing.expect(decode(bad, &buf) == null);
     }
 }
+
+test "offline statement binds repository, commit and every subject in strict order" {
+    const repo = "owner/repo";
+    const commit = "a" ** 40;
+    const sha = "1" ** 64;
+    const first = "{\"name\":\"app.zip\",\"digest\":{\"sha256\":\"" ++ sha ++ "\"}}";
+    const second = "{\"name\":\"src.zip\",\"digest\":{\"sha256\":\"" ++ sha ++ "\"}}";
+    const start = "{\"_type\":\"https://in-toto.io/Statement/v1\",\"subject\":[";
+    const end =
+        \\],"predicateType":"https://slsa.dev/provenance/v1","predicate":{"buildDefinition":{"buildType":"https://actions.github.io/buildtypes/workflow/v1","externalParameters":{"workflow":{"ref":"refs/heads/main","repository":"https://github.com/owner/repo","path":".github/workflows/publish.yml"}},"internalParameters":{"github":{"event_name":"push","repository_id":"1","repository_owner_id":"2","runner_environment":"github-hosted"}},"resolvedDependencies":[{"uri":"git+https://github.com/owner/repo@refs/heads/main","digest":{"gitCommit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}]},"runDetails":{"builder":{"id":"https://github.com/owner/repo/.github/workflows/build.yml@refs/heads/main"},"metadata":{"invocationId":"https://github.com/owner/repo/actions/runs/123/attempts/1"}}}}
+    ;
+    const valid = start ++ first ++ "," ++ second ++ end;
+    var assets: [2]a.Asset = undefined;
+    @memset(mem.asBytes(&assets), 0);
+    @memcpy(assets[0].url[0.."https://example.org/app.zip".len], "https://example.org/app.zip");
+    @memcpy(assets[1].url[0.."https://example.org/src.zip".len], "https://example.org/src.zip");
+    for (&assets) |*asset| @memcpy(asset.sha[0..64], sha);
+    const expect = std.testing.expect;
+    try expect(statement(&assets, valid, repo, commit));
+    try expect(statement(assets[0..1], valid, repo, commit));
+    try expect(!statement(&assets, valid, "owner/other", commit));
+    try expect(!statement(&assets, valid, repo, "b" ** 40));
+    try expect(!statement(&assets, start ++ first ++ end, repo, commit));
+    try expect(!statement(&assets, start ++ second ++ "," ++ first ++ end, repo, commit));
+    try expect(!statement(&assets, start ++ first ++ "," ++ first ++ "," ++ second ++ end, repo, commit));
+    try expect(!statement(&assets, valid ++ "\x00", repo, commit));
+    for (0..valid.len) |n| try expect(!statement(&assets, valid[0..n], repo, commit));
+    assets[1].sha[0] = '2';
+    try expect(!statement(&assets, valid, repo, commit));
+}

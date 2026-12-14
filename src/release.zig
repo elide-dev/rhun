@@ -73,15 +73,6 @@ fn branding(r: *a.Release, line: Bytes) bool {
     return fields.next() == null;
 }
 
-fn reserved(flavor: Bytes) bool {
-    return oneOf(flavor, &.{
-        "preview",    "skin",        "plain",   "licenses", "plan",                "dry-run",         "help",         "gui",
-        "version",    "prefix",      "archive", "jobs",     "mbps",                "interactive",     "allow-native", "add-path",
-        "shell",      "register",    "proxy",   "no-proxy", "require-attestation", "require-sandbox", "telemetry",    "no-telemetry",
-        "list-files", "verify-only", "json",    "list",
-    });
-}
-
 fn question(r: *a.Release, line: Bytes) bool {
     const ids = [a.QUESTION_COUNT]Bytes{ "method", "path", "cleanup", "confirm", "report" };
     const sep = mem.findScalar(u8, line, ' ') orelse return false;
@@ -200,7 +191,7 @@ fn distribution(r: *a.Release, line: Bytes) bool {
     if (fields.next() != null or !oneOf(os, &.{ "linux", "macos", "windows" }) or
         !oneOf(arch, &.{ "amd64", "arm64" }) or
         !(eq(cpu, "base") or (eq(cpu, "avx2") and eq(arch, "amd64"))) or
-        !identifier(flavor) or reserved(flavor) or size == 0 or size == std.math.maxInt(u32) or
+        !identifier(flavor) or @import("cli.zig").lookup(flavor) != null or size == 0 or size == std.math.maxInt(u32) or
         !digest(sha) or !mem.startsWith(u8, url, "https://") or url.len <= 8 or
         mem.findScalar(u8, "/?#:", url[8]) != null or mem.findAny(u8, url, "@\\") != null) return false;
     for (url) |c| if (c < 33 or c > 126) return false;
@@ -327,4 +318,45 @@ test "reporting destinations forbid credentials and malformed ports" {
         "https://example:0/v1/logs",    "https://example:+5/v1/logs",
         "https://example/../v1/logs",   "https://example/v1/logs?token=x",
     }) |bad| try expect(!collector(bad));
+}
+
+test "interactive and reporting prompts preserve their exact signed policy" {
+    const app = "App 1 39 tide\r\ninteractive on\r\n";
+    const confirm = "question confirm Ready to install?\r\n";
+    const report = "question report Send a failure report?\r\n";
+    const endpoint = "https://example.org:443/collector/v1/logs";
+    const telemetry = "telemetry opt-out " ++ endpoint ++ " phc_public\r\n";
+    const data = app ++ confirm ++ report ++ telemetry ++ row ++ "@github-v1 fixture\r\n\n";
+    var text = (data ++ "\x00").*;
+    var r: a.Release = undefined;
+    const expect = std.testing.expect;
+    try expect(parse(&text, &r));
+    try expect(r.interactive and r.opt_out and !r.attested);
+    try expect(eq(mem.sliceTo(&r.questions[a.CONFIRM], 0), "Ready to install?"));
+    try expect(eq(mem.sliceTo(&r.endpoint, 0), endpoint));
+    try expect(eq(mem.span(r.proof), "@github-v1 fixture"));
+    try expect(token(&r.project) and valid_skin(&r.skin));
+    try expect(!native_asset(&r.assets[0]));
+    try expect(!accepts(app ++ confirm ++ "question invalid Unknown?\n" ++ row));
+    try expect(!accepts(app ++ confirm ++ report ++ row));
+    try expect(!accepts(app ++ confirm ++ confirm ++ row));
+    try expect(!accepts(app ++ confirm ++ telemetry ++ telemetry ++ row));
+    try expect(!accepts(app ++ confirm ++ "telemetry opt-in " ++ endpoint ++ " secret\n" ++ row));
+}
+
+test "native assets require a matching publisher and unambiguous top-level member" {
+    const app = "App 1 1\n";
+    const msi = "windows amd64 base default msi 2 " ++ sample_sha ++ " https://e/setup.msi\n";
+    const pin = "publisher sha256 " ++ sample_sha ++ "\n";
+    const dmg = "macos arm64 base default dmg 3 " ++ sample_sha ++ " https://e/setup.dmg\n";
+    const team = "publisher team AB12CD34EF ";
+    const expect = std.testing.expect;
+    try expect(accepts(app ++ msi ++ pin ++ dmg ++ team ++ "Example Setup.app\n"));
+    try expect(accepts(app ++ dmg ++ team ++ "Setup.pkg\n"));
+    try expect(!accepts(app ++ msi));
+    try expect(!accepts(app ++ msi ++ team ++ "Setup.app\n"));
+    try expect(!accepts(app ++ dmg ++ pin));
+    try expect(!accepts(app ++ dmg ++ team ++ "../Setup.app\n"));
+    try expect(!accepts(app ++ dmg ++ team ++ "Inner/Setup.pkg\n"));
+    try expect(!accepts(app ++ dmg ++ team ++ "Setup.exe\n"));
 }

@@ -1,8 +1,10 @@
 // Native test driver for code shared by the builder and signed stage.
+#include "guide.h"
 #include "seal.h"
 #include "skin.h"
 #include "work.h"
 #include <assert.h>
+#include <stddef.h>
 
 int jobs = 4;
 int rhun_interrupted(void);
@@ -30,9 +32,13 @@ static size_t load(const char *path, void *dst, size_t capacity) {
 }
 
 static void render(void) {
-  Frame f = {.app = {.release = &release, .asset = release.assets, .jobs = jobs},
-             .term = {.height = 24, .interactive = true},
-             .done = 32, .total = 64, .elapsed = 1, .phase_time = 1};
+  Frame f = {
+      .app = {.release = &release, .asset = release.assets, .jobs = jobs},
+      .term = {.height = 24, .interactive = true},
+      .done = 32,
+      .total = 64,
+      .elapsed = 1,
+      .phase_time = 1};
   const char *skins[] = {"aurora", "ember", "tide"};
   int depths[] = {16, 256, 1 << 24};
   for (int i = 0; i < 3; i++) {
@@ -99,7 +105,26 @@ static int generated(void) {
   return 0;
 }
 
+bool rhun_layout_matches(const size_t *, size_t);
 int main(int argc, char **argv) {
+  const size_t layout[] = {sizeof(Config),
+                           offsetof(Config, key),
+                           sizeof(Envelope),
+                           sizeof(Release),
+                           offsetof(Release, assets),
+                           sizeof(Asset),
+                           offsetof(Asset, size),
+                           offsetof(Asset, expanded),
+                           sizeof(Presentation),
+                           sizeof(Skin),
+                           sizeof(Terminal),
+                           sizeof(Frame),
+                           offsetof(Frame, elapsed),
+                           sizeof(Plan),
+                           offsetof(Plan, previous),
+                           offsetof(Plan, device),
+                           sizeof(Integration)};
+  assert(rhun_layout_matches(layout, sizeof layout / sizeof *layout));
   if (argc == 2 && !strcmp(argv[1], "generated"))
     return generated();
   // An empty ZIP serves as the stage. package() appends the real sealed

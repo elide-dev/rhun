@@ -218,9 +218,9 @@ fn absoluteTemp(s: []const u8) bool {
         (std.ascii.isAlphabetic(s[0]) and s[1] == ':' and (s[2] == '/' or s[2] == '\\')));
 }
 
-const Mode = enum { install, help, version, list, plan, preview, licenses, files, verify_only };
+const cli = @import("cli.zig");
 const Flags = struct {
-    mode: Mode = .install,
+    mode: cli.Mode = .install,
     allow_reports: bool = false,
     no_reports: bool = false,
     require_sandbox: bool = false,
@@ -231,27 +231,6 @@ const Flags = struct {
     proxy: Str = null,
     mbps: f64 = 0,
 };
-fn number(s: Str) c_int {
-    var value: c_int = 0;
-    for (c.span(s)) |ch| {
-        if (!std.ascii.isDigit(ch)) die("invalid positive number");
-        value = value * 10 + ch - '0';
-        if (value > 10000000) die("invalid positive number");
-    }
-    if (value < 1) die("invalid positive number");
-    return value;
-}
-fn action(arg: Str) ?Mode {
-    if (eq(arg, "-h") or eq(arg, "--help")) return .help;
-    if (eq(arg, "--version")) return .version;
-    if (eq(arg, "--licenses")) return .licenses;
-    if (eq(arg, "--list")) return .list;
-    if (eq(arg, "--plan") or eq(arg, "--dry-run")) return .plan;
-    if (eq(arg, "--list-files")) return .files;
-    if (eq(arg, "--verify-only")) return .verify_only;
-    if (eq(arg, "--preview")) return .preview;
-    return null;
-}
 fn arguments(args: []const [*c]u8, plan: *a.Plan) Flags {
     var f = Flags{};
     var selected = false;
@@ -262,25 +241,54 @@ fn arguments(args: []const [*c]u8, plan: *a.Plan) Flags {
     var i: usize = 1;
     while (i < args.len) : (i += 1) {
         const arg = args[i];
-        if (action(arg)) |mode| {
-            if (f.mode != .install) die("choose a single action (see --help)");
-            f.mode = mode;
-        } else if (eq(arg, "--telemetry")) f.allow_reports = true else if (eq(arg, "--no-telemetry")) f.no_reports = true else if (eq(arg, "--interactive")) plan.interactive = true else if (eq(arg, "--allow-native")) f.allow_native = true else if (eq(arg, "--require-sandbox")) f.require_sandbox = true else if (eq(arg, "--require-attestation")) plan.require_attestation = true else if (eq(arg, "--plain")) app.plain = true else if (eq(arg, "--json")) f.json = true else if (eq(arg, "--add-path")) plan.integration.add_path = true else if (eq(arg, "--register")) plan.integration.reg = true else if (eq(arg, "--no-proxy")) f.no_proxy = true else if (eq(arg, "--skin") or eq(arg, "--shell") or eq(arg, "--proxy") or eq(arg, "--prefix") or eq(arg, "--archive") or eq(arg, "--jobs") or eq(arg, "--mbps")) {
-            i += 1;
-            if (i >= args.len or args[i][0] == 0 or c.strncmp(args[i], "--", 2) == 0 or eq(args[i], "-h")) die("expected a value after option (see --help)");
-            const value = args[i];
-            for (c.span(value)) |ch| if (std.ascii.isControl(ch)) die("control character in option value");
-            if (eq(arg, "--skin")) {
-                if (!a.valid_skin(value)) die("expected --skin aurora, ember or tide");
-                app.skin = value;
-            } else if (eq(arg, "--shell")) plan.integration.shell = value else if (eq(arg, "--proxy")) f.proxy = value else if (eq(arg, "--prefix")) plan.prefix = value else if (eq(arg, "--archive")) plan.archive = value else if (eq(arg, "--jobs")) jobs = number(value) else f.mbps = @floatFromInt(number(value));
-        } else if (c.strncmp(arg, "--", 2) == 0 and !selected) {
+        const option: cli.Option = if (eq(arg, "-h")) .help else if (c.strncmp(arg, "--", 2) == 0) cli.lookup(c.span(arg + 2)) orelse {
+            if (selected) die("unknown option or conflicting variants (see --help)");
             for (r.assets[0..r.count]) |*asset| {
                 if (eq(arg + 2, &asset.flavor)) break;
             } else die("unknown option or variant (see --help)");
             f.variant = arg + 2;
             selected = true;
+            continue;
         } else die("unknown option or conflicting variants (see --help)");
+        if (option.action()) |mode| {
+            if (f.mode != .install) die("choose a single action (see --help)");
+            f.mode = mode;
+            continue;
+        }
+        switch (option) {
+            .telemetry => f.allow_reports = true,
+            .@"no-telemetry" => f.no_reports = true,
+            .interactive => plan.interactive = true,
+            .@"allow-native" => f.allow_native = true,
+            .@"require-sandbox" => f.require_sandbox = true,
+            .@"require-attestation" => plan.require_attestation = true,
+            .plain => app.plain = true,
+            .json => f.json = true,
+            .@"add-path" => plan.integration.add_path = true,
+            .register => plan.integration.reg = true,
+            .@"no-proxy" => f.no_proxy = true,
+            .skin, .shell, .proxy, .prefix, .archive, .jobs, .mbps => {
+                i += 1;
+                if (i >= args.len or args[i][0] == 0 or c.strncmp(args[i], "--", 2) == 0 or eq(args[i], "-h"))
+                    die("expected a value after option (see --help)");
+                const value = args[i];
+                for (c.span(value)) |ch| if (std.ascii.isControl(ch)) die("control character in option value");
+                switch (option) {
+                    .skin => {
+                        if (!a.valid_skin(value)) die("expected --skin aurora, ember or tide");
+                        app.skin = value;
+                    },
+                    .shell => plan.integration.shell = value,
+                    .proxy => f.proxy = value,
+                    .prefix => plan.prefix = value,
+                    .archive => plan.archive = value,
+                    .jobs => jobs = cli.number(c.span(value)) orelse die("invalid positive number"),
+                    .mbps => f.mbps = @floatFromInt(cli.number(c.span(value)) orelse die("invalid positive number")),
+                    else => unreachable,
+                }
+            },
+            else => die("unknown option or variant (see --help)"),
+        }
     }
     if (jobs < 1 or jobs > a.MAX_JOBS) die("invalid job count (1 to 16)");
     if (f.json and f.mode != .plan) die("--json requires --plan");

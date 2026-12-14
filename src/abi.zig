@@ -49,18 +49,74 @@ pub const Release = extern struct {
     palette: bool,
     assets: [64]Asset,
 };
-pub const Terminal = extern struct { colors: c_int, unicode: bool, emoji: bool, interactive: bool, width: c_int, height: c_int };
-pub const Presentation = extern struct { release: [*c]const Release, asset: [*c]const Asset, skin: [*c]const u8, jobs: c_int, preview: bool, plain: bool, signed_stage: bool };
-pub const Skin = extern struct { name: [*c]const u8, symbol: [*c]const u8, emoji: [*c]const u8, color: [3]c_uint };
-pub const Frame = extern struct { app: Presentation, term: Terminal, skin: Skin, phase: Phase, done: usize, total: usize, elapsed: f64, phase_time: f64, retry: bool, complete: bool, local: bool };
+pub const Terminal = extern struct {
+    colors: c_int,
+    unicode: bool,
+    emoji: bool,
+    interactive: bool,
+    width: c_int,
+    height: c_int,
+};
+pub const Presentation = extern struct {
+    release: [*c]const Release,
+    asset: [*c]const Asset,
+    skin: [*c]const u8,
+    jobs: c_int,
+    preview: bool,
+    plain: bool,
+    signed_stage: bool,
+};
+pub const Skin = extern struct {
+    name: [*c]const u8,
+    symbol: [*c]const u8,
+    emoji: [*c]const u8,
+    color: [3]c_uint,
+};
+pub const Frame = extern struct {
+    app: Presentation,
+    term: Terminal,
+    skin: Skin,
+    phase: Phase,
+    done: usize,
+    total: usize,
+    elapsed: f64,
+    phase_time: f64,
+    retry: bool,
+    complete: bool,
+    local: bool,
+};
 pub const Phase = c_uint;
 pub const DOWNLOAD = 0;
 pub const READ_ARCHIVE = 1;
 pub const VERIFY = 2;
 pub const EXTRACT = 3;
 pub const INSTALL = 4;
-pub const Integration = extern struct { add_path: bool, reg: bool, shell: [*c]const u8, summary: [4096]u8, bin: [2048]u8, profile: [1536]u8, launcher: [48]u8, home_len: usize };
-pub const Plan = extern struct { app: Presentation, integration: Integration, prefix: [*c]const u8, archive: [*c]const u8, home: [*c]const u8, sandbox: [*c]const u8, interactive: bool, require_attestation: bool, report_success: bool, report_failure: bool, ask_failure: bool, previous: [1024]u8, device: u64, inode: u64 };
+pub const Integration = extern struct {
+    add_path: bool,
+    reg: bool,
+    shell: [*c]const u8,
+    summary: [4096]u8,
+    bin: [2048]u8,
+    profile: [1536]u8,
+    launcher: [48]u8,
+    home_len: usize,
+};
+pub const Plan = extern struct {
+    app: Presentation,
+    integration: Integration,
+    prefix: [*c]const u8,
+    archive: [*c]const u8,
+    home: [*c]const u8,
+    sandbox: [*c]const u8,
+    interactive: bool,
+    require_attestation: bool,
+    report_success: bool,
+    report_failure: bool,
+    ask_failure: bool,
+    previous: [1024]u8,
+    device: u64,
+    inode: u64,
+};
 pub const Outcome = c_uint;
 pub const SETUP_ERROR = 0;
 pub const DOWNLOAD_ERROR = 1;

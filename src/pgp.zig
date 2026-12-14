@@ -33,7 +33,14 @@ const Primary = struct {
     }
 };
 
-export fn public_key(config: [*c]a.Config, key: [*c]const u8, len: usize) void {
+comptime {
+    if (!@import("builtin").is_test) {
+        @export(&public_key, .{ .name = "public_key" });
+        @export(&check_signature, .{ .name = "check_signature" });
+    }
+}
+
+fn public_key(config: [*c]a.Config, key: [*c]const u8, len: usize) callconv(.c) void {
     const cfg: *a.Config = config;
     const primary = Primary.parse(key[0..len]) orelse a.die("invalid or unsupported OpenPGP key/signature");
     require(primary.packet.len <= cfg.key.len);
@@ -101,7 +108,7 @@ const Signature = struct {
     }
 };
 
-export fn check_signature(config: [*c]const a.Config, envelope: [*c]const a.Envelope) void {
+fn check_signature(config: [*c]const a.Config, envelope: [*c]const a.Envelope) callconv(.c) void {
     const cfg: *const a.Config = config;
     const e: *const a.Envelope = envelope;
     require(e.n > 0 and e.n < a.SLOT and e.s <= a.MAX_SIG);
@@ -114,4 +121,41 @@ export fn check_signature(config: [*c]const a.Config, envelope: [*c]const a.Enve
         a.die("unsupported OpenPGP signature subpacket");
     const signature = parsed orelse a.die("invalid or unsupported OpenPGP key/signature");
     require(signature.verify(primary, e.run[0..e.n]));
+}
+
+test "only a complete v4 primary packet with the supported RSA exponent is pinned" {
+    for ([_]usize{ 256, 384, 512 }) |width| {
+        var key: [560]u8 = @splat(0);
+        const len = width + 16;
+        key[0] = 0x99;
+        mem.writeInt(u16, key[1..3], @intCast(len - 3), .big);
+        key[3] = 4;
+        key[8] = 1;
+        mem.writeInt(u16, key[9..11], @intCast(width * 8), .big);
+        key[11] = 0x80;
+        @memcpy(key[len - 5 .. len], "\x00\x11\x01\x00\x01");
+        try std.testing.expectEqual(width, Primary.parse(&key).?.modulus.len);
+        for (0..len) |n| try std.testing.expect(Primary.parse(key[0..n]) == null);
+        for ([_]usize{ 0, 2, 3, 8, 9, 11, len - 1 }) |i| {
+            key[i] ^= 0x80;
+            try std.testing.expect(Primary.parse(&key) == null);
+            key[i] ^= 0x80;
+        }
+    }
+}
+
+test "binary SHA-256 signature packets require the complete issuer, timestamp and canonical MPI" {
+    const fingerprint: [20]u8 = @splat(42);
+    var bytes = "\x89\x00\x34\x04\x00\x01\x08\x00\x1d\x16\x21\x04".* ++ fingerprint ++
+        "\x05\x02\x00\x00\x00\x01\x00\x0a\x09\x10".* ++ fingerprint[12..].* ++ "\xaa\xbb\x00\x08\x80".*;
+    const parsed = (try Signature.parse(&bytes, &fingerprint, 256)).?;
+    try std.testing.expectEqualSlices(u8, "\xaa\xbb", parsed.hint);
+    for (0..bytes.len) |n| try std.testing.expect(try Signature.parse(bytes[0..n], &fingerprint, 256) == null);
+    for ([_]usize{ 0, 2, 3, 4, 5, 6, 8, 9, 11, 12, 32, 38, 42, 52, 53, 54 }) |i| {
+        bytes[i] ^= 0x80;
+        try std.testing.expect(try Signature.parse(&bytes, &fingerprint, 256) == null);
+        bytes[i] ^= 0x80;
+    }
+    bytes[10] = 99;
+    try std.testing.expectError(error.Unsupported, Signature.parse(&bytes, &fingerprint, 256));
 }
