@@ -5,7 +5,8 @@
 #include <assert.h>
 
 int jobs = 4;
-atomic_int interrupted;
+int rhun_interrupted(void);
+int rhun_interrupted(void) { return 0; }
 static Release release;
 static Byte input[1 << 20];
 
@@ -53,11 +54,13 @@ static void render(void) {
 // Reuse the same process across successful and rejected plans. Inspect only.
 static int generated(void) {
   unsigned count = 0, seed;
-  size_t length, bytes;
+  size_t length, bytes, malformed, offset;
   char text[SLOT], copy[SLOT];
-  while (scanf("%u %zu %zu", &seed, &length, &bytes) == 3) {
+  while (scanf("%u %zu %zu %zu %zu", &seed, &length, &bytes, &malformed,
+               &offset) == 5) {
     assert(getchar() == '\n' && length && length < sizeof text && bytes &&
-           bytes <= sizeof input);
+           bytes <= sizeof input && malformed && malformed < sizeof text &&
+           offset < bytes);
     assert(fread(text, 1, length, stdin) == length);
     assert(fread(input, 1, bytes, stdin) == bytes);
     text[length] = 0;
@@ -73,6 +76,9 @@ static int generated(void) {
     asset->expanded++;
     assert(!unpack(input, bytes, NULL, asset, false));
     asset->expanded--;
+    input[offset] ^= 1;
+    assert(!unpack(input, bytes, NULL, asset, false));
+    input[offset] ^= 1;
     assert(unpack(input, bytes, NULL, asset, false));
 
     char *row = strchr(copy, '\n');
@@ -82,8 +88,10 @@ static int generated(void) {
     assert(row_len < sizeof copy - length);
     memcpy(copy + length, row, row_len);
     copy[length + row_len] = 0;
-    memset(&release, 0, sizeof release);
     assert(!parse(copy, &release));
+    assert(fread(text, 1, malformed, stdin) == malformed);
+    text[malformed] = 0;
+    assert(!parse(text, &release));
     count++;
   }
   assert(feof(stdin));

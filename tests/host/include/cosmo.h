@@ -1,16 +1,21 @@
 #pragma once
-// Native Clang test binaries use the real Cosmopolitan ZIP layout macros.
+// Minimal platform bindings for the instrumented native build.
 #include <errno.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <string.h>
 #include <sys/stat.h>
 
-#define __veil(reg, value) (value)
-#define libcesque
 #define IsWindows() false
+#ifdef __APPLE__
+#define IsXnu() true
+#define IsLinux() false
+#else
+#define IsXnu() false
+#define IsLinux() true
+#endif
 
-// mkdir -p for src/unpack.c when linked without Cosmopolitan. Tests pass
+// mkdir -p for archive_abi.c when linked without Cosmopolitan. Tests pass
 // freshly created private directories and let unpack validate member names.
 static inline int makedirs(const char *path, mode_t mode) {
   char copy[1024];

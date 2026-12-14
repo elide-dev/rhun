@@ -5,13 +5,14 @@ set -eu
 . ./scripts/sources.sh
 
 CC=${CC:-clang}
-COSMO=${COSMO:-$(mise where github:jart/cosmopolitan)}
-mkdir -p build/host/include/libc
-cp "$COSMO/include/libc/zip.h" build/host/include/libc/
-export HOST_FLAGS="-std=gnu11 -D_GNU_SOURCE -DRHUN_HOST -Isrc -Itests/host/include -Ibuild/host/include -Ibuild/host/tls/include"
+mkdir -p build/host
+export HOST_FLAGS="-std=gnu11 -D_GNU_SOURCE -DRHUN_HOST -Isrc -Itests/host/include -Ibuild/host/tls/include"
 SANITIZERS="-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all"
 export HOST_LIBS="build/host/tls/library/libmbedcrypto.a -lz -lpthread"
 if [ "$(uname)" = Linux ]; then
+  # The C backend calls compiler-rt integer/float conversion helpers. Clang
+  # otherwise defaults to libgcc on Linux, which may omit these symbols.
+  HOST_LIBS="$HOST_LIBS --rtlib=compiler-rt"
   export ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}detect_leaks=1"
 fi
 export UBSAN_OPTIONS="${UBSAN_OPTIONS:+$UBSAN_OPTIONS:}print_stacktrace=1:halt_on_error=1"
