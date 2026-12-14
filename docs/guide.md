@@ -155,6 +155,27 @@ destination data elide ELIDE_HOME
 
 `--prefix` wins over the variable, and the variable wins over the scope. A relative `XDG_DATA_HOME` is ignored, as the XDG specification requires. For the release default only, the installer creates missing parent directories such as `~/.local/share` with mode 0700. An override or `--prefix` needs an existing parent. The plan reports the destination, where it came from (`destination_source`: `prefix`, `default`, `release` or the variable name) and whether parents will be created (`create_parents`).
 
+### Upgrade in place
+
+By default a destination must be new. An `upgrade` line between the header and the first distribution lets the installer replace a previous installation of the same product.
+
+```text
+upgrade .elide-manifest
+```
+
+The optional name is the owned-file manifest at the installation root. It defaults to `.install-manifest`. The manifest holds one `/`-separated relative path per line, sorted in byte order, for every file and symbolic link the installation owns. Directories are not listed. This is the format Elide's own installer and `elide upgrade` read and write.
+
+| Destination | Result |
+| --- | --- |
+| Absent | Install as usual and write the manifest |
+| Empty directory | Replace it |
+| Directory with a valid manifest | Upgrade, as below |
+| Anything else, including a symlink, a file, a directory owned by another user, a non-empty directory without a manifest or a manifest with unsafe paths | Refuse with exit status 1. Nothing changes |
+
+An upgrade extracts and verifies the new tree beside the destination and records its manifest there. It then moves every file the previous manifest does not list into the new tree, keeping user-added files and directories. If the new release ships a path the user created, it refuses before changing anything. On Linux the two trees switch with one atomic rename. Elsewhere, or when the filesystem refuses, two renames switch them and any failure restores the previous tree and moves the files back. Finally only the paths the previous manifest lists, and the old manifest, are deleted from the switched-out tree. No walk follows a symbolic link, so a link into another directory is moved or removed as a link. Anything unexpected that appears in the old tree is kept and reported. A crash or power loss during the switch can leave files in the `NAME.install-*` staging directory beside the destination.
+
+The plan reports `replaces`, the `manifest` name and the number of `owned_files`. Descriptors without `upgrade` keep the "destination must be new" rule. Interactive installs show the same decision in their review.
+
 ## Mac packaging
 
 To distribute the installer itself through Finder, [sign your release](#sign-a-release) and build a [native Mac installer](macos.md). Choose a command-line executable, an app or a disk image. For a local test on macOS, use the following command.
@@ -371,7 +392,7 @@ sh ./elide-install.exe --prefix "$HOME/elide-1.7.0-rc.1"
 & "$HOME\elide-1.7.0-rc.1\bin\elide.exe" --version
 ```
 
-This release flow covers initial installation. An existing destination is always refused: the installer names the path, changes nothing and exits with status 1, including through the generated launchers.
+Unless the release [enables upgrades](#upgrade-in-place), an existing destination is refused: the installer names the path, changes nothing and exits with status 1, including through the generated launchers.
 
 ### User PATH and Windows registration
 
@@ -490,7 +511,7 @@ For a new version, independently review the runtime commit and update `VERSION` 
 | `--add-path` · `--shell NAME` | Append the installed bin directory to user PATH. Select the Unix profile explicitly if needed |
 | `--register` | Register the launcher in Windows App Paths for the current user |
 | `--proxy URL` · `--no-proxy` | Override proxy routing or connect directly |
-| `--prefix DIR` | Choose a new directory. The default is `$HOME/.NAME-VERSION-VARIANT` unless the descriptor [sets a destination](#choose-the-default-destination) |
+| `--prefix DIR` | Choose a new directory, or a previous installation when the release [enables upgrades](#upgrade-in-place). The default is `$HOME/.NAME-VERSION-VARIANT` unless the descriptor [sets a destination](#choose-the-default-destination) |
 | `--archive FILE` | Use a local copy of the selected file with the same length and digest checks |
 | `--jobs N` | Use 1–16 workers. Defaults to at most eight. Use 1 to disable parallel transfers |
 | `--mbps N` | Override the throughput estimate when both ZIP formats are offered |

@@ -81,7 +81,8 @@ static NSAttributedString *review(NSDictionary *plan) {
     if ([native[@"member"] isKindOfClass:NSString.class])
       section(@"Installer inside the disk image", native[@"member"]);
   } else {
-    section(@"Install in a new folder", plan[@"destination"]);
+    section([plan[@"replaces"] boolValue] ? @"Replace the installation in" : @"Install in a new folder",
+            plan[@"destination"]);
     if ([plan[@"add_path"] boolValue])
       section(@"Shell profile", plan[@"integration"]);
     NSDictionary *inventory = plan[@"inventory"];

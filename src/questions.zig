@@ -21,6 +21,27 @@ pub fn origin(plan: *const a.Plan) Str {
     return &origin_text;
 }
 
+/// How an upgrade-enabled install treats the destination, for plans and review.
+pub fn upgradeText(plan: *const a.Plan, buf: *[1024]u8) Str {
+    const r: *const a.Release = plan.app.release;
+    if (!plan.replaces) {
+        _ = c.snprintf(buf, buf.len, "New installation. Records owned files in %s", &r.manifest);
+    } else if (plan.owned == 0 and !hasManifest(plan)) {
+        _ = c.snprintf(buf, buf.len, "Replaces an empty directory. Records owned files in %s", &r.manifest);
+    } else {
+        _ = c.snprintf(buf, buf.len, "Replaces the previous installation. Only the %u files listed in %s are replaced or removed. Other files are kept", plan.owned, &r.manifest);
+    }
+    return buf;
+}
+
+fn hasManifest(plan: *const a.Plan) bool {
+    const r: *const a.Release = plan.app.release;
+    var path: [1100]u8 = undefined;
+    _ = c.snprintf(&path, path.len, "%s/%s", plan.prefix, &r.manifest);
+    var st: os.Stat = undefined;
+    return os.os_lstat(&path, &st);
+}
+
 pub fn publisherType(asset: *const a.Asset) Str {
     return if (c.eq(&asset.os, "windows")) "Authenticode certificate SHA-256" else "Apple Team ID";
 }
@@ -347,6 +368,7 @@ fn review(plan: *const a.Plan) void {
         const parents: Str = if (plan.parents) " | creates missing parents" else "";
         _ = c.snprintf(&place, place.len, "%s%s%s", plan.prefix, origin(plan), parents);
         detail("Destination", &place);
+        if (r.upgrade) detail("Upgrade", upgradeText(plan, &place));
         detail("Integration", &plan.integration.summary);
     }
     if (r.endpoint[0] != 0) {
@@ -365,7 +387,7 @@ export fn questions(plan: *a.Plan) bool {
         if (r.questions[a.CLEANUP][0] != 0 and c.eq(&r.name, "Elide")) _ = discover("elide", true);
         if (!method(plan)) return false;
         var target: os.Stat = undefined;
-        if (os.os_lstat(plan.prefix, &target) or os.os_errno() != os.ENOENT) {
+        if (!r.upgrade and (os.os_lstat(plan.prefix, &target) or os.os_errno() != os.ENOENT)) {
             _ = c.fprintf(c.stderr(), "installer: destination must be new: %s already exists. Choose another --prefix.\n", plan.prefix);
             c.exit(1);
         }

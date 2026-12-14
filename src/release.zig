@@ -4,6 +4,7 @@ const std = @import("std");
 const a = @import("abi.zig");
 const places = @import("places.zig");
 const archivePath = @import("path.zig").archivePath;
+const manifest = @import("manifest.zig");
 const mem = std.mem;
 const Bytes = []const u8;
 
@@ -228,6 +229,10 @@ fn distribution(r: *a.Release, line: Bytes) bool {
     return true;
 }
 
+/// Named after the guided-install receipt so a product-neutral install has
+/// no product-specific files.
+pub const default_manifest = ".install-manifest";
+
 const Lines = struct {
     rest: []u8,
 
@@ -263,6 +268,11 @@ fn descriptor(data: []u8, r: *a.Release) bool {
             if (r.count != 0 or r.endpoint[0] != 0 or !reporting(r, line["telemetry ".len..])) return false;
         } else if (mem.startsWith(u8, line, "destination ")) {
             if (r.count != 0 or r.dest_scope != 0 or !destination(r, line["destination ".len..])) return false;
+        } else if (eq(line, "upgrade") or mem.startsWith(u8, line, "upgrade ")) {
+            const name = mem.trim(u8, line["upgrade".len..], " \t");
+            if (r.count != 0 or r.upgrade or !manifest.validName(if (name.len == 0) default_manifest else name) or
+                !copy(&r.manifest, if (name.len == 0) default_manifest else name)) return false;
+            r.upgrade = true;
         } else if (mem.startsWith(u8, line, "question ")) {
             if (!question(r, line["question ".len..])) return false;
         } else if (mem.startsWith(u8, line, "contents ")) {
@@ -348,6 +358,23 @@ test "a default destination is one portable component with an optional override"
     // Existing descriptors keep a zero scope and the versioned home default.
     var plain = ("App 1 1\n" ++ row ++ "\x00").*;
     try expect(parse(&plain, &r) and r.dest_scope == 0 and r.dest_env[0] == 0);
+}
+
+test "upgrades are opt-in and name one manifest file" {
+    const expect = std.testing.expect;
+    var text = ("App 1 1\nupgrade\n" ++ row ++ "\x00").*;
+    var r: a.Release = undefined;
+    try expect(parse(&text, &r) and r.upgrade and eq(mem.sliceTo(&r.manifest, 0), ".install-manifest"));
+    var elide = ("App 1 1\nupgrade .elide-manifest\n" ++ row ++ "\x00").*;
+    try expect(parse(&elide, &r) and r.upgrade and eq(mem.sliceTo(&r.manifest, 0), ".elide-manifest"));
+    var plain = ("App 1 1\n" ++ row ++ "\x00").*;
+    try expect(parse(&plain, &r) and !r.upgrade and r.manifest[0] == 0);
+    inline for ([_]Bytes{
+        "upgrade ../m\n",                "upgrade a/b\n",      "upgrade .install-receipt\n",
+        "upgrade a b\n",                 "upgrade\nupgrade\n", "upgrades\n",
+        "upgrade " ++ "m" ** 64 ++ "\n",
+    }) |bad| try expect(!accepts("App 1 1\n" ++ bad ++ row));
+    try expect(!accepts("App 1 1\n" ++ row ++ "upgrade\n"));
 }
 
 test "reporting destinations forbid credentials and malformed ports" {

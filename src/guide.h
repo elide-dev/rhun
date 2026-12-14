@@ -12,7 +12,8 @@ typedef struct {
   uint64_t device;
   uint64_t inode;
   const char *origin;
-  bool parents;
+  bool parents, replaces;
+  uint32_t owned;
 } Plan;
 
 void help(Presentation);

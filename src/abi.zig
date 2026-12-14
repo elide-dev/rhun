@@ -50,6 +50,8 @@ pub const Release = extern struct {
     dest_scope: u8,
     dest_name: [64]u8,
     dest_env: [64]u8,
+    upgrade: bool,
+    manifest: [64]u8,
     assets: [64]Asset,
 };
 pub const Terminal = extern struct {
@@ -121,6 +123,8 @@ pub const Plan = extern struct {
     inode: u64,
     origin: [*c]const u8,
     parents: bool,
+    replaces: bool,
+    owned: u32,
 };
 pub const Outcome = c_uint;
 pub const SETUP_ERROR = 0;

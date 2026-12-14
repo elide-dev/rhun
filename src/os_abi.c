@@ -1,7 +1,9 @@
 // Bind OS-defined structures and flag macros to fixed Zig interfaces.
 #include "os_abi.h"
 #include <cosmo.h>
+#include <dirent.h>
 #include <errno.h>
+#include <stdio.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <spawn.h>
@@ -81,6 +83,81 @@ int os_lock(int fd, bool exclusive) {
 
 int os_create_exclusive(const char *path, unsigned mode) {
   return open(path, O_WRONLY | O_CREAT | O_EXCL, mode);
+}
+
+int os_create_at(int fd, const char *name, unsigned mode) {
+  return openat(fd, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode);
+}
+
+// The stream owns fd from here on, including when it cannot be opened.
+void *os_dir_open(int fd) {
+  DIR *d = fdopendir(fd);
+  if (!d)
+    close(fd);
+  return d;
+}
+
+const char *os_dir_next(void *d) {
+  struct dirent *e;
+  while ((e = readdir(d)))
+    if (strcmp(e->d_name, ".") && strcmp(e->d_name, ".."))
+      return e->d_name;
+  return NULL;
+}
+
+void os_dir_close(void *d) { closedir(d); }
+
+int os_renameat(int from, const char *old, int to, const char *new) {
+  return renameat(from, old, to, new);
+}
+
+int os_unlinkat(int fd, const char *name, bool dir) {
+  return unlinkat(fd, name, dir ? AT_REMOVEDIR : 0);
+}
+
+// Swap two directories in one step where the kernel allows it. Callers fall
+// back to two renames when this fails.
+int os_exchange(const char *a, const char *b) {
+#if defined(RHUN_MACOS)
+  return renamex_np(a, b, RENAME_SWAP);
+#elif !defined(RHUN_HOST) && (defined(__x86_64__) || defined(__aarch64__))
+  if (!IsLinux()) {
+    errno = ENOSYS;
+    return -1;
+  }
+  // renameat2(AT_FDCWD, a, AT_FDCWD, b, RENAME_EXCHANGE) with Linux numbering.
+  long rc;
+#ifdef __x86_64__
+  register long r10 asm("r10") = (long)b;
+  register long r8 asm("r8") = 2;
+  asm volatile("syscall"
+               : "=a"(rc)
+               : "0"(316L), "D"(-100L), "S"(a), "d"(-100L), "r"(r10), "r"(r8)
+               : "rcx", "r11", "memory");
+#else
+  register long x0 asm("x0") = -100;
+  register long x1 asm("x1") = (long)a;
+  register long x2 asm("x2") = -100;
+  register long x3 asm("x3") = (long)b;
+  register long x4 asm("x4") = 2;
+  register long x8 asm("x8") = 276;
+  asm volatile("svc #0"
+               : "+r"(x0)
+               : "r"(x1), "r"(x2), "r"(x3), "r"(x4), "r"(x8)
+               : "memory");
+  rc = x0;
+#endif
+  if (rc < 0) {
+    errno = -rc;
+    return -1;
+  }
+  return 0;
+#else
+  (void)a;
+  (void)b;
+  errno = ENOSYS;
+  return -1;
+#endif
 }
 
 void os_signals(struct os_signals *out) {

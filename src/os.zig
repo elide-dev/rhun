@@ -18,6 +18,13 @@ pub extern fn os_mkdirat(c_int, Str, c_uint) c_int;
 pub extern fn os_open_profile(c_int, Str, bool, c_uint) c_int;
 pub extern fn os_lock(c_int, bool) c_int;
 pub extern fn os_create_exclusive(Str, c_uint) c_int;
+pub extern fn os_create_at(c_int, Str, c_uint) c_int;
+pub extern fn os_dir_open(c_int) ?*anyopaque;
+pub extern fn os_dir_next(*anyopaque) Str;
+pub extern fn os_dir_close(*anyopaque) void;
+pub extern fn os_renameat(c_int, Str, c_int, Str) c_int;
+pub extern fn os_unlinkat(c_int, Str, bool) c_int;
+pub extern fn os_exchange(Str, Str) c_int;
 pub extern fn os_errno() c_int;
 // Shared between Darwin and Cosmopolitan.
 pub const ENOENT = 2;

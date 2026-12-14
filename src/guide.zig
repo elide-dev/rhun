@@ -88,7 +88,7 @@ export fn help(app: a.Presentation) void {
     p.row("-y, --yes", "Never ask. Also --noninteractive. This is the default.");
     if (zip) {
         if (native) p.row("ZIP installs", "");
-        p.row("--prefix DIR", "Use a new directory. Existing paths are refused.");
+        p.row("--prefix DIR", if (r.upgrade) "Use a new directory or replace a previous installation." else "Use a new directory. Existing paths are refused.");
         if (r.dest_env[0] != 0) {
             var env: [72]u8 = undefined;
             _ = c.snprintf(&env, env.len, "%s=DIR", &r.dest_env);
@@ -186,6 +186,9 @@ fn writePlan(plan: *const a.Plan, route: Str, native: bool) !void {
         .destination = optional(plan.prefix),
         .destination_source = optional(plan.origin),
         .create_parents = plan.parents,
+        .replaces = !native and plan.replaces,
+        .manifest = if (!native and r.upgrade) c.span(&r.manifest) else null,
+        .owned_files = if (!native and plan.replaces) plan.owned else null,
         .sandbox = optional(plan.sandbox),
         .transport = c.span(route),
         .add_path = integration.add_path,
@@ -269,6 +272,10 @@ export fn describe(plan: *const a.Plan, json: bool) void {
     if (!native) {
         const parents: Str = if (plan.parents) " | creates missing parents" else "";
         _ = c.printf("Destination: %s%s%s\n", plan.prefix, questions.origin(plan), parents);
+        if (r.upgrade) {
+            var text: [1024]u8 = undefined;
+            _ = c.printf("Upgrade: %s\n", questions.upgradeText(plan, &text));
+        }
         _ = c.printf("%s\n", &plan.integration.summary);
     }
     _ = c.fflush(c.stdout());

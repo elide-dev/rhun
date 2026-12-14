@@ -6,6 +6,7 @@ const os = @import("os.zig");
 const options = @import("options");
 const Candidates = @import("selection.zig").Candidates;
 const places = @import("places.zig");
+const upgrade = @import("upgrade.zig");
 const Payload = @import("apple.zig").Payload;
 const Str = [*c]const u8;
 const eq = c.eq;
@@ -392,6 +393,25 @@ fn refuseExisting(prefix: Str) noreturn {
     _ = c.fprintf(c.stderr(), "installer: destination must be new: %s already exists. Choose another --prefix.\n", prefix);
     c.exit(1);
 }
+// Classify the destination of an upgrade-enabled release. Refuse, unchanged,
+// anything that is not absent, empty or a previous installation of this product.
+fn previousInstall(plan: *a.Plan) void {
+    var owned: u32 = 0;
+    const state = upgrade.inspect(plan.prefix, &r.manifest, &owned);
+    plan.replaces = state == .previous or state == .empty;
+    plan.owned = owned;
+    const why: Str = switch (state) {
+        .absent, .empty, .previous => return,
+        .not_directory => "it is not a directory",
+        .not_owned => "it is not owned by the current user",
+        .invalid => "its owned-file manifest is unsafe or invalid",
+        .foreign => "it is not empty and has no owned-file manifest from a previous installation",
+    };
+    checkInterrupt();
+    a.ui_finish(false);
+    _ = c.fprintf(c.stderr(), "installer: cannot install over %s: %s (%s). Choose another --prefix.\n", plan.prefix, why, &r.manifest);
+    c.exit(1);
+}
 fn absent(path: Str) bool {
     var st: os.Stat = undefined;
     return !os.os_lstat(path, &st) and os.os_errno() == os.ENOENT;
@@ -430,12 +450,34 @@ fn install(plan: *a.Plan, best: *a.Asset, animated: bool) c_int {
     if (mkdir(&root, 0o700) != 0 or !a.unpack(buf, best.size, &root, best, false)) failure("invalid archive or extraction error");
     a.report_phase(a.INSTALL_ERROR);
     if (!a.record_install(plan, &root)) failure("cannot record installation");
+    if (r.upgrade and !upgrade.record(&root, &r.manifest)) failure("cannot record the installed files");
     a.ui_phase(a.INSTALL, 1);
     // Finish requested integration steps once publication has begun.
     checkInterrupt();
-    if (!absent(plan.prefix) or c.rename(&root, plan.prefix) != 0) failure("cannot publish installation");
+    var summary: ?upgrade.Summary = null;
+    if (r.upgrade and !absent(plan.prefix)) {
+        summary = .{};
+        switch (upgrade.replace(&root, plan.prefix, &tmp, &r.manifest, &summary.?)) {
+            .replaced => {},
+            .refused => failure("the destination changed or conflicts with the new release. Nothing was replaced"),
+            .failed => failure("cannot replace the previous installation. It was left in place"),
+            .stranded => {
+                // Never delete staged files that may now belong to the user.
+                tmp[0] = 0;
+                failure("replacement interrupted. Recover the files named above from the staging directory");
+            },
+        }
+        if (summary.?.leftover != 0) {
+            var payload: [1100]u8 = undefined;
+            _ = c.snprintf(&payload, payload.len, "%s/payload", &tmp);
+            _ = removeFile(&payload);
+            _ = c.fprintf(c.stderr(), "Kept %zu unexpected files from the previous installation in %s\n", summary.?.leftover, &tmp);
+            tmp[0] = 0;
+        }
+    } else if (!absent(plan.prefix) or c.rename(&root, plan.prefix) != 0) failure("cannot publish installation");
     a.ui_finish(true);
     if (animated) _ = c.puts("SHA-256 verified");
+    if (summary) |s| _ = c.printf("Replaced the previous installation. Kept %zu files it did not own and removed %zu it no longer ships.\n", s.kept, s.removed);
     _ = c.printf("Installed %s in %s\n", &r.name, plan.prefix);
     a.report_phase(a.INTEGRATION_ERROR);
     if (!a.integration_apply(&plan.integration) or !a.archive_previous(plan)) {
@@ -522,6 +564,7 @@ fn execute(plan: *a.Plan, f: Flags) c_int {
         _ = a.ui_start(app.*);
     } else {
         destination(plan, &dest, f.variant);
+        if (r.upgrade) previousInstall(plan);
         if (plan.interactive) {
             if (!a.questions(plan)) return 0;
             a.report_begin(plan);
@@ -536,7 +579,9 @@ fn execute(plan: *a.Plan, f: Flags) c_int {
         if (!plan.interactive and (plan.integration.reg or plan.integration.add_path)) _ = c.fprintf(c.stderr(), "%s\n", &plan.integration.summary);
         animated = a.ui_start(app.*);
         if (!animated and !plan.interactive) a.describe(plan, false);
-        if (!absent(plan.prefix)) refuseExisting(plan.prefix);
+        if (r.upgrade) {
+            previousInstall(plan);
+        } else if (!absent(plan.prefix)) refuseExisting(plan.prefix);
         if (plan.parents) makeParents(plan.prefix);
         watchInterrupts();
         _ = c.snprintf(&tmp, tmp.len, "%s.install-XXXXXX", plan.prefix);
