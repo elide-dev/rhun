@@ -95,6 +95,19 @@ class Guide(unittest.TestCase):
         self.assertIn(str(self.dest), (self.root / ".profile").read_text())
         self.assertEqual((self.dest / "bin/tool").read_bytes(), b"abc")
 
+    def test_default_path_can_be_declined(self):
+        self.build(QUESTIONS + "path on\n")
+        out = self.guided(b"\nn\nyes\n")
+        self.assertIn(b"[Y/n]", out)
+        self.assertIn(b"No PATH or registry changes", out)
+        self.assertFalse((self.root / ".profile").exists())
+        self.dest.rename(self.root / "declined")
+        out = self.guided(b"\n\nyes\n")
+        self.assertIn(str(self.dest / "bin"), (self.root / ".profile").read_text())
+        self.dest.rename(self.root / "accepted")
+        self.assertNotIn(b"[Y/n]", self.guided(b"\nyes\n", extra=["--no-path"]))
+        self.assertNotIn(b"Update user PATH?", self.guided(b"\nyes\n", extra=["--add-path", "--prefix", self.root / "x"]))
+
     def test_existing_destination(self):
         self.build()
         self.dest.mkdir()

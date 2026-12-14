@@ -111,6 +111,14 @@ int os_renameat(int from, const char *old, int to, const char *new) {
   return renameat(from, old, to, new);
 }
 
+int os_symlinkat(const char *target, int fd, const char *name) {
+  return symlinkat(target, fd, name);
+}
+
+long os_readlinkat(int fd, const char *name, char *out, size_t size) {
+  return readlinkat(fd, name, out, size);
+}
+
 int os_unlinkat(int fd, const char *name, bool dir) {
   return unlinkat(fd, name, dir ? AT_REMOVEDIR : 0);
 }

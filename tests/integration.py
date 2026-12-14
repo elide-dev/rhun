@@ -1,4 +1,5 @@
 """Exercise only temporary shell profiles and an in-memory Windows registry."""
+import json
 import os
 from pathlib import Path
 import shutil
@@ -126,6 +127,111 @@ class Profiles(unittest.TestCase):
                 self.stage("--add-path", ok=False)
                 self.assertFalse(self.dest.exists())
                 self.assertEqual(profile.read_bytes(), original)
+
+
+@unittest.skipIf(os.name == "nt", "Unix links only")
+class DefaultPath(Profiles):
+    """Releases with `path on`: a link in ~/.local/bin first, then the profile."""
+
+    def release(self, *files, directives="path on\n"):
+        self.exe.unlink(missing_ok=True)
+        fixture.Installer.package(self, *files)
+        self.desc.write_text("Example 2.1 88\n" + directives + self.row)
+        self.exe.unlink()
+        fixture.run(fixture.BUILDER, self.desc, self.exe)
+
+    def setUp(self):
+        super().setUp()
+        self.release("bin/example", "lib/data")
+        self.bin = self.home / ".local/bin"
+        self.bin.mkdir(parents=True, mode=0o700)
+        os.environ["PATH"] = f"{self.bin}:{os.environ['PATH']}"
+        self.link = self.bin / "example"
+
+    def plan(self, *args):
+        return json.loads(subprocess.check_output(
+            ["sh", self.exe, "--small", "--prefix", self.dest, "--plan", "--json", *args], stderr=subprocess.DEVNULL))
+
+    def test_link_by_default_and_opt_out(self):
+        plan = self.plan()
+        self.assertTrue(plan["add_path"])
+        self.assertEqual(plan["path_link"], str(self.link))
+        self.assertEqual(plan["integration"], f"Link {self.link} to {self.dest}/bin/example")
+        self.assertIn("--no-path", fixture.run(self.exe, "--help"))
+        self.stage("--add-path", "--no-path", ok=False)
+        self.assertIn(f"Linked {self.link}", self.stage())
+        self.assertEqual(os.readlink(self.link), f"{self.dest}/bin/example")
+        self.assert_no_profiles()
+        self.assertIn("Keep the existing link", self.plan()["integration"])
+        self.dest.rename(self.root / "first")
+        self.link.unlink()
+        plan = self.plan("--no-path")
+        self.assertEqual((plan["add_path"], plan["path_link"]), (False, None))
+        self.stage("--no-path")
+        self.assertFalse(self.link.exists() or self.link.is_symlink())
+        self.assert_no_profiles()
+
+    def test_profile_fallback(self):
+        cases = {
+            "not on PATH": lambda: os.environ.update(PATH="/usr/bin:/bin"),
+            "group writable": lambda: self.bin.chmod(0o770),
+            "symlinked": lambda: (self.bin.rmdir(), self.bin.symlink_to(self.root)),
+            "missing": lambda: self.bin.rmdir(),
+        }
+        for name, change in cases.items():
+            with self.subTest(case=name):
+                saved = os.environ["PATH"]
+                change()
+                try:
+                    plan = self.plan()
+                    self.assertIsNone(plan["path_link"])
+                    self.assertEqual(plan["integration"], f"Append {self.dest}/bin to PATH in {self.home}/.profile")
+                finally:
+                    os.environ["PATH"] = saved
+                    if self.bin.is_symlink():
+                        self.bin.unlink()
+                    if not self.bin.exists():
+                        self.bin.mkdir(mode=0o700)
+                    self.bin.chmod(0o700)
+        self.assertIsNone(self.plan("--shell", "bash")["path_link"])
+        self.stage("--shell", "bash")
+        self.assertIn(str(self.dest / "bin"), (self.home / ".bashrc").read_text())
+        self.assertEqual(list(self.bin.iterdir()), [])
+
+    def test_conflicts_and_replacement(self):
+        self.link.write_text("someone else's tool")
+        self.assertIn("refusing to replace", self.stage(ok=False))
+        self.assertFalse(self.dest.exists())
+        self.link.unlink()
+        self.link.symlink_to("/usr/bin/true")
+        self.stage(ok=False)
+        self.assertEqual(os.readlink(self.link), "/usr/bin/true")
+        self.link.unlink()
+        self.link.symlink_to("/opt/older/bin/example")
+        self.assertIn("Replace the link", self.plan()["integration"])
+        self.stage()
+        self.assertEqual(os.readlink(self.link), f"{self.dest}/bin/example")
+        self.assertEqual(sorted(p.name for p in self.bin.iterdir()), ["example"])
+
+    def test_launcher_missing_keeps_files(self):
+        self.release("bin/other")
+        self.assertIn("launcher in the package", self.stage(ok=False))
+        self.assertTrue((self.dest / "bin/other").exists())
+        self.assertFalse(self.link.is_symlink())
+
+    def test_existing_releases_still_append(self):
+        self.release("bin/example", directives="")
+        self.assertIsNone(self.plan("--add-path")["path_link"])
+        self.assertFalse(self.plan()["add_path"])
+        self.stage("--add-path")
+        self.assertIn(str(self.dest / "bin"), (self.home / ".profile").read_text())
+        self.assertEqual(list(self.bin.iterdir()), [])
+
+    # The inherited profile cases run against the release without `path on`.
+    test_opt_in_and_plan = test_unverified_archive_never_edits_profile = None
+    test_preserve_profile_and_quote_path = test_shell_locations = None
+    test_unsafe_inputs_do_not_publish = test_failure_without_bin_keeps_files = None
+    test_unsafe_or_full_profile_is_not_modified = None
 
 
 class Registry(unittest.TestCase):

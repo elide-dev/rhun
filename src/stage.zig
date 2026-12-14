@@ -227,6 +227,7 @@ const Flags = struct {
     allow_native: bool = false,
     json: bool = false,
     yes: bool = false,
+    no_path: bool = false,
     no_proxy: bool = false,
     variant: Str = "default",
     proxy: Str = null,
@@ -267,6 +268,7 @@ fn arguments(args: []const [*c]u8, plan: *a.Plan) Flags {
             .plain => app.plain = true,
             .json => f.json = true,
             .@"add-path" => plan.integration.add_path = true,
+            .@"no-path" => f.no_path = true,
             .register => plan.integration.reg = true,
             .@"no-proxy" => f.no_proxy = true,
             .skin, .shell, .proxy, .prefix, .archive, .jobs, .mbps => {
@@ -296,6 +298,7 @@ fn arguments(args: []const [*c]u8, plan: *a.Plan) Flags {
     if (f.json and f.mode != .plan) die("--json requires --plan");
     if (plan.interactive and f.mode != .install) die("--interactive is only for installation");
     if (plan.interactive and f.yes) die("--interactive conflicts with -y, --yes and --noninteractive");
+    if (plan.integration.add_path and f.no_path) die("--add-path conflicts with --no-path");
     if (plan.require_attestation and (!app.signed_stage or !r.attested)) die("--require-attestation needs a signed installer and verified upstream provenance");
     // Record terminal eligibility before a sandbox closes stdin.
     if (f.mode == .install or f.mode == .plan) a.report_policy(plan, f.allow_reports, f.no_reports);
@@ -535,6 +538,15 @@ fn execute(plan: *a.Plan, f: Flags) c_int {
         if (!options.signed_stage) die("native installers require a signed descriptor");
         if (plan.prefix != null or plan.integration.add_path or plan.integration.reg or plan.integration.shell != null or mode == .files or f.mbps != 0) die("ZIP options do not apply to native installers (see --help)");
         if (mode == .install and !f.allow_native) die("review --plan first, then use --allow-native to open the graphical installer");
+    }
+    // A release can make PATH integration the ZIP default. Users opt out.
+    plan.path_declined = f.no_path;
+    if (!native and r.path_default) {
+        plan.integration.prefer_link = true;
+        if (!f.no_path and !plan.integration.add_path) {
+            plan.integration.add_path = true;
+            plan.path_implied = true;
+        }
     }
     app.asset = best;
     app.jobs = jobs;

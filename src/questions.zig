@@ -76,7 +76,7 @@ fn heading(message: Str) void {
 
 // Only accept an entire canonical line. An overlong or truncated answer
 // must never commit an installation or opt into error reporting.
-fn choice(label: Str, max: usize) ?usize {
+fn choice(label: Str, max: usize, default: usize) ?usize {
     const eq = std.ascii.eqlIgnoreCase;
     while (true) {
         _ = c.fprintf(c.stderr(), "  %s ", label);
@@ -92,7 +92,7 @@ fn choice(label: Str, max: usize) ?usize {
         }
         const answer = std.mem.trimEnd(u8, line[0..used], "\r");
         if (eq(answer, "q") or eq(answer, "quit")) return null;
-        if (answer.len == 0) return 0;
+        if (answer.len == 0) return default;
         if (max == 0) {
             if (eq(answer, "y") or eq(answer, "yes")) return 1;
             if (eq(answer, "n") or eq(answer, "no")) return 0;
@@ -109,7 +109,7 @@ export fn report_consent(plan: *const a.Plan, category: Str) bool {
     heading(&r.questions[a.REPORT]);
     _ = c.fprintf(c.stderr(), "  Send error category '%s', version %s, OS and coarse timings to\n  " ++
         "%s? The server can see your IP address.\n", category, &r.version, &r.endpoint);
-    return choice("Send [y/N]", 0) == 1;
+    return choice("Send [y/N]", 0, 0) == 1;
 }
 
 fn absolute(path: []const u8, windows: bool) bool {
@@ -173,7 +173,7 @@ fn method(plan: *const a.Plan) bool {
             _ = c.fprintf(c.stderr(), "  %zu  Show apt-get instructions and exit\n", count);
         }
     }
-    const selected = choice("Choose [1] or q to cancel", count) orelse return cancel();
+    const selected = choice("Choose [1] or q to cancel", count, 0) orelse return cancel();
     if (selected == mise) {
         _ = c.printf("mise use -g github:elide-dev/elide@%s\n", &r.version);
     } else if (selected == apt) {
@@ -277,7 +277,7 @@ fn previous(plan: *a.Plan) bool {
         _ = c.fprintf(c.stderr(), "  %zu  %s\n", index, path);
     }
     _ = c.fputs("  Move one directory to a private backup in your home after installation.\n", c.stderr());
-    const index = choice("Archive [0 to keep all]", count) orelse return false;
+    const index = choice("Archive [0 to keep all]", count, 0) orelse return false;
     if (index == 0) return true;
     const selected = c.span(&paths[index - 1]);
     @memcpy(plan.previous[0..selected.len], selected);
@@ -391,9 +391,11 @@ export fn questions(plan: *a.Plan) bool {
             _ = c.fprintf(c.stderr(), "installer: destination must be new: %s already exists. Choose another --prefix.\n", plan.prefix);
             c.exit(1);
         }
-        if (r.questions[a.PATH_CHANGE][0] != 0 and !plan.integration.add_path) {
+        // An explicit --add-path or --no-path is final. A release default can be declined.
+        if (r.questions[a.PATH_CHANGE][0] != 0 and !plan.path_declined and (!plan.integration.add_path or plan.path_implied)) {
             heading(&r.questions[a.PATH_CHANGE]);
-            const selected = choice("[y/N]", 0) orelse return cancel();
+            const implied = plan.path_implied;
+            const selected = choice(if (implied) "[Y/n]" else "[y/N]", 0, @intFromBool(implied)) orelse return cancel();
             plan.integration.add_path = selected == 1;
         }
         if (!a.integration_plan(&plan.integration, plan.prefix, &r.name)) c.exit(1);
@@ -401,5 +403,5 @@ export fn questions(plan: *a.Plan) bool {
     }
     review(plan);
     heading(&r.questions[a.CONFIRM]);
-    return choice("[y/N]", 0) == 1 or cancel();
+    return choice("[y/N]", 0, 0) == 1 or cancel();
 }

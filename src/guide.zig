@@ -94,7 +94,10 @@ export fn help(app: a.Presentation) void {
             _ = c.snprintf(&env, env.len, "%s=DIR", &r.dest_env);
             p.row(&env, "Default destination unless --prefix is given.");
         }
-        p.row("--add-path", "Append bin to your user PATH.");
+        if (r.path_default) {
+            p.row("--no-path", "Skip the default PATH link or entry.");
+            p.row("--add-path", "Add to PATH (the default for this release).");
+        } else p.row("--add-path", "Append bin to your user PATH.");
         p.row("--shell SHELL", "With --add-path on Unix: bash, zsh, fish or sh.");
         p.row("--register", "Register App Paths for this Windows user.");
     }
@@ -194,6 +197,7 @@ fn writePlan(plan: *const a.Plan, route: Str, native: bool) !void {
         .add_path = integration.add_path,
         .register = integration.reg,
         .integration = if (native) null else c.span(&integration.summary),
+        .path_link = if (native or integration.link[0] == 0) null else c.span(&integration.link),
     });
     if (native) {
         try json.objectField("native");

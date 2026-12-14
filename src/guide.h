@@ -14,6 +14,7 @@ typedef struct {
   const char *origin;
   bool parents, replaces;
   uint32_t owned;
+  bool path_implied, path_declined;
 } Plan;
 
 void help(Presentation);

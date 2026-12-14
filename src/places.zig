@@ -39,6 +39,17 @@ pub fn defaultDestination(buf: []u8, scope: Scope, name: []const u8, env: Env, w
     };
 }
 
+/// Whether a colon-separated PATH names `dir`, ignoring trailing slashes.
+pub fn onPath(path: []const u8, dir: []const u8) bool {
+    const want = std.mem.trimEnd(u8, dir, "/");
+    if (want.len == 0) return false;
+    var entries = std.mem.splitScalar(u8, path, ':');
+    while (entries.next()) |entry| {
+        if (std.mem.eql(u8, std.mem.trimEnd(u8, entry, "/"), want)) return true;
+    }
+    return false;
+}
+
 /// Environment variable names a descriptor may declare for an override.
 pub fn envName(name: []const u8) bool {
     if (name.len == 0 or name.len > 63 or std.ascii.isDigit(name[0])) return false;
@@ -69,6 +80,15 @@ test "Windows destinations prefer LOCALAPPDATA, then the home share" {
     try testing.expectEqualStrings("C:\\Users\\u\\.local\\share\\elide", defaultDestination(&buf, .data, "elide", .{ .home = "C:\\Users\\u", .local_app_data = "AppData" }, true).?);
     try testing.expectEqualStrings("C:\\Users\\u\\.elide", defaultDestination(&buf, .home, ".elide", env, true).?);
     try testing.expect(absolute("/c/Users", true) and absolute("D:/x", true) and !absolute("x:", true) and !absolute("C:\\", false));
+}
+
+test "PATH membership is exact apart from trailing slashes" {
+    try testing.expect(onPath("/usr/bin:/home/u/.local/bin/:/bin", "/home/u/.local/bin"));
+    try testing.expect(onPath("/home/u/.local/bin", "/home/u/.local/bin/"));
+    for ([_][]const u8{ "", ":", "/home/u/.local", "/home/u/.local/bin2", "~/.local/bin", ".local/bin", "/home/u/.local/bin/x" }) |path| {
+        try testing.expect(!onPath(path, "/home/u/.local/bin"));
+    }
+    try testing.expect(!onPath("/", "/"));
 }
 
 test "override variables are portable uppercase identifiers" {

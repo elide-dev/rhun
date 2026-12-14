@@ -34,7 +34,7 @@ typedef struct {
   bool palette;
   unsigned char dest_scope;
   char dest_name[64], dest_env[64];
-  bool upgrade;
+  bool upgrade, path_default;
   char manifest[64];
   Asset assets[64];
 } Release;

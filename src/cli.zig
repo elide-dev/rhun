@@ -23,6 +23,7 @@ pub const Option = enum {
     plain,
     json,
     @"add-path",
+    @"no-path",
     register,
     @"no-proxy",
     skin,

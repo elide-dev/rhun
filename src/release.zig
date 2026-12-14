@@ -268,6 +268,9 @@ fn descriptor(data: []u8, r: *a.Release) bool {
             if (r.count != 0 or r.endpoint[0] != 0 or !reporting(r, line["telemetry ".len..])) return false;
         } else if (mem.startsWith(u8, line, "destination ")) {
             if (r.count != 0 or r.dest_scope != 0 or !destination(r, line["destination ".len..])) return false;
+        } else if (eq(line, "path on")) {
+            if (r.count != 0 or r.path_default) return false;
+            r.path_default = true;
         } else if (eq(line, "upgrade") or mem.startsWith(u8, line, "upgrade ")) {
             const name = mem.trim(u8, line["upgrade".len..], " \t");
             if (r.count != 0 or r.upgrade or !manifest.validName(if (name.len == 0) default_manifest else name) or
@@ -358,6 +361,20 @@ test "a default destination is one portable component with an optional override"
     // Existing descriptors keep a zero scope and the versioned home default.
     var plain = ("App 1 1\n" ++ row ++ "\x00").*;
     try expect(parse(&plain, &r) and r.dest_scope == 0 and r.dest_env[0] == 0);
+}
+
+test "default PATH integration is a single signed switch" {
+    const expect = std.testing.expect;
+    var text = ("App 1 1\npath on\n" ++ row ++ "\x00").*;
+    var r: a.Release = undefined;
+    try expect(parse(&text, &r) and r.path_default);
+    var plain = ("App 1 1\n" ++ row ++ "\x00").*;
+    try expect(parse(&plain, &r) and !r.path_default);
+    for ([_]Bytes{ "path on\npath on\n", "path off\n", "path\n", "path on x\n" }) |bad| {
+        var buf: [512]u8 = undefined;
+        try expect(!accepts(try std.fmt.bufPrint(&buf, "App 1 1\n{s}" ++ row, .{bad})));
+    }
+    try expect(!accepts("App 1 1\n" ++ row ++ "path on\n"));
 }
 
 test "upgrades are opt-in and name one manifest file" {

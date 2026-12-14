@@ -29,6 +29,8 @@ const char *os_dir_next(void *);
 void os_dir_close(void *);
 int os_renameat(int, const char *, int, const char *);
 int os_unlinkat(int, const char *, bool);
+int os_symlinkat(const char *, int, const char *);
+long os_readlinkat(int, const char *, char *, size_t);
 int os_exchange(const char *, const char *);
 
 struct os_signals {

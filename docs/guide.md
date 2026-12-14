@@ -6,7 +6,7 @@ This guide takes you from an offline test with a tiny ZIP to a signed, multi-pla
 
 **Rhun is a release tool.** Run it in a temporary workspace, publish your product installer and discard the builder. Your users see your product name and version. They never install Rhun. The same portable executable runs on Linux, macOS and Windows, either directly or through [generated curl and PowerShell launchers](distribution.md).
 
-HTTPS, ZIP extraction and signature checks are built in. A ZIP install leaves only the software tree by default. Signed releases can also open a [native graphical installer](#native-installers). PATH integration, Windows registration, guided setup and [installation reports](reporting.md) are optional. No background service, post-install script or updater runs.
+HTTPS, ZIP extraction and signature checks are built in. A ZIP install leaves only the software tree by default. Signed releases can also open a [native graphical installer](#native-installers). PATH integration, Windows registration, guided setup and [installation reports](reporting.md) are optional, and a release can [make PATH integration its default](#path-by-default). No background service, post-install script or updater runs.
 
 The launchers clean up their temporary executable on exit. A copy you download yourself stays where you saved it. Neither route creates a Rhun directory, a loader cache or a settings file in your home directory.
 
@@ -256,7 +256,7 @@ sh build/elide-install.exe --plan --add-path --shell zsh
 sh build/elide-install.exe --plan --json
 ```
 
-**No download is needed for these commands.** The plan includes the selected build, SHA-256, transfer policy, signature status, source commit, destination and any requested profile or registry changes. It shows the inventory when the publisher supplied one. A JSON plan goes to stdout and diagnostics go to stderr. The default installation makes no changes to PATH or the registry.
+**No download is needed for these commands.** The plan includes the selected build, SHA-256, transfer policy, signature status, source commit, destination and any requested profile or registry changes. It shows the inventory when the publisher supplied one. A JSON plan goes to stdout and diagnostics go to stderr. The default installation makes no changes to PATH or the registry unless the release [enables PATH by default](#path-by-default).
 
 On Linux, `--plan` and `--dry-run` apply Landlock and a seccomp filter through Cosmo pledge where available. Check the `sandbox` field for the active protection, or use `--plan --require-sandbox` to fail unless both are enforced. The [sandbox guide](sandbox.md) covers fallback behavior and limitations. Inspection and preview commands never send reports.
 
@@ -419,6 +419,16 @@ On Unix, `--add-path` appends a quoted, repeat-safe entry for the installed `bin
 
 On Windows, `--add-path` updates the current user's `HKCU\Environment\Path`. Separately, `--register` creates a per-user [App Paths](https://learn.microsoft.com/en-us/windows/win32/shell/app-registration) entry for `bin\elide.exe` using the lowercase product name. Existing conflicting registrations are refused. Sign out and back in to refresh the Windows environment.
 
+### PATH by default
+
+A `path on` line between the header and the first distribution makes PATH integration the default for ZIP installs. Users opt out with `--no-path`, and a guided install asks the `path` question with yes as the default.
+
+```text
+path on
+```
+
+On Unix such a release first tries a symbolic link named after the lowercase product, `~/.local/bin/elide` for Elide, pointing to the same name in the installed `bin` directory. That needs `~/.local/bin` to exist, to appear literally on `PATH`, and to be owned by the user and not writable by group or others, like `HOME` and `~/.local`. The installer then needs no new shell. An existing link is kept when it already points there and replaced in one rename when it points to a launcher of the same name in another `bin` directory. Anything else at that name is refused before installation, leaving the destination untouched. Otherwise, or with an explicit `--shell`, the installer appends the profile entry described above. Windows keeps updating `HKCU\Environment\Path`. The plan reports `add_path`, the `integration` summary and the planned link as `path_link`. Releases without `path on` keep PATH integration opt-in and never create links.
+
 Existing PATH entries stay first, so check which executable your shell resolves after installation. Integration runs after the verified tree is in place. If it fails, Rhun returns an error and leaves the installed files and any completed integration steps in place.
 
 ### HTTPS and proxies
@@ -509,6 +519,7 @@ For a new version, independently review the runtime commit and update `VERSION` 
 | `-y` · `--yes` · `--noninteractive` | Accepted for compatibility with shell installers. Installation is already unattended without `--interactive`. These flags conflict with `--interactive` and also suppress the failure-report question |
 | `--require-attestation` | Reject unsigned installers and missing upstream proof |
 | `--add-path` · `--shell NAME` | Append the installed bin directory to user PATH. Select the Unix profile explicitly if needed |
+| `--no-path` | Skip PATH integration that the release [enables by default](#path-by-default) |
 | `--register` | Register the launcher in Windows App Paths for the current user |
 | `--proxy URL` · `--no-proxy` | Override proxy routing or connect directly |
 | `--prefix DIR` | Choose a new directory, or a previous installation when the release [enables upgrades](#upgrade-in-place). The default is `$HOME/.NAME-VERSION-VARIANT` unless the descriptor [sets a destination](#choose-the-default-destination) |

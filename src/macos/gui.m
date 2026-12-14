@@ -203,6 +203,7 @@ static NSAttributedString *review(NSDictionary *plan) {
                                 target:self
                                 action:@selector(refresh:)];
   _share.hidden = !*release->endpoint;
+  _path.state = release->path_default ? NSControlStateValueOn : NSControlStateValueOff;
   _status = label(@"");
   _status.font = [NSFont systemFontOfSize:12];
   _indicator = [[NSProgressIndicator alloc] init];
@@ -295,8 +296,7 @@ static NSAttributedString *review(NSDictionary *plan) {
     // Pin the plan's offline bandwidth estimate. Sampling during the install
     // could otherwise select a different ZIP, URL and digest after consent.
     [args addObjectsFromArray:@[ @"--mbps", @"100" ]];
-    if (_path.state == NSControlStateValueOn)
-      [args addObject:@"--add-path"];
+    [args addObject:_path.state == NSControlStateValueOn ? @"--add-path" : @"--no-path"];
   }
   [self statusMessage:@"Preparing plan…"];
   [self run:args];

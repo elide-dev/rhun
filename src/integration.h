@@ -9,6 +9,8 @@ typedef struct {
   char summary[4096];
   char bin[2048], profile[1536], launcher[48];
   size_t home_len;
+  bool prefer_link;
+  char link[1024];
 } Integration;
 
 bool integration_plan(Integration *, const char *prefix, const char *product);

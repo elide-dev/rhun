@@ -24,6 +24,8 @@ pub extern fn os_dir_next(*anyopaque) Str;
 pub extern fn os_dir_close(*anyopaque) void;
 pub extern fn os_renameat(c_int, Str, c_int, Str) c_int;
 pub extern fn os_unlinkat(c_int, Str, bool) c_int;
+pub extern fn os_symlinkat(Str, c_int, Str) c_int;
+pub extern fn os_readlinkat(c_int, Str, [*]u8, usize) c_long;
 pub extern fn os_exchange(Str, Str) c_int;
 pub extern fn os_errno() c_int;
 // Shared between Darwin and Cosmopolitan.
