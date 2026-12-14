@@ -1,6 +1,8 @@
 [tools]
 zig = "0.16.0"
-"github:elide-dev/elide" = "1.6.4"
+# Elide 1.6.4 has no Intel Mac CLI. Without a platform filter, refreshing
+# Zig's five-platform lock can select the editor plugin on that host.
+"github:elide-dev/elide" = { version = "1.6.4", os = ["linux", "macos/arm64", "windows/x64"] }
 "github:jart/cosmopolitan" = { version = "5.0.0", asset_pattern = "cosmocc-5.0.0.zip", filter_bins = "cosmocc" }
 
 [tasks.build]
@@ -77,6 +79,14 @@ run = "sh scripts/sanitize.sh fuzz"
 description = "Run the native Zig unit tests without building portable installers"
 alias = "zig-check"
 run = "zig test src/tests.zig"
+
+[tasks.ci-zig]
+description = "Check Zig formatting and run the native tests in Debug and ReleaseSafe"
+run = [
+  "zig fmt --check build.zig src",
+  "zig build test --summary all",
+  "zig test src/tests.zig -O ReleaseSafe",
+]
 
 [tasks.coverage]
 description = "Measure native Zig unit-test source coverage and write LCOV"

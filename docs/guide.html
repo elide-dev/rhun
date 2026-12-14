@@ -32,7 +32,7 @@ article{min-width:0}p{max-width:84ch;margin:12px 0}h1+p{font-size:21px;line-heig
 mise install
 mise run build
 </code></pre>
-<p>The source build needs Python 3.11+, mise, make, curl, tar with xz and bzip2 support, and shasum. Mise installs Zig 0.16.0, Cosmocc 5.0.0 and the pinned Elide development CLI. The <a href="../scripts/deps.sh">bootstrap script</a> verifies the Mbed TLS, curl and CA bundle downloads before building. Once you have <code>build/rhun.exe</code>, you can package new releases without recompiling Rhun.</p>
+<p>The source build needs Python 3.11+, mise, make, curl, tar with xz and bzip2 support, and shasum. Mise installs Zig 0.16.0 and Cosmocc 5.0.0. It also installs the pinned Elide development CLI where available. You can build Rhun on Intel Macs without the Elide CLI. The <a href="../scripts/deps.sh">bootstrap script</a> verifies the Mbed TLS, curl and CA bundle downloads before building. Once you have <code>build/rhun.exe</code>, you can package new releases without recompiling Rhun.</p>
 <p>On macOS the source build also uses the Apple SDK to compile a Universal 2 template. Release builders include it. See <a href="../docs/macos.md#build-from-source">Mac packaging</a> for portable-only builds.</p>
 <h3>Build your first installer</h3>
 <p>Run this from the repository root with Python 3.11 or newer. The command creates a fresh working directory and prints its location.</p>
