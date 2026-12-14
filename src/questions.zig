@@ -12,6 +12,15 @@ pub fn nativeAction(asset: *const a.Asset) Str {
     return "Mount read-only, verify and open the named installer, then eject";
 }
 
+var origin_text: [96]u8 = undefined;
+/// Where a destination came from when the user did not pass --prefix.
+pub fn origin(plan: *const a.Plan) Str {
+    if (plan.origin == null or c.eq(plan.origin, "prefix") or c.eq(plan.origin, "default")) return "";
+    if (c.eq(plan.origin, "release")) return " (release default)";
+    _ = c.snprintf(&origin_text, origin_text.len, " (from %s)", plan.origin);
+    return &origin_text;
+}
+
 pub fn publisherType(asset: *const a.Asset) Str {
     return if (c.eq(&asset.os, "windows")) "Authenticode certificate SHA-256" else "Apple Team ID";
 }
@@ -334,7 +343,10 @@ fn review(plan: *const a.Plan) void {
         detail("Handoff", nativeAction(asset));
         detail("Approval", "The graphical installer may request administrator approval.");
     } else {
-        detail("Destination", plan.prefix);
+        var place: [1024]u8 = undefined;
+        const parents: Str = if (plan.parents) " | creates missing parents" else "";
+        _ = c.snprintf(&place, place.len, "%s%s%s", plan.prefix, origin(plan), parents);
+        detail("Destination", &place);
         detail("Integration", &plan.integration.summary);
     }
     if (r.endpoint[0] != 0) {

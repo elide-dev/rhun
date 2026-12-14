@@ -32,6 +32,8 @@ typedef struct {
   char skin[12];
   unsigned rgb[3];
   bool palette;
+  unsigned char dest_scope;
+  char dest_name[64], dest_env[64];
   Asset assets[64];
 } Release;
 

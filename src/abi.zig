@@ -47,6 +47,9 @@ pub const Release = extern struct {
     skin: [12]u8,
     rgb: [3]c_uint,
     palette: bool,
+    dest_scope: u8,
+    dest_name: [64]u8,
+    dest_env: [64]u8,
     assets: [64]Asset,
 };
 pub const Terminal = extern struct {
@@ -116,6 +119,8 @@ pub const Plan = extern struct {
     previous: [1024]u8,
     device: u64,
     inode: u64,
+    origin: [*c]const u8,
+    parents: bool,
 };
 pub const Outcome = c_uint;
 pub const SETUP_ERROR = 0;

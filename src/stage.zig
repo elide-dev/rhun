@@ -5,6 +5,7 @@ const c = @import("libc.zig");
 const os = @import("os.zig");
 const options = @import("options");
 const Candidates = @import("selection.zig").Candidates;
+const places = @import("places.zig");
 const Payload = @import("apple.zig").Payload;
 const Str = [*c]const u8;
 const eq = c.eq;
@@ -213,9 +214,7 @@ fn handoff(asset: *a.Asset, readonly: bool) c_int {
     return 0;
 }
 fn absoluteTemp(s: []const u8) bool {
-    if (!c.isWindows()) return mem.startsWith(u8, s, "/");
-    return s.len >= 3 and ((s[0] == '/' and std.ascii.isAlphabetic(s[1]) and s[2] == '/') or
-        (std.ascii.isAlphabetic(s[0]) and s[1] == ':' and (s[2] == '/' or s[2] == '\\')));
+    return places.absolute(s, c.isWindows());
 }
 
 const cli = @import("cli.zig");
@@ -318,18 +317,73 @@ fn verificationDirectory(native: bool, best: *a.Asset) void {
     if (n < 0 or n >= tmp.len or c.mkdtemp(&tmp) == null) die("cannot create private verification directory");
     if (native) _ = c.snprintf(&native_path, native_path.len, "%s/payload.%s", &tmp, &best.format);
 }
+fn separator(ch: u8) bool {
+    return ch == '/' or (c.isWindows() and ch == '\\');
+}
+fn missing(path: Str) bool {
+    return c.access(path, 0) != 0 and os.os_errno() == os.ENOENT;
+}
+// The environment override behaves like --prefix. The signed descriptor
+// alone decides the default and whether missing parents may be created.
 fn destination(plan: *a.Plan, dest: *[901]u8, variant: Str) void {
+    plan.origin = "prefix";
     if (plan.prefix == null) {
-        plan.home = c.getenv("HOME");
-        if (c.span(plan.home).len == 0) plan.home = c.getenv("USERPROFILE");
-        if (c.span(plan.home).len == 0) die("specify --prefix");
-        const n = c.snprintf(dest, dest.len, "%s/.%s-%s-%s", plan.home, &r.name, &r.version, variant);
-        if (n < 0 or n >= dest.len) die("specify --prefix");
-        plan.prefix = dest;
+        var home: Str = c.getenv("HOME");
+        if (c.span(home).len == 0) home = c.getenv("USERPROFILE");
+        const env: Str = if (r.dest_env[0] != 0) c.getenv(&r.dest_env) else null;
+        if (c.span(env).len != 0) {
+            if (!places.absolute(c.span(env), c.isWindows())) {
+                _ = c.fprintf(c.stderr(), "installer: %s must be an absolute path\n", &r.dest_env);
+                c.exit(1);
+            }
+            plan.prefix = env;
+            plan.origin = &r.dest_env;
+        } else if (r.dest_scope != 0) {
+            const path = places.defaultDestination(dest[0 .. dest.len - 1], @enumFromInt(r.dest_scope), c.span(&r.dest_name), .{
+                .home = c.span(home),
+                .xdg_data_home = c.span(c.getenv("XDG_DATA_HOME")),
+                .local_app_data = c.span(c.getenv("LOCALAPPDATA")),
+            }, c.isWindows()) orelse die("specify --prefix");
+            plan.home = home;
+            plan.prefix = path.ptr;
+            plan.origin = "release";
+            const end = mem.findLastAny(u8, path, if (c.isWindows()) "/\\" else "/") orelse 0;
+            if (end > 0) {
+                const saved = dest[end];
+                dest[end] = 0;
+                plan.parents = missing(dest);
+                dest[end] = saved;
+            }
+        } else {
+            plan.home = home;
+            if (c.span(plan.home).len == 0) die("specify --prefix");
+            const n = c.snprintf(dest, dest.len, "%s/.%s-%s-%s", plan.home, &r.name, &r.version, variant);
+            if (n < 0 or n >= dest.len) die("specify --prefix");
+            plan.prefix = dest;
+            plan.origin = "default";
+        }
     }
     const prefix = c.span(plan.prefix);
     if (prefix.len == 0 or prefix.len > 900) die("invalid prefix");
     for (prefix) |ch| if (std.ascii.isControl(ch)) die("control character in prefix");
+}
+// Create the release default's missing ancestors as private directories,
+// as XDG asks for its base directories. Existing components are left alone.
+fn makeParents(prefix: Str) void {
+    var path: [901]u8 = undefined;
+    const full = c.span(prefix);
+    @memcpy(path[0..full.len], full);
+    path[full.len] = 0;
+    for (full, 0..) |ch, i| {
+        if (i == 0 or !separator(ch) or separator(full[i - 1]) or (i == 2 and full[1] == ':')) continue;
+        path[i] = 0;
+        if (missing(&path) and mkdir(&path, 0o700) != 0 and !isDirectory(&path)) failure("cannot create the destination's parent directory");
+        path[i] = ch;
+    }
+}
+fn isDirectory(path: Str) bool {
+    var st: os.Stat = undefined;
+    return os.os_lstat(path, &st) and st.directory;
 }
 // Exit 1 without touching the existing path or leaving a staging directory.
 fn refuseExisting(prefix: Str) noreturn {
@@ -483,6 +537,7 @@ fn execute(plan: *a.Plan, f: Flags) c_int {
         animated = a.ui_start(app.*);
         if (!animated and !plan.interactive) a.describe(plan, false);
         if (!absent(plan.prefix)) refuseExisting(plan.prefix);
+        if (plan.parents) makeParents(plan.prefix);
         watchInterrupts();
         _ = c.snprintf(&tmp, tmp.len, "%s.install-XXXXXX", plan.prefix);
         if (c.mkdtemp(&tmp) == null) failure("cannot stage beside destination");

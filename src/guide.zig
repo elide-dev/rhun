@@ -59,7 +59,7 @@ export fn help(app: a.Presentation) void {
     }
 
     p.row("Usage", "installer [variant] [options]");
-    if (zip) p.row("ZIP default", "Install into a new directory under your home.");
+    if (zip) p.row("ZIP default", if (r.dest_scope == 0) "Install into a new directory under your home." else if (r.dest_scope == 1) "Install into a fixed directory under your home." else "Install into your user data directory.");
     if (native) p.row("Native installers", "Require explicit approval. Review --plan first.");
     p.row("Inspect", "");
     p.row("-h, --help", "Show this guide.");
@@ -89,6 +89,11 @@ export fn help(app: a.Presentation) void {
     if (zip) {
         if (native) p.row("ZIP installs", "");
         p.row("--prefix DIR", "Use a new directory. Existing paths are refused.");
+        if (r.dest_env[0] != 0) {
+            var env: [72]u8 = undefined;
+            _ = c.snprintf(&env, env.len, "%s=DIR", &r.dest_env);
+            p.row(&env, "Default destination unless --prefix is given.");
+        }
         p.row("--add-path", "Append bin to your user PATH.");
         p.row("--shell SHELL", "With --add-path on Unix: bash, zsh, fish or sh.");
         p.row("--register", "Register App Paths for this Windows user.");
@@ -179,6 +184,8 @@ fn writePlan(plan: *const a.Plan, route: Str, native: bool) !void {
         .url = c.span(&asset.url),
         .archive = optional(plan.archive),
         .destination = optional(plan.prefix),
+        .destination_source = optional(plan.origin),
+        .create_parents = plan.parents,
         .sandbox = optional(plan.sandbox),
         .transport = c.span(route),
         .add_path = integration.add_path,
@@ -259,6 +266,10 @@ export fn describe(plan: *const a.Plan, json: bool) void {
         const success: Str = if (plan.report_success) "send" else "off";
         _ = c.printf("Reporting: %s | success %s | failure %s | %s\n", mode, success, a.failure_policy(plan), &r.endpoint);
     }
-    if (!native) _ = c.printf("Destination: %s\n%s\n", plan.prefix, &plan.integration.summary);
+    if (!native) {
+        const parents: Str = if (plan.parents) " | creates missing parents" else "";
+        _ = c.printf("Destination: %s%s%s\n", plan.prefix, questions.origin(plan), parents);
+        _ = c.printf("%s\n", &plan.integration.summary);
+    }
     _ = c.fflush(c.stdout());
 }

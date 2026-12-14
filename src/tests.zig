@@ -7,6 +7,7 @@ test {
     _ = @import("range.zig");
     _ = @import("zip.zig");
     _ = @import("selection.zig");
+    _ = @import("places.zig");
     _ = @import("release.zig");
     _ = @import("pgp.zig");
     _ = @import("provenance.zig");

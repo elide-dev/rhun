@@ -11,6 +11,8 @@ typedef struct {
   char previous[1024];
   uint64_t device;
   uint64_t inode;
+  const char *origin;
+  bool parents;
 } Plan;
 
 void help(Presentation);

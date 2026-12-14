@@ -139,6 +139,22 @@ Fields are whitespace-delimited. Use letters, digits, dots, underscores and hyph
 
 An optional `contents` line directly after a ZIP records the number of central directory entries, total expanded bytes and comma-separated top-level names. For the Linux arm64 row above, the line is `contents 1882 1713889874 LICENSE.txt,README.txt,bin,conf,doc,include,lib,release`. Rhun compares all three fields with the verified ZIP before extracting it.
 
+### Choose the default destination
+
+Without further settings, the installer proposes a new versioned directory, `$HOME/.NAME-VERSION-VARIANT`. A `destination` line between the header and the first distribution fixes an unversioned default instead.
+
+```text
+destination data elide ELIDE_HOME
+```
+
+| Field, in order | What to put there |
+| --- | --- |
+| Scope | `data` places the directory in the user data directory: `${XDG_DATA_HOME:-$HOME/.local/share}/NAME` on Linux and macOS, `%LOCALAPPDATA%\NAME` on Windows, falling back to `%USERPROFILE%\.local\share\NAME`. `home` uses `$HOME/NAME` |
+| Name | One path component using the descriptor token characters, such as `elide` or `.elide`. No separators, `..`, trailing dot or Windows device names |
+| Variable | Optional. An uppercase environment variable that overrides the default with an absolute path, like `--prefix` |
+
+`--prefix` wins over the variable, and the variable wins over the scope. A relative `XDG_DATA_HOME` is ignored, as the XDG specification requires. For the release default only, the installer creates missing parent directories such as `~/.local/share` with mode 0700. An override or `--prefix` needs an existing parent. The plan reports the destination, where it came from (`destination_source`: `prefix`, `default`, `release` or the variable name) and whether parents will be created (`create_parents`).
+
 ## Mac packaging
 
 To distribute the installer itself through Finder, [sign your release](#sign-a-release) and build a [native Mac installer](macos.md). Choose a command-line executable, an app or a disk image. For a local test on macOS, use the following command.
@@ -474,7 +490,7 @@ For a new version, independently review the runtime commit and update `VERSION` 
 | `--add-path` · `--shell NAME` | Append the installed bin directory to user PATH. Select the Unix profile explicitly if needed |
 | `--register` | Register the launcher in Windows App Paths for the current user |
 | `--proxy URL` · `--no-proxy` | Override proxy routing or connect directly |
-| `--prefix DIR` | Choose a new directory. The default is `$HOME/.NAME-VERSION-VARIANT` |
+| `--prefix DIR` | Choose a new directory. The default is `$HOME/.NAME-VERSION-VARIANT` unless the descriptor [sets a destination](#choose-the-default-destination) |
 | `--archive FILE` | Use a local copy of the selected file with the same length and digest checks |
 | `--jobs N` | Use 1–16 workers. Defaults to at most eight. Use 1 to disable parallel transfers |
 | `--mbps N` | Override the throughput estimate when both ZIP formats are offered |

@@ -2,6 +2,8 @@
 // before conversion. A value too long for the ABI may never become two fields.
 const std = @import("std");
 const a = @import("abi.zig");
+const places = @import("places.zig");
+const archivePath = @import("path.zig").archivePath;
 const mem = std.mem;
 const Bytes = []const u8;
 
@@ -176,6 +178,19 @@ fn reporting(r: *a.Release, line: Bytes) bool {
     return fields.next() == null;
 }
 
+// destination home|data NAME [ENVIRONMENT_VARIABLE]
+fn destination(r: *a.Release, line: Bytes) bool {
+    var fields = mem.tokenizeAny(u8, line, " \t");
+    const scope = fields.next() orelse return false;
+    const name = fields.next() orelse return false;
+    r.dest_scope = @intFromEnum(if (eq(scope, "home")) places.Scope.home else if (eq(scope, "data")) places.Scope.data else return false);
+    if (!identifier(name) or !archivePath(name) or !copy(&r.dest_name, name)) return false;
+    if (fields.next()) |env| {
+        if (!places.envName(env) or !copy(&r.dest_env, env)) return false;
+    }
+    return fields.next() == null;
+}
+
 fn distribution(r: *a.Release, line: Bytes) bool {
     if (r.count == r.assets.len) return false;
     const asset = &r.assets[r.count];
@@ -246,6 +261,8 @@ fn descriptor(data: []u8, r: *a.Release) bool {
             r.interactive = true;
         } else if (mem.startsWith(u8, line, "telemetry ")) {
             if (r.count != 0 or r.endpoint[0] != 0 or !reporting(r, line["telemetry ".len..])) return false;
+        } else if (mem.startsWith(u8, line, "destination ")) {
+            if (r.count != 0 or r.dest_scope != 0 or !destination(r, line["destination ".len..])) return false;
         } else if (mem.startsWith(u8, line, "question ")) {
             if (!question(r, line["question ".len..])) return false;
         } else if (mem.startsWith(u8, line, "contents ")) {
@@ -308,6 +325,29 @@ test "policy cannot be changed by a variant, late directive or duplicate" {
     try expect(!accepts(app ++ row ++ "telemetry opt-out https://e/v1/logs\n"));
     try expect(!accepts(app ++ "interactive on\n" ++ row));
     try expect(!accepts(app ++ "question confirm Install?\x1b[K\n" ++ row));
+}
+
+test "a default destination is one portable component with an optional override" {
+    const expect = std.testing.expect;
+    var text = ("App 1 1\ndestination data elide ELIDE_HOME\n" ++ row ++ "\x00").*;
+    var r: a.Release = undefined;
+    try expect(parse(&text, &r));
+    try expect(r.dest_scope == @intFromEnum(places.Scope.data));
+    try expect(eq(mem.sliceTo(&r.dest_name, 0), "elide") and eq(mem.sliceTo(&r.dest_env, 0), "ELIDE_HOME"));
+    try expect(accepts("App 1 1\ndestination home .elide\n" ++ row));
+    try expect(accepts("App 1 1\r\ndestination  data\tel-ide_1.x\r\n" ++ row));
+    inline for ([_]Bytes{
+        "destination data\n",                     "destination prefix elide\n",
+        "destination data ../elide\n",            "destination data a/b\n",
+        "destination data ..\n",                  "destination data con\n",
+        "destination data elide.\n",              "destination data elide elide_home\n",
+        "destination data elide HOME X\n",        "destination data elide\ndestination home x\n",
+        "destination data " ++ "x" ** 64 ++ "\n", "destination data e\x1bl\n",
+    }) |bad| try expect(!accepts("App 1 1\n" ++ bad ++ row));
+    try expect(!accepts("App 1 1\n" ++ row ++ "destination data elide\n"));
+    // Existing descriptors keep a zero scope and the versioned home default.
+    var plain = ("App 1 1\n" ++ row ++ "\x00").*;
+    try expect(parse(&plain, &r) and r.dest_scope == 0 and r.dest_env[0] == 0);
 }
 
 test "reporting destinations forbid credentials and malformed ports" {
