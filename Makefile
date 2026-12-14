@@ -15,43 +15,47 @@ build/deps: scripts/deps.sh scripts/configure.sh scripts/sources.sh
 	sh scripts/deps.sh
 	touch $@
 
-COMMON = scripts/ephemeral.py src/provenance.c src/provenance.h src/release.h src/seal.h src/seal.c build/deps
-UI = src/report.h src/sandbox.h src/integration.h src/transport.h src/guide.h src/skin.h src/ui.h src/terminal.h src/tern.h
-STAGE = src/report.c src/sandbox.c src/provenance.c src/integration.c src/guide.c src/questions.c src/stage.c src/skin.c src/ui.c src/terminal.c src/tern.c src/unpack.c src/fetch.c src/seal.c
+ZIG = $(wildcard src/*.zig) src/zig-include/stdarg.h scripts/compile.sh scripts/emit.sh $(firstword $(MAKEFILE_LIST))
+HEADERS = $(wildcard src/*.h)
+ABI = src/runtime_abi.c src/os_abi.c src/crypto_abi.c
+STAGE = $(ABI) src/stage_abi.c src/archive_abi.c src/ui_abi.c src/curl_abi.c
 CRYPTO = $(TLS)/library/libmbedcrypto.a
+COMMON = $(HEADERS) scripts/ephemeral.py build/deps
+NATIVE = scripts/native/macos.sh scripts/native/windows.ps1
 
-build/stage.exe: $(STAGE) $(UI) src/archive_path.h src/work.h $(firstword $(MAKEFILE_LIST)) $(COMMON)
-	$(COSMO)/bin/cosmocc $(FLAGS) -o $@ $(STAGE) $(LIBS)
+# Generate once per feature set. Only the target ABI adapters receive the
+# SDK headers and the strict hand-written C warning policy.
+build/zig/%.o: $(ZIG)
+	COSMO="$(COSMO)" sh scripts/compile.sh $* $@
+
+build/stage.exe: build/zig/stage.o $(STAGE) $(COMMON)
+	$(COSMO)/bin/cosmocc $(FLAGS) -o $@ $< $(STAGE) $(LIBS)
 	python3 scripts/ephemeral.py $@
 
-NATIVE = src/native.c scripts/native/macos.sh scripts/native/windows.ps1
-
-build/signed-stage.exe: $(NATIVE) $(STAGE) $(UI) src/archive_path.h src/work.h $(firstword $(MAKEFILE_LIST)) $(COMMON) src/pgp.c
-	$(COSMO)/bin/cosmocc $(FLAGS) -DREQUIRE_SIGNATURE -o $@ $(STAGE) src/pgp.c src/native.c $(LIBS)
+build/signed-stage.exe: build/zig/signed.o $(NATIVE) $(STAGE) $(COMMON)
+	$(COSMO)/bin/cosmocc $(FLAGS) -DREQUIRE_SIGNATURE -o $@ $< $(STAGE) $(LIBS)
 	python3 scripts/ephemeral.py $@
 
 # A Mac can compile the Apple SDK template locally. Linux CI takes the
 # digest-checked result from the same checkout and assembles the final APE.
 MACOS ?= $(if $(filter Darwin,$(shell uname -s)),1,$(if $(wildcard build/macos-stage.z),1,0))
 MACDEPS = build/macos/deps
-MACSRC = $(filter-out src/sandbox.c,$(STAGE)) src/pgp.c src/native.c src/macos/platform.c src/macos/gui.m src/macos/resources.S
+MACSRC = $(STAGE) src/macos/platform.c src/macos/gui.m src/macos/resources.S
 ifeq ($(shell uname -s),Darwin)
 $(MACDEPS)/.ready: scripts/macos/deps.sh scripts/sources.sh scripts/configure.sh
 	sh scripts/macos/deps.sh
 
-build/macos-stage.z: $(MACSRC) $(UI) src/archive_path.h src/work.h src/release.h src/seal.h src/provenance.h src/macos/payload.h src/macos/include/cosmo.h scripts/native/macos.sh $(MACDEPS)/.ready $(firstword $(MAKEFILE_LIST))
-	mkdir -p build/macos/include/libc
-	cp "$(COSMO)/include/libc/zip.h" build/macos/include/libc/
+build/macos-stage.z: build/zig/macos.o $(MACSRC) $(HEADERS) src/macos/payload.h src/macos/include/cosmo.h scripts/native/macos.sh $(MACDEPS)/.ready $(firstword $(MAKEFILE_LIST))
 	PATH=/usr/bin:/bin:/usr/sbin:/sbin clang $(WARN) -Os -arch arm64 -arch x86_64 -mmacosx-version-min=12.0 -fobjc-arc \
-	  -DRHUN_MACOS -DREQUIRE_SIGNATURE -Isrc -Isrc/macos/include -isystem build/macos/include -isystem $(MACDEPS)/include \
-	  $(MACSRC) $(MACDEPS)/lib/*.a -lz -framework AppKit -framework CoreFoundation -framework SystemConfiguration \
+	  -DRHUN_MACOS -DREQUIRE_SIGNATURE -Isrc -Isrc/macos/include -isystem $(MACDEPS)/include \
+	  $< $(MACSRC) $(MACDEPS)/lib/*.a -lz -framework AppKit -framework CoreFoundation -framework SystemConfiguration \
 	  -Wl,-no_adhoc_codesign -Wl,-dead_strip -o build/macos/Installer
 	/usr/bin/lipo -archs build/macos/Installer
 	python3 -c 'import pathlib, zlib; p = pathlib.Path("build/macos/Installer").read_bytes(); assert p.count(b"Rhun-mac-v1-") == 2; pathlib.Path("$@").write_bytes(zlib.compress(p, 9))'
 endif
 
 ifeq ($(MACOS),1)
-APPLE = src/apple.c
+APPLE = -mac
 APPLE_DEPS = src/macos/payload.h scripts/macos/sign.sh build/macos-stage.z
 APPLE_FLAGS = -DWITH_MACOS
 endif
@@ -62,8 +66,8 @@ build/mode-$(MACOS):
 	rm -f build/mode-0 build/mode-1
 	touch $@
 
-build/rhun.exe: build/mode-$(MACOS) $(firstword $(MAKEFILE_LIST)) $(APPLE) $(APPLE_DEPS) src/builder.h src/builder.c src/cdn.c src/cdn.h scripts/bootstrap/install.sh scripts/bootstrap/install.ps1 $(COMMON) src/pgp.c build/stage.exe build/signed-stage.exe
-	$(COSMO)/bin/cosmocc $(FLAGS) -DBUILDER $(APPLE_FLAGS) -o $@ src/builder.c $(APPLE) src/cdn.c src/seal.c src/provenance.c src/pgp.c $(CRYPTO)
+build/rhun.exe: build/zig/builder$(APPLE).o build/mode-$(MACOS) $(APPLE_DEPS) $(ABI) src/builder_abi.c scripts/bootstrap/install.sh scripts/bootstrap/install.ps1 $(COMMON) build/stage.exe build/signed-stage.exe
+	$(COSMO)/bin/cosmocc $(FLAGS) -DBUILDER $(APPLE_FLAGS) -o $@ $< $(ABI) src/builder_abi.c $(CRYPTO)
 	python3 scripts/ephemeral.py $@
 
 build/elide-install.exe: build/rhun.exe examples/elide.rhun

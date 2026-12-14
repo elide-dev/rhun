@@ -35,3 +35,14 @@ double rhun_seconds(void) {
   clock_gettime(CLOCK_MONOTONIC, &t);
   return t.tv_sec + t.tv_nsec * 1e-9;
 }
+
+#if defined(__APPLE__) && defined(__x86_64__)
+// Apple's Intel compiler-rt omits these three conversions because Clang
+// normally lowers them to SSE2. zig.h calls the ABI symbols explicitly.
+int __fixdfsi(double);
+double __floatsidf(int);
+double __floatunsidf(unsigned);
+int __fixdfsi(double value) { return (int)value; }
+double __floatsidf(int value) { return (double)value; }
+double __floatunsidf(unsigned value) { return (double)value; }
+#endif

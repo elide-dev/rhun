@@ -1,10 +1,8 @@
 #pragma once
 #include "ui.h"
 #include <pthread.h>
-#include <stdatomic.h>
 #define MAX_JOBS 16
 extern int jobs;
-extern atomic_int interrupted;
 
 bool parallel(void *(*)(void *), int);
 bool fetch(const Asset *, unsigned char *);
