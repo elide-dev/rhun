@@ -6,7 +6,7 @@
 
 Give the **builder** a text file describing your packages. It produces a single executable with your product’s name and branding. The **installer** checks the host, downloads and verifies the matching archives, and installs or updates your software. Nobody needs to install Rhun.
 
-The portable builder and installers run without a compiler, including on Apple silicon. HTTPS, certificate roots, signature verification and ZIP, TAR, gzip and XZ extraction are built in. On Unix, the [APE launcher](docs/guide.md#running-the-portable-executable) uses basic shell utilities. Windows runs the executable directly.
+The portable builder and installers run without a compiler, including on Apple silicon. The executable includes HTTPS, certificate roots and signature verification. It extracts ZIP files and tar archives compressed with gzip, XZ or Zstandard. On Unix, the [APE launcher](docs/guide.md#running-the-portable-executable) uses `sh` and five utilities — `uname`, `mktemp`, `dd`, `chmod` and `rm`. Windows runs the executable directly.
 
 [Try it](#try-it) · [Terminal design](#customize-the-terminal) · [Adoption guide](docs/guide.md) · [Signing](docs/guide.md#sign-a-release) · [Mac packaging](docs/macos.md) · [CLI reference](docs/guide.md#reference) · [Development](#working-on-rhun)
 
@@ -18,7 +18,7 @@ The portable builder and installers run without a compiler, including on Apple s
 
 The [Elide 1.7.0-rc.1 example](examples/elide.rhun) covers five platform builds, three archive formats and optional Python support. The installer embeds the checksums, URLs and provenance for all 23 archives. The files stay on GitHub Releases or your CDN.
 
-On Linux x64, the installer selects the static musl build when glibc is missing or older than 2.17. On Apple silicon it downloads a 431 MB TXZ instead of the 614 MB ZIP. Each `--with-python` installation verifies a second archive and merges the Python runtime into the same tree.
+On Linux x64, the installer selects the static musl build when glibc is missing or older than 2.17. Rhun uses archive sizes, estimated bandwidth and CPU capabilities to choose a format. For example, on Apple silicon it can choose between a 431 MB TXZ and a 614 MB ZIP. With `--with-python`, it can fetch and verify Python while installing the base. It publishes the tree once both succeed.
 
 Elide installs in `$XDG_DATA_HOME/elide` (usually `~/.local/share/elide`) unless you set `ELIDE_HOME` or pass `--install-dir`. The [ownership manifest](docs/upgrade.md) lets repeat installations prune obsolete files while preserving user files. On Unix the installer links `~/.local/bin/elide` unless you pass `--no-path`.
 
@@ -89,7 +89,11 @@ For [Elide’s upstream provenance](docs/guide.md#verify-upstream-provenance), t
 | Install or upgrade | The installer downloads ZIP or [compressed tar](docs/tar.md) over [TLS 1.3](docs/guide.md#https-and-proxies) and verifies it before extraction. Existing destinations require a descriptor with a manifest. |
 | Choose settings | Publishers can define [guided questions](docs/guide.md#guided-installation) for `--interactive`. A descriptor can enable [Unix PATH integration](docs/guide.md#user-path-and-windows-registration) by default. Windows registry changes require opt-in. |
 | Use a graphical installer | Ship a [Developer ID signed and notarized Mac app](docs/macos.md) or hand off to a verified [MSI, EXE, PKG or DMG](docs/guide.md#native-installers) with user approval. |
-| Use a terminal or CI | [Skins](docs/guide.md#style-the-installer) adapt to 24-bit color and [Tern surfaces](docs/tern-help.png). Developers can [replace the animation or layout](docs/guide.md#custom-terminal-renderers). Agents, CI and redirected output get plain text. |
+| Use a terminal or CI | [Skins](docs/guide.md#style-the-installer) adapt to 24-bit color and [Tern surfaces](docs/tern-help.png). Developers can [replace the animation or layout](docs/guide.md#custom-terminal-renderers). CI gets plain text by default, [JSON Lines events](docs/events.md) with `--events=jsonl` or [workflow groups and a summary](docs/actions.md) with `--github-actions`. |
+
+Use [`--github`](docs/distribution.md#github-release-assets) to prefer GitHub assets over a publisher's CDN. On Actions runners, `--tool-cache` can reuse verified archive downloads. Both flags are optional.
+
+[`--jobs`](docs/guide.md#reference) shares a worker budget across downloads, verification and unpacking. Independent [ZIP entries](docs/zip.md), [XZ blocks and Zstandard frames](docs/tar.md) can decode in parallel. Use `--trace` to see the ZIP decoder and CRC instructions selected on your machine.
 
 A default ZIP install leaves only your software tree. Rhun installs no service or updater. [Installation reporting](docs/reporting.md) requires a publisher-configured endpoint. The Elide example sends no reports.
 

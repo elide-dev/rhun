@@ -257,6 +257,16 @@ class Reporting(unittest.TestCase):
         self.assertNotIn(PROMPT, self.stage("--archive", self.root / "missing", ok=False,
                                             answers=b"n\n"))
 
+    def test_machine_output_preserves_terminal_consent(self):
+        self.build("opt-out")
+        self.origin.payload = b"short"
+        for flag in ("--events=jsonl", "--github-actions"):
+            with self.subTest(flag=flag):
+                self.assertNotIn(PROMPT, self.stage(flag, answers=b"", ok=False))
+                self.assertFalse(self.collector.posts)
+                self.stage(flag, "--telemetry", answers=b"", ok=False)
+                self.check_post("download")
+
     def test_download_failure(self):
         self.origin.payload = b"short"
         self.build("opt-out")

@@ -55,6 +55,28 @@ done < build/cdn-sha256.txt
 
 Before publishing, compare the staged files with your authorized targets using the optional [tough release check](../integrations/tuf/README.md). Keep the root of trust outside the CDN. Serve a separate signed installer at each versioned prefix. To provide a stable channel or version selector, route users to the matching launcher before installation.
 
+## GitHub release assets
+
+When `--cdn` rewrites a canonical GitHub release download URL, it retains that URL on a `github` line. You can also add one such line after an archive row in a custom descriptor. For native installers, put it after the required `publisher` line. The installer signature covers both sources. Each source must serve the same bytes.
+
+```text
+macos arm64 base default txz 431393568 4ad87378183c67a71015c7e4524fda3950fc8a9151383e80346a0e9f6f064ef9 https://downloads.example.org/assets/elide.macos-arm64.txz
+github https://github.com/elide-dev/elide/releases/download/v1.7.0-rc.1/elide.macos-arm64.txz
+```
+
+The installer uses the primary URL by default. Add `--github` to prefer GitHub for the base and every selected component that has an alternate. Rows without an alternate keep their primary URL. A failed download or digest mismatch fails the install.
+
+For authenticated downloads, supply an [asset API URL](https://docs.github.com/en/rest/releases/assets#get-a-release-asset) of the form `https://api.github.com/repos/OWNER/REPO/releases/assets/ID` on the `github` line. Set `GITHUB_TOKEN` in the step environment with read access to the release. Rhun uses the token only with `--github` for those API requests. Browser download URLs remain anonymous. The authorization header is excluded from proxy CONNECT requests and cross-origin redirects.
+
+```yaml
+- name: Install Elide
+  env:
+    GITHUB_TOKEN: ${{ github.token }}
+  run: sh ./installer.exe --github --tool-cache --github-actions --with-python --no-path --prefix "$RUNNER_TEMP/elide"
+```
+
+Use `--tool-cache` to store verified downloads under `$RUNNER_TOOL_CACHE/rhun-archives-v1/<sha256>`. This requires an absolute runner cache directory. Hits still undergo size and SHA-256 checks before extraction. An existing entry with an incorrect digest stops installation. Remove the corrupt entry before retrying. Reuse depends on whether the runner retains that directory. This cache stores archives only and creates no executable tool registrations.
+
 ## Serve from S3
 
 Use a private S3 bucket behind CloudFront with [origin access control](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/private-content-restricting-access-to-s3.html). Enable TLS 1.2 and TLS 1.3 for the shell bootstrap. The PowerShell launcher and Rhun’s own archive downloads require TLS 1.3. Preserve the original bytes and [range responses](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/RangeGETs.html). Use a dedicated versioned prefix, avoid content transformations and stage the assets before the installer and launchers. The following commands are for an authorized publication job.

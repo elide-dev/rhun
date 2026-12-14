@@ -3,6 +3,8 @@
 _licenses:
 .incbin "build/macos/deps/curl.COPYING"
 .incbin "build/macos/deps/mbedtls.LICENSE"
+.incbin "build/deflate/COPYING"
+.incbin "build/zstd/LICENSE"
 .incbin "build/xz/COPYING"
 .byte 0
 _roots:

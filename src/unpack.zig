@@ -12,11 +12,20 @@ const Atomic = std.atomic.Value(usize);
 extern fn archive_lock() void;
 extern fn archive_unlock() void;
 extern fn archive_makedirs(Str) bool;
-const Codec = enum(c_int) { deflate, gzip, xz };
+const Codec = tar.Codec;
 extern fn archive_open([*]const u8, u32, Codec) ?*anyopaque;
 extern fn archive_read(*anyopaque, [*]u8, *u32, *u32) c_int;
 extern fn archive_close(*anyopaque) void;
-extern fn archive_crc(u32, [*]const u8, u32) u32;
+extern fn libdeflate_crc32(u32, [*]const u8, usize) u32;
+extern fn libdeflate_alloc_decompressor() ?*anyopaque;
+extern fn libdeflate_free_decompressor(*anyopaque) void;
+extern fn libdeflate_deflate_decompress_ex(*anyopaque, [*]const u8, usize, [*]u8, usize, *usize, *usize) c_int;
+extern fn zip_decoder_name() Str;
+extern fn zip_crc_name() Str;
+
+pub fn traceZip() void {
+    _ = c.fprintf(c.stderr(), "ZIP block DEFLATE %s | streaming zlib | CRC-32 %s\n", zip_decoder_name(), zip_crc_name());
+}
 
 const Entry = struct {
     path: [1024]u8,
@@ -45,20 +54,59 @@ var cursor = Atomic.init(0);
 var completed = Atomic.init(0);
 var failed = Atomic.init(0);
 
+var extracting: *const a.Asset = undefined;
+var extracted = Atomic.init(0);
+
 fn writeChunk(fd: c_int, bytes: []const u8) bool {
     var left = bytes;
     while (left.len != 0 and c.interrupted() == 0) {
         const n = c.write(fd, left.ptr, left.len);
         if (n < 0 and os.os_errno() == os.EINTR) continue;
         if (n <= 0) return false;
+        if (!@import("options").host and @import("events.zig").enabled()) {
+            const size: usize = @intCast(n);
+            const done = extracted.fetchAdd(size, .monotonic) + size;
+            @import("events.zig").progress(.extract, extracting, done);
+        }
         left = left[@intCast(n)..];
     }
     return left.len == 0;
 }
-fn stream(fd: c_int, m: zip.Member) bool {
-    if (!m.deflate) {
-        return writeChunk(fd, m.data) and archive_crc(0, m.data.ptr, m.size) == m.crc;
+// Keep a private decoder and reusable output buffer per ZIP worker. Cap both
+// output and input so an untrusted block cannot defer cancellation indefinitely.
+// Only capacity limits and allocation failures may select the streaming path.
+const BlockDecoder = struct {
+    decoder: ?*anyopaque = null,
+    bytes: []u8 = &.{},
+
+    fn deinit(self: *BlockDecoder) void {
+        if (self.decoder) |z| libdeflate_free_decompressor(z);
+        if (self.bytes.len != 0) c.free(self.bytes.ptr);
     }
+
+    fn decode(self: *BlockDecoder, fd: c_int, m: zip.Member) ?bool {
+        if (m.size > 4 << 20 or m.data.len > 5 << 20) return null;
+        if (self.decoder == null) self.decoder = libdeflate_alloc_decompressor() orelse return null;
+        if (self.bytes.len == 0 or self.bytes.len < m.size) {
+            if (self.bytes.len != 0) c.free(self.bytes.ptr);
+            self.bytes = &.{};
+            const capacity = std.math.ceilPowerOfTwoAssert(usize, @max(65536, m.size));
+            const ptr: [*]u8 = @ptrCast(c.malloc(capacity) orelse return null);
+            self.bytes = ptr[0..capacity];
+        }
+        var consumed: usize = undefined;
+        var produced: usize = undefined;
+        return libdeflate_deflate_decompress_ex(self.decoder.?, m.data.ptr, m.data.len, self.bytes.ptr, m.size, &consumed, &produced) == 0 and
+            consumed == m.data.len and produced == m.size and libdeflate_crc32(0, self.bytes.ptr, produced) == m.crc and
+            writeChunk(fd, self.bytes[0..produced]);
+    }
+};
+
+fn stream(fd: c_int, m: zip.Member, block: *BlockDecoder) bool {
+    if (!m.deflate) {
+        return writeChunk(fd, m.data) and libdeflate_crc32(0, m.data.ptr, m.size) == m.crc;
+    }
+    if (block.decode(fd, m)) |ok| return ok;
     const z = archive_open(m.data.ptr, @intCast(m.data.len), .deflate) orelse return false;
     defer archive_close(z);
     var buf: [65536]u8 = undefined;
@@ -69,29 +117,31 @@ fn stream(fd: c_int, m: zip.Member) bool {
         var remaining: u32 = undefined;
         const status = archive_read(z, &buf, &len, &remaining);
         if ((status != 0 and status != 1) or len > m.size - total or !writeChunk(fd, buf[0..len])) return false;
-        crc = archive_crc(crc, &buf, len);
+        crc = libdeflate_crc32(crc, &buf, len);
         total += len;
         if (status == 1) return total == m.size and crc == m.crc and remaining == 0;
     }
     return false;
 }
-fn extract(entry: *const Entry) bool {
+fn extract(entry: *const Entry, block: *BlockDecoder) bool {
     // Serialize descriptor reuse on XNU. Decode and write in parallel.
     archive_lock();
     const fd = os.os_create_exclusive(&entry.path, if (entry.member.executable) 0o755 else 0o644);
     archive_unlock();
     if (fd < 0) return false;
-    const ok = stream(fd, entry.member);
+    const ok = stream(fd, entry.member, block);
     archive_lock();
     defer archive_unlock();
     return c.close(fd) == 0 and ok;
 }
 fn worker(_: ?*anyopaque) callconv(.c) ?*anyopaque {
+    var block = BlockDecoder{};
+    defer block.deinit();
     while (failed.load(.monotonic) == 0 and c.interrupted() == 0) {
         const i = cursor.fetchAdd(1, .monotonic);
         if (i >= entries.len) break;
         const entry = &entries[i];
-        if (entry.member.kind == .file and !extract(entry)) {
+        if (entry.member.kind == .file and !extract(entry, &block)) {
             failed.store(i + 1, .monotonic);
             break;
         }
@@ -136,7 +186,7 @@ fn inspectZip(bytes: []const u8, root: []const u8, asset: *const a.Asset) bool {
     for (entries) |*e| {
         if (c.interrupted() != 0) return false;
         const m = d.next(store) orelse return false;
-        if (m.kind == .link and (m.deflate or archive_crc(0, m.data.ptr, m.size) != m.crc)) return false;
+        if (m.kind == .link and (m.deflate or libdeflate_crc32(0, m.data.ptr, m.size) != m.crc)) return false;
         if (!e.init(root, m)) return false;
     }
     return d.headers.len == 0 and inventory(root, asset, d.total);
@@ -195,10 +245,9 @@ fn inventory(root: []const u8, asset: *const a.Asset, total: u64) bool {
 // A tar stream has no central directory. Keep only the inventory in memory,
 // stream regular files into a private empty tree and defer all links until
 // the final checksums, declared contents and link targets have been checked.
-fn readTar(bytes: []const u8, root: []const u8, asset: *const a.Asset, xz: bool) bool {
-    const decoder = archive_open(bytes.ptr, @intCast(bytes.len), if (xz) .xz else .gzip) orelse return false;
-    defer archive_close(decoder);
-    var stream_reader = tar.Stream{ .decoder = decoder };
+fn readTar(bytes: []const u8, root: []const u8, asset: *const a.Asset, codec: Codec) bool {
+    var stream_reader = tar.Stream.open(bytes, codec) catch return false;
+    defer stream_reader.close();
     const capacity = if (asset.entries != 0) asset.entries else 30000;
     const ptr: [*]Entry = @ptrCast(@alignCast(c.calloc(capacity, @sizeOf(Entry)) orelse return false));
     entries = ptr[0..0];
@@ -238,8 +287,17 @@ fn readTar(bytes: []const u8, root: []const u8, asset: *const a.Asset, xz: bool)
 }
 
 export fn unpack(data: [*c]u8, len: usize, destination: Str, asset: *const a.Asset, list: bool) bool {
-    const xz = c.eq(&asset.format, "txz");
-    const compressed_tar = xz or c.eq(&asset.format, "tgz");
+    extracting = asset;
+    extracted.store(0, .monotonic);
+    const codec: Codec = if (c.eq(&asset.format, "tzst"))
+        .zstd
+    else if (c.eq(&asset.format, "txz"))
+        .xz
+    else if (c.eq(&asset.format, "tgz"))
+        .gzip
+    else
+        .deflate;
+    const compressed_tar = codec != .deflate;
     defer {
         if (compressed_tar) for (entries) |*e| {
             if (e.member.kind == .link) c.free(@constCast(e.member.data.ptr));
@@ -249,7 +307,7 @@ export fn unpack(data: [*c]u8, len: usize, destination: Str, asset: *const a.Ass
     }
     const root = c.span(destination);
     if (compressed_tar) {
-        if (!readTar(data[0..len], root, asset, xz)) return false;
+        if (!readTar(data[0..len], root, asset, codec)) return false;
     } else if (!inspectZip(data[0..len], root, asset)) return false;
     if (destination == null) {
         if (list) for (entries) |*e| {

@@ -30,7 +30,7 @@ The [coverage script](../scripts/coverage.sh) preserves Zig source locations in 
 
 The [release build](../Makefile) compiles the builder, both portable stages and the native macOS stage from Zig in ReleaseSafe mode. Zig emits C as an intermediate format. Cosmocc builds both portable architectures, and Apple Clang builds the two native Mac slices. The build keeps OS-specific layouts, compiler intrinsics, embedded resources and library bindings in C adapters. AppKit uses Objective-C. The publisher and end user need none of these compilers when using a released builder.
 
-Zig's C compiler cross-compiles the Apple silicon loader from the pinned Cosmopolitan source. Before signing, the build checks the source embedded by Cosmocc and replaces it with the compressed Mach-O in the same space. The build fails if the source differs or the loader no longer fits.
+Zig's C compiler cross-compiles the Apple silicon loader from the pinned Cosmopolitan source. Before signing, the build verifies the compressed source and Linux loaders embedded by Cosmocc. It reuses that space for uncompressed loaders, sharing the x86-64 code between Linux and Intel Macs. A stored ZIP entry holds the Apple silicon loader. The launcher copies each loader exactly, including the Apple code signature. The standalone tests run with only `sh`, `uname`, `mktemp`, `dd`, `chmod` and `rm` on the Unix PATH.
 
 The hand-written adapters compile with warnings treated as errors. Cosmopolitan’s mutex initializer needs an exception for implicit trailing fields. Generated C compiles separately with Zig’s matching headers. The [host harness](../tests/host/check.c) checks shared structure sizes and offsets before passing data across this boundary.
 
@@ -81,3 +81,25 @@ CI records the table in the job summary and retains the JSON as a workflow artif
 On same-repository pull requests targeting `main`, CI also measures the exact base commit’s tested executables on the same runner when the build artifact is still available. The summary shows the change in median latency. Positive values mean slower runs. The JSON keeps the base samples under `base`. To compare locally, set `BASE_BINARIES` to the directory holding the verified baseline `rhun.exe` and `elide-install.exe` when running `mise run bench`.
 
 The public repository reports benchmark runs from its own branches without private credentials. Forks still run the tests and produce the local report. Benchmark reporting belongs to CI and is independent of [optional installation telemetry](reporting.md).
+
+## Measure component downloads
+
+The [component benchmark](../.github/workflows/benchmark.components.yml) runs
+`python3 tests/component_bench.py` on GitHub-hosted Ubuntu. It checks pinned
+Elide ZIP sizes and SHA-256 digests before timing. Both test installers use a
+disposable signing key, verify the upstream attestation and install into a
+fresh directory. Neither launches Elide. A local TLS server limits each
+archive to 128 MiB/s across its ranges. Two archives can use twice that rate.
+
+Each of seven rounds rotates the order of the five cases. The installer is
+restricted to two Linux CPUs. The two-job comparison disables component
+lookahead only in the serial build. Both use the same ZIP decoder and range
+policy. The controller records wall time, peak RSS from `wait4` and peak
+allocated disk space in the temporary installation directory sampled at
+25 ms intervals. The disk figure includes the destination tree. The source
+archives and operating system caches can be warm. Download times on public
+networks will differ.
+
+The workflow summary reports median and nearest-rank p95. With seven samples
+p95 is the slowest run. The `component-benchmark` artifact includes raw
+events, selected CPU paths and timings. Run the workflow manually to repeat it.

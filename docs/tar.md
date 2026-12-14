@@ -1,6 +1,6 @@
 # Compressed tar distributions
 
-A descriptor can offer `txz` (XZ) and `tgz` (gzip) alongside `zip`. Give
+A descriptor can offer `tzst` (Zstandard), `txz` (XZ) and `tgz` (gzip) alongside `zip`. Give
 each file its own row, compressed length and SHA-256. For example, this excerpt
 describes Elide 1.7.0-rc.1 for Apple Silicon.
 
@@ -9,10 +9,11 @@ macos arm64 base default txz 431393568 4ad87378183c67a71015c7e4524fda3950fc8a915
 contents 1726 1634747984 LICENSE.txt,README.txt,bin,conf,doc,include,lib,release
 ```
 
-The installer selects the smallest compatible compressed row by default.
-Use `--installer-format=txz`, `--installer-format=tgz` or
-`--installer-format=zip` to request a specific format. With
-`--archive FILE`, a matching filename suffix also helps select the row.
+The installer estimates download and extraction time for compatible rows.
+Use `--installer-format=tzst`, `--installer-format=txz`, `--installer-format=tgz`
+or `--installer-format=zip` to request a specific format. With
+`--archive FILE`, a matching filename suffix such as `.tar.zst`, `.tzst`,
+`.tar.xz` or `.tar.gz` also helps select the row.
 The archive must still match the declared length and digest. Run
 `--list-files` to verify and inspect the archive before installation.
 
@@ -25,9 +26,13 @@ and explicit directories. Expanded bytes include regular file sizes and
 the byte lengths of symbolic link targets. Both counts exclude the root
 marker, extended headers and tar padding.
 
-* Supply one gzip or XZ stream with a complete tar end marker. XZ supports
-  LZMA2 with a dictionary of up to 64 MiB, including the standard XZ
-  compression presets. Concatenated streams and BCJ filters are unsupported.
+* Compress one tar archive with a complete end marker. A Zstandard file
+  may contain multiple frames, including skippable metadata. Each frame
+  must decode without an external dictionary and use a window of at most
+  64 MiB. Gzip files may contain multiple checksummed members.
+* Supply one XZ stream. LZMA2 dictionaries up to 64 MiB are supported,
+  including the standard XZ compression presets. Concatenated XZ streams
+  and BCJ filters are unsupported.
 * Use ustar headers, GNU long names and links, or per-file POSIX pax
   `path` and `linkpath` records. Extended headers are limited to 4096 bytes.
   File sizes must fit the ordinary octal size field and be under 4 GiB.
@@ -40,8 +45,33 @@ marker, extended headers and tar padding.
   The whole decoded stream is capped at 8 GiB plus 64 MiB for metadata and
   padding.
 
+## Parallel extraction
+
+To let the installer decode several parts at once, compress the tar stream
+into independent Zstandard frames or indexed XZ blocks. For example, a
+publisher can run `tar -C dist -cf - . | xz -T2 --block-size=8MiB > app.txz`.
+For Zstandard, `pzstd` can produce independent frames. A multithreaded
+compressor can also produce a single frame, which decodes sequentially.
+
+Rhun shares the `--jobs` budget with active downloads. A batch holds up to
+64 MiB of Zstandard output or 384 MiB of XZ output across all workers.
+The XZ limit fits two of Elide’s 192 MiB blocks. These limits cover decoded
+batches only. The installer also maps the compressed archive and keeps a
+file inventory. The tar reader receives the results in archive order.
+
+Use `--jobs 1` to stream sequentially with lower memory use. Single frames,
+single XZ blocks, streams with XZ blocks larger than 192 MiB and gzip members
+also decode sequentially.
+
 Rhun verifies SHA-256 before decompression. It streams regular files into a
 private staging tree, checks the completed inventory, and creates symbolic
-links last. Both codecs are built into the installer. No system tar, xz or
-gzip command is needed. The build uses the existing zlib and a
-[digest-pinned XZ Embedded decoder](../scripts/xz.sh) (0BSD).
+links last. All three codecs are built into the installer. Users need no
+system `tar`, `zstd`, `xz` or `gzip` command. The build uses zlib and pins
+the [Zstandard decoder](../scripts/zstd.sh) and
+[XZ Embedded](../scripts/xz.sh) by SHA-256.
+
+Zstandard uses the upstream decoder's runtime BMI2 dispatch on supported
+x86 builds. XZ uses the [same CPU-selected CRC-32](zip.md) as ZIP for
+stream metadata and blocks with CRC-32 checks. CRC-64 and SHA-256 use
+separate implementations. These checks preserve the archive's original
+checksum method.

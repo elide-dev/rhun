@@ -12,6 +12,10 @@ import termios
 import time
 from tempfile import TemporaryDirectory
 import unittest
+import zipfile
+
+from standalone import loader_path
+from test import ARCH, OS
 
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATES = ROOT / "scripts/bootstrap"
@@ -35,6 +39,9 @@ exit "${RETURN_CODE:-0}"
 
 CURL = '''#!/bin/sh
 set -eu
+if [ "$1" = "${EXPECTED_URL%/*}/install.sh" ]; then
+    exec dd if="$HOME/install.sh" 2>/dev/null
+fi
 [ "$1" = -q ]
 case " $* " in
   *" --proto =https --proto-redir =https --tlsv1.2 --retry 3 "*) ;;
@@ -42,7 +49,7 @@ case " $* " in
 esac
 while [ "$1" != --output ]; do shift; done
 [ "$3" = "$EXPECTED_URL" ]
-cp "$HOME/download" "$2"
+dd if="$HOME/download" of="$2" 2>/dev/null
 exit "${CURL_FAILURE:-0}"
 '''
 
@@ -188,6 +195,44 @@ class Bootstrap(unittest.TestCase):
             self.assertTrue((work / "install-test/image").is_dir())
             self.assertFalse((work / "installer.exe").exists())
             shutil.rmtree(work)
+
+    def test_minimal_bash_install(self):
+        # Both requests use the offline curl fixture. Apart from the shells
+        # and hash command, only the five loader utilities are on PATH.
+        tools = Path(loader_path(self.home))
+        (tools / "curl").symlink_to(self.home / "curl")
+        (tools / "bash").symlink_to(shutil.which("bash"))
+        digest = next(name for name in ("sha256sum", "shasum", "openssl") if shutil.which(name))
+        (tools / digest).symlink_to(shutil.which(digest))
+        env = self.env | {"PATH": str(tools)}
+        payload = self.home / "app.zip"
+        with zipfile.ZipFile(payload, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("bin/hello", b"installed")
+        data = payload.read_bytes()
+        desc = self.home / "example.rhun"
+        desc.write_text(f"Example 1 39\n{OS} {ARCH} base default zip {len(data)} "
+                        f"{hashlib.sha256(data).hexdigest()} https://example.invalid/app.zip\n")
+        builder = ["sh", ROOT / "build/rhun.exe"]
+        installer = self.home / "app.exe"
+        output = self.home / "distribution"
+        subprocess.run([*builder, desc, installer], env=env, check=True, capture_output=True)
+        subprocess.run([*builder, "--bootstrap", "https://downloads.example:4443", "myapp",
+                        installer, output], env=env, check=True, capture_output=True)
+        shutil.copyfile(output / "installer.exe", self.download)
+        shutil.copyfile(output / "install.sh", self.home / "install.sh")
+        piped = subprocess.run(["bash", "-o", "pipefail", "-c",
+                                'curl "${EXPECTED_URL%/*}/install.sh" | '
+                                'bash -s -- --archive "$HOME/app.zip" --prefix "$HOME/my app"'],
+                               env=env, capture_output=True, timeout=20)
+        self.assertEqual(piped.returncode, 0, piped.stderr)
+        self.assertEqual((self.home / "my app/bin/hello").read_bytes(), b"installed")
+        self.assertEqual(list(self.scratch.iterdir()), [])
+        before = installer.read_bytes()
+        refused = subprocess.run(["sh", installer, "--assimilate"], capture_output=True,
+                                 env=env, timeout=20)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertEqual(installer.read_bytes(), before)
+        self.assertEqual(list(self.scratch.iterdir()), [])
 
     def test_real_installer(self):
         output = self.home / "distribution"

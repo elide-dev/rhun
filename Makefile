@@ -8,6 +8,10 @@ CURL = build/curl-8.24.0
 TLS = build/tls
 XZ = $(PROJECT)build/xz
 XZFLAGS = -isystem $(XZ)/linux/lib/xz
+ZSTD = $(PROJECT)build/zstd
+ZSTDFLAGS = -isystem $(ZSTD)/lib
+DEFLATE = $(PROJECT)build/deflate
+ZIPFLAGS = -O3 -fno-strict-aliasing -isystem $(DEFLATE)
 # Both stage variants and the builder must stay warning-clean on both CPUs.
 WARN = -Wall -Wextra -Werror -Wformat=2 -Wshadow -Wstrict-prototypes -Wmissing-prototypes -Wvla -Wundef -Wcast-qual
 # Cosmopolitan's PTHREAD_MUTEX_INITIALIZER omits the trailing fields.
@@ -19,6 +23,15 @@ all: build/elide-install.exe
 $(XZ)/.ready: $(PROJECT)scripts/xz.sh $(PROJECT)scripts/sources.sh
 	cd "$(PROJECT)" && sh scripts/xz.sh
 
+$(ZSTD)/.ready: $(PROJECT)scripts/zstd.sh $(PROJECT)scripts/sources.sh
+	cd "$(PROJECT)" && sh scripts/zstd.sh
+
+$(DEFLATE)/.ready: $(PROJECT)scripts/deflate.sh $(PROJECT)scripts/sources.sh
+	cd "$(PROJECT)" && sh scripts/deflate.sh
+
+build/fast-zip.o: src/fast_zip.c $(DEFLATE)/.ready $(TOOLCHAIN) $(firstword $(MAKEFILE_LIST))
+	$(COSMO)/bin/cosmocc $(WARN) $(ZIPFLAGS) -D_COSMO_SOURCE -c $< -o $@
+
 build/deps: scripts/deps.sh scripts/configure.sh scripts/sources.sh $(TOOLCHAIN)
 	sh scripts/deps.sh
 	touch $@
@@ -26,7 +39,7 @@ build/deps: scripts/deps.sh scripts/configure.sh scripts/sources.sh $(TOOLCHAIN)
 ZIG = $(wildcard src/*.zig) src/zig-include/stdarg.h scripts/compile.sh scripts/emit.sh $(firstword $(MAKEFILE_LIST)) $(TOOLCHAIN)
 HEADERS = $(wildcard src/*.h)
 ABI = src/runtime_abi.c src/os_abi.c src/crypto_abi.c
-STAGE = $(ABI) src/stage_abi.c src/archive_abi.c src/ui_abi.c src/curl_abi.c
+STAGE = $(ABI) src/stage_abi.c src/ui_abi.c src/curl_abi.c
 CRYPTO = $(TLS)/library/libmbedcrypto.a
 APE_SOURCE = $(COSMO)/bin/ape-m1.c
 APE_LOADER = $(PROJECT)build/ape-m1
@@ -52,25 +65,38 @@ build/zig/tui-config: check-tui
 build/zig/%.o: $(ZIG) build/zig/tui-config $(TUI)
 	COSMO="$(COSMO)" sh scripts/compile.sh $* $@
 
-build/stage.exe: build/zig/stage.o $(STAGE) $(COMMON) $(XZ)/.ready
-	$(COSMO)/bin/cosmocc $(FLAGS) $(XZFLAGS) -o $@ $< $(STAGE) $(LIBS)
+# Optimize the decoder loops independently of the size-optimized launcher.
+DECODERS = build/fast-zip.o build/archive.o
+ARCHIVE = src/archive_abi.c src/xz_block.h $(XZ)/.ready $(ZSTD)/.ready $(firstword $(MAKEFILE_LIST))
+ARCHIVEFLAGS = -O3 -fno-strict-aliasing $(XZFLAGS) $(ZSTDFLAGS)
+build/archive.o: $(ARCHIVE) $(TOOLCHAIN)
+	$(COSMO)/bin/cosmocc $(WARN) -Wno-missing-field-initializers -D_COSMO_SOURCE $(ARCHIVEFLAGS) -c $< -o $@
+
+build/stage.exe: build/zig/stage.o $(STAGE) $(COMMON) $(DECODERS)
+	$(COSMO)/bin/cosmocc $(FLAGS) -o $@ $< $(STAGE) $(DECODERS) $(LIBS)
 	python3 scripts/ephemeral.py $@ $(APE_SOURCE) $(APE_LOADER)
 
-build/signed-stage.exe: build/zig/signed.o $(NATIVE) $(STAGE) $(COMMON) $(XZ)/.ready
-	$(COSMO)/bin/cosmocc $(FLAGS) $(XZFLAGS) -DREQUIRE_SIGNATURE -o $@ $< $(STAGE) $(LIBS)
+build/signed-stage.exe: build/zig/signed.o $(NATIVE) $(STAGE) $(COMMON) $(DECODERS)
+	$(COSMO)/bin/cosmocc $(FLAGS) -DREQUIRE_SIGNATURE -o $@ $< $(STAGE) $(DECODERS) $(LIBS)
 	python3 scripts/ephemeral.py $@ $(APE_SOURCE) $(APE_LOADER)
 
 # A Mac can compile the Apple SDK template locally. Linux CI takes the
 # digest-checked result from the same checkout and assembles the final APE.
 MACOS ?= $(if $(filter Darwin,$(shell uname -s)),1,$(if $(wildcard build/macos-stage.z),1,0))
 MACDEPS = build/macos/deps
-MACSRC = $(STAGE) src/macos/platform.c src/macos/gui.m src/macos/resources.S
+MACSRC = $(STAGE) src/macos/platform.c src/macos/gui.m src/macos/resources.S build/fast-zip-macos.o build/archive-macos.o
 ifeq ($(shell uname -s),Darwin)
+build/archive-macos.o: $(ARCHIVE) src/macos/include/cosmo.h
+	PATH=/usr/bin:/bin:/usr/sbin:/sbin clang $(WARN) $(ARCHIVEFLAGS) -DRHUN_MACOS -Isrc/macos/include -arch arm64 -arch x86_64 -mmacosx-version-min=12.0 -c $< -o $@
+
+build/fast-zip-macos.o: src/fast_zip.c $(DEFLATE)/.ready $(firstword $(MAKEFILE_LIST))
+	PATH=/usr/bin:/bin:/usr/sbin:/sbin clang $(WARN) $(ZIPFLAGS) -arch arm64 -arch x86_64 -mmacosx-version-min=12.0 -c $< -o $@
+
 $(MACDEPS)/.ready: scripts/macos/deps.sh scripts/sources.sh scripts/configure.sh
 	sh scripts/macos/deps.sh
 
-build/macos-stage.z: build/zig/macos.o $(MACSRC) $(HEADERS) src/macos/payload.h src/macos/include/cosmo.h scripts/native/macos.sh $(MACDEPS)/.ready $(XZ)/.ready $(firstword $(MAKEFILE_LIST))
-	PATH=/usr/bin:/bin:/usr/sbin:/sbin clang $(WARN) $(XZFLAGS) -Os -arch arm64 -arch x86_64 -mmacosx-version-min=12.0 -fobjc-arc \
+build/macos-stage.z: build/zig/macos.o $(MACSRC) $(HEADERS) src/macos/payload.h src/macos/include/cosmo.h scripts/native/macos.sh $(MACDEPS)/.ready $(firstword $(MAKEFILE_LIST))
+	PATH=/usr/bin:/bin:/usr/sbin:/sbin clang $(WARN) -Os -arch arm64 -arch x86_64 -mmacosx-version-min=12.0 -fobjc-arc \
 	  -DRHUN_MACOS -DREQUIRE_SIGNATURE -Isrc -Isrc/macos/include -isystem $(MACDEPS)/include \
 	  $< $(MACSRC) $(MACDEPS)/lib/*.a -lz -framework AppKit -framework CoreFoundation -framework SystemConfiguration \
 	  -Wl,-no_adhoc_codesign -Wl,-dead_strip -o build/macos/Installer

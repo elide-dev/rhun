@@ -2,6 +2,7 @@
 // trust decisions. Only the presentation layer changes with the terminal.
 const std = @import("std");
 const a = @import("abi.zig");
+const assetUrl = @import("fetch.zig").assetUrl;
 const c = @import("libc.zig");
 const options = @import("options");
 const questions = @import("questions.zig");
@@ -69,6 +70,13 @@ export fn help(app: a.Presentation) void {
     p.row("--plan, --dry-run", "Show the selection and changes offline.");
     p.row("--require-sandbox", "Require Landlock and seccomp for a Linux plan.");
     p.row("--plan --json", "Write a machine-readable plan to stdout.");
+    if (portable) {
+        p.row("--events=jsonl", "Stream local installation events to stdout.");
+        p.row("--github-actions", "Group logs and append a GitHub step summary.");
+        p.row("--no-summary", "Let the calling action own its summary.");
+        p.row("--tool-cache", "Reuse verified archives in RUNNER_TOOL_CACHE.");
+    }
+    p.row("--github", "Prefer GitHub release assets when supplied.");
     p.row("--verify-only", if (native) "Verify payload and any native publisher without launching." else "Fetch and check the archive without installing.");
     if (portable) p.row("--list-files", "Verify the archive and list type, bytes and path.");
     p.row("--licenses", "Print embedded dependency licenses.");
@@ -107,7 +115,7 @@ export fn help(app: a.Presentation) void {
     if (portable) {
         if (native) p.row("Archive installs", "");
         p.row("--prefix, --install-dir DIR", "Override the destination.");
-        p.row("--installer-format FMT", "Select a published txz, tgz, zip or store archive.");
+        p.row("--installer-format FMT", "Select a published tzst, txz, tgz, zip or store archive.");
         p.row("--preserve-installer", "Keep verified downloads in the current directory.");
         p.row("--no-path", "Skip PATH and launcher changes.");
         p.row("--add-path", if (r.launcher[0] != 0) "Link into ~/.local/bin on Unix (default)." else "Append bin to your user PATH.");
@@ -116,7 +124,7 @@ export fn help(app: a.Presentation) void {
     }
     p.row("Network  /  TLS 1.3", "");
     p.row("--jobs N", "Use 1 to 16 workers for transfers and extraction.");
-    if (portable) p.row("--mbps N", "Choose ZIP encoding for this link speed in Mb/s.");
+    if (portable) p.row("--mbps N", "Estimate transfer and decoding at this speed in Mb/s.");
     p.row("--proxy URL", "Override environment routing with HTTP or HTTPS.");
     p.row("--no-proxy", "Ignore HTTPS_PROXY, ALL_PROXY and NO_PROXY.");
     if (r.endpoint[0] != 0) {
@@ -144,7 +152,7 @@ export fn distributions(r: *const a.Release) void {
     for (r.assets[0..r.count]) |*asset| {
         if (asset.component[0] != 0) _ = c.printf("--with-%s  ", &asset.component);
         if (asset.libc[0] != 0) _ = c.printf("%s  ", &asset.libc);
-        _ = c.printf("%s-%s %-4s  --%-12s %-5s %10llu bytes  %s\n", &asset.os, &asset.arch, &asset.cpu, &asset.flavor, &asset.format, asset.size, &asset.url);
+        _ = c.printf("%s-%s %-4s  --%-12s %-5s %10llu bytes  %s\n", &asset.os, &asset.arch, &asset.cpu, &asset.flavor, &asset.format, asset.size, assetUrl(asset));
     }
 }
 
@@ -204,7 +212,7 @@ fn writePlan(plan: *const a.Plan, route: Str, native: bool) !void {
         .trusted_attestation = app.signed_stage and r.attested,
         .source = if (r.attested) c.span(&r.source) else null,
         .commit = if (r.attested) c.span(&r.commit) else null,
-        .url = c.span(&asset.url),
+        .url = c.span(assetUrl(asset)),
         .archive = optional(plan.archive),
         .destination = optional(plan.prefix),
         .sandbox = optional(plan.sandbox),
@@ -224,7 +232,7 @@ fn writePlan(plan: *const a.Plan, route: Str, native: bool) !void {
             .format = c.span(&component.format),
             .bytes = component.size,
             .sha256 = c.span(&component.sha),
-            .url = c.span(&component.url),
+            .url = c.span(assetUrl(component)),
             .archive = optional(archive),
         });
     }
@@ -279,7 +287,7 @@ export fn describe(plan: *const a.Plan, json: bool) void {
     if (json) return writePlan(plan, route, native) catch a.die("cannot write JSON plan");
 
     _ = c.printf("%s %s | %s-%s %s | %s %s | %d workers\n", &r.name, &r.version, &asset.os, &asset.arch, &asset.cpu, &asset.flavor, &asset.format, app.jobs);
-    _ = c.printf("%s\n%llu bytes | SHA-256 %s\n", &asset.url, asset.size, &asset.sha);
+    _ = c.printf("%s\n%llu bytes | SHA-256 %s\n", assetUrl(asset), asset.size, &asset.sha);
     if (plan.archive != null) {
         const format: Str = if (c.eq(&asset.format, "zip")) "ZIP" else &asset.format;
         _ = c.printf("Local %s: %s\n", format, plan.archive);
@@ -287,7 +295,7 @@ export fn describe(plan: *const a.Plan, json: bool) void {
     if (asset.libc[0] != 0) _ = c.printf("Linux libc: %s\n", &asset.libc);
     for (plan.components[0..plan.component_count], 0..) |ptr, i| {
         const part: *const a.Asset = ptr;
-        _ = c.printf("Component %s: %s (%llu bytes)\n%s\nSHA-256 %s\n", &part.component, &part.format, part.size, plan.component_archives[i] orelse part.url[0..].ptr, &part.sha);
+        _ = c.printf("Component %s: %s (%llu bytes)\n%s\nSHA-256 %s\n", &part.component, &part.format, part.size, plan.component_archives[i] orelse assetUrl(part), &part.sha);
     }
     if (plan.preserve) _ = c.puts("Keep verified downloads in the current directory.");
     if (!native and r.manifest[0] != 0) _ = c.printf("Replace files listed in %s and preserve other files.\n", &r.manifest);

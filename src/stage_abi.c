@@ -12,6 +12,8 @@
 asm(".pushsection .rodata\n.globl licenses\n"
     "licenses:\n.incbin \"build/curl-8.24.0/COPYING\"\n"
     ".incbin \"build/tls/LICENSE\"\n"
+    ".incbin \"build/deflate/COPYING\"\n"
+    ".incbin \"build/zstd/LICENSE\"\n"
     ".incbin \"build/xz/COPYING\"\n.byte 0\n.popsection");
 static volatile Config settings = {.stamp = STAMP};
 void stage_config(Config *);
@@ -31,7 +33,7 @@ int stage_readable(int, int);
 unsigned char *stage_map(int, size_t, bool);
 bool stage_start(unsigned, void *(*)(void *));
 void stage_join(unsigned);
-mbedtls_sha256_context *stage_hash(void);
+mbedtls_sha256_context *stage_hash(unsigned);
 
 int stage_cores(void) { return sysconf(_SC_NPROCESSORS_ONLN); }
 bool stage_avx2(void) {
@@ -73,13 +75,18 @@ unsigned char *stage_map(int fd, size_t size, bool writable) {
   return p == MAP_FAILED ? NULL : p;
 }
 
-static pthread_t workers[16];
+// Foreground IDs 0..15 and three dedicated background handles. The stage
+// subtracts active background workers from the shared 16-job budget.
+static pthread_t workers[16 + 3];
 bool stage_start(unsigned i, void *(*worker)(void *)) {
   return i < sizeof workers / sizeof workers[0] &&
          !pthread_create(&workers[i], NULL, worker, (void *)(uintptr_t)i);
 }
-void stage_join(unsigned i) { pthread_join(workers[i], NULL); }
-mbedtls_sha256_context *stage_hash(void) {
-  static mbedtls_sha256_context hash;
-  return &hash;
+void stage_join(unsigned i) {
+  if (pthread_join(workers[i], NULL))
+    abort(); // Never release a payload while a worker can still access it.
+}
+mbedtls_sha256_context *stage_hash(unsigned i) {
+  static mbedtls_sha256_context hash[1 + 3];
+  return &hash[i];
 }

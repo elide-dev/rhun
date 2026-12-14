@@ -58,9 +58,35 @@ pub const Request = struct {
     glibc: u32 = 0,
 };
 
+// Normalize both descriptor/CLI names and the suffixes used by publishers.
+pub fn archiveFormat(value: []const u8) ?[]const u8 {
+    const name = if (mem.startsWith(u8, value, ".")) value[1..] else value;
+    inline for (.{ "zip", "store", "tgz", "txz", "tzst" }) |fmt| {
+        if (std.ascii.eqlIgnoreCase(name, fmt)) return fmt;
+    }
+    if (std.ascii.eqlIgnoreCase(name, "tar.gz")) return "tgz";
+    if (std.ascii.eqlIgnoreCase(name, "tar.xz")) return "txz";
+    inline for (.{ "tar.zst", "tar.zstd", "tzstd", "zst", "zstd" }) |ext| {
+        if (std.ascii.eqlIgnoreCase(name, ext)) return "tzst";
+    }
+    return null;
+}
+pub fn suffix(path: []const u8) ?[]const u8 {
+    const file = path[(if (mem.findLastAny(u8, path, "/\\")) |last| last + 1 else 0)..];
+    var dots = mem.splitScalar(u8, file, '.');
+    _ = dots.next();
+    while (dots.peek() != null) {
+        if (archiveFormat(dots.rest())) |fmt| return fmt;
+        _ = dots.next();
+    }
+    return null;
+}
+
 pub const Candidates = struct {
-    compressed: ?*a.Asset = null,
-    stored: ?*a.Asset = null,
+    // The parser permits one row per codec at a given ABI and CPU level.
+    assets: [5]*a.Asset = undefined,
+    count: usize = 0,
+    accelerated: bool = false,
     tuned: bool = false,
     preferred: bool = false,
 
@@ -86,24 +112,37 @@ pub const Candidates = struct {
             if (request.digest.len != 0 and !mem.eql(u8, request.digest, mem.sliceTo(&asset.sha, 0))) continue;
             if (!optimized and result.tuned) continue;
             if (optimized and !result.tuned) result = .{ .tuned = true, .preferred = glibc };
-            if (mem.eql(u8, format, "store")) {
-                result.stored = asset;
-            } else if (result.compressed == null or asset.size < result.compressed.?.size or
-                (asset.size == result.compressed.?.size and mem.order(u8, format, mem.sliceTo(&result.compressed.?.format, 0)) == .lt))
-            {
-                result.compressed = asset;
-            }
+            result.assets[result.count] = asset;
+            result.count += 1;
+            result.accelerated = avx2 or mem.eql(u8, arch, "arm64");
         }
         return result;
     }
-    pub fn pick(self: Candidates, mbps: f64, jobs: c_int) ?*a.Asset {
-        const zip = self.compressed orelse return self.stored;
-        const stored = self.stored orelse return zip;
-        // Estimate sequential network and decode costs using per-core MB/s.
-        const threads: f64 = @floatFromInt(jobs);
-        const decode = @as(f64, @floatFromInt(zip.size)) * (8.0 / mbps + 1.0 / (threads * 100));
-        const copy = @as(f64, @floatFromInt(stored.size)) * (8.0 / mbps + 1.0 / (threads * 1500));
-        return if (copy < decode) stored else zip;
+
+    // Compare sequential wire and decode times, in microseconds. These are
+    // conservative throughput estimates, not a claim about a particular CPU.
+    // Count parallel ZIP workers only up to the number of published entries.
+    // A plain tar stream may have just one frame, even on a many-core host.
+    fn cost(self: *const Candidates, asset: *const a.Asset, mbps: f64, jobs: c_int) f64 {
+        const fmt = mem.sliceTo(&asset.format, 0);
+        const wire: f64 = @floatFromInt(asset.size);
+        const expanded: f64 = if (asset.expanded > 0) @floatFromInt(asset.expanded) else wire;
+        const workers: f64 = @floatFromInt(@min(@as(u32, @intCast(jobs)), if (asset.entries > 0) asset.entries else 8, 8));
+        const cpu: f64 = if (self.accelerated) 1.15 else 1.0;
+        const rate: f64 = if (mem.eql(u8, fmt, "store")) 1800 * workers else if (mem.eql(u8, fmt, "zip")) 300 * workers * cpu else if (mem.eql(u8, fmt, "tgz")) 225 else if (mem.eql(u8, fmt, "tzst")) 750 * cpu else 135;
+        return wire * 8 / @max(mbps, 0.01) + expanded / rate;
+    }
+    pub fn pick(self: *const Candidates, mbps: f64, jobs: c_int) ?*a.Asset {
+        var best: ?*a.Asset = null;
+        var lowest: f64 = std.math.inf(f64);
+        for (self.assets[0..self.count]) |asset| {
+            const time = self.cost(asset, mbps, jobs);
+            if (time < lowest or (time == lowest and mem.order(u8, &asset.format, &best.?.format) == .lt)) {
+                lowest = time;
+                best = asset;
+            }
+        }
+        return best;
     }
 };
 test "CPU selection precedes transfer estimate and ignores order" {
@@ -152,6 +191,27 @@ test "glibc version comparison and musl fallback are independent of row order" {
             const choice = Candidates.match(&assets, "linux", "amd64", "default", false, request).pick(100, 1);
             try expect(choice == &assets[if (assets[0].size == 30) index else 2 - index]);
         }
+        mem.reverse(a.Asset, &assets);
+    }
+}
+
+test "suffix aliases and bandwidth, CPU budget and inventory guide decoding" {
+    for ([_][]const u8{ "a.TXZ", "a.tar.xz", "dir.xz/a.b.TAR.XZ" }) |s| try std.testing.expectEqualStrings("txz", suffix(s).?);
+    for ([_][]const u8{ "a.tzst", "a.tar.zst", "a.tar.zstd", "a.ZST" }) |s| try std.testing.expectEqualStrings("tzst", suffix(s).?);
+    try std.testing.expectEqualStrings("tgz", suffix("a.tar.gz").?);
+    try std.testing.expect(suffix("dir.tgz/a") == null);
+    var assets = mem.zeroes([3]a.Asset);
+    for (&assets, [_][]const u8{ "txz", "tzst", "zip" }, [_]u64{ 45, 65, 80 }) |*asset, fmt, size| {
+        @memcpy(asset.format[0..fmt.len], fmt);
+        asset.size = size * 1000000;
+        asset.expanded = 220000000;
+        asset.entries = 1000;
+    }
+    for (0..2) |_| {
+        const set = Candidates.match(&assets, "", "", "", true, .{});
+        try std.testing.expectEqualStrings("txz", mem.sliceTo(&set.pick(10, 8).?.format, 0));
+        try std.testing.expectEqualStrings("tzst", mem.sliceTo(&set.pick(10000, 1).?.format, 0));
+        try std.testing.expectEqualStrings("zip", mem.sliceTo(&set.pick(10000, 8).?.format, 0));
         mem.reverse(a.Asset, &assets);
     }
 }
