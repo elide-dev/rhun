@@ -9,6 +9,7 @@
 
 ## Compiler checks and performance
 
+- [x] Run native checks with mise and publish [Zig unit coverage](https://app.codecov.io/gh/elide-dev/rhun) to Codecov.
 - [x] Treat compiler warnings as errors on both the portable and Apple builds.
 - [x] Exercise shared code under address, leak and undefined behavior sanitizers. Add reproducible randomized tests.
 - [x] Compare a Zig ReleaseSafe implementation of a real policy function with C using Cosmopolitan.

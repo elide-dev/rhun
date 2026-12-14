@@ -2,25 +2,27 @@
 
 ## Fast Zig tests
 
-Use Zig 0.16.0 for the shortest edit and test cycle. The tests run on your machine with no installer build, OS SDK, C libraries or release downloads. From a trusted checkout, run the whole suite or filter it by test name.
+From a trusted checkout, [mise](../mise.toml) can fetch just Zig 0.16.0 and run the tests on your machine. The native suite needs no installer build, OS SDK, C libraries or product downloads.
 
 ```sh
-mise install zig
-mise run test-zig
-zig build test --summary all
-zig test src/tests.zig --test-filter "range"
-zig test src/tests.zig -O ReleaseSafe
+mise exec zig -- zig build test --summary all
+mise exec zig -- zig test src/tests.zig --test-filter "range"
+mise run --skip-tools ci-zig
 ```
 
-The [native suite](../src/tests.zig) exercises the descriptor grammar, flag names, CPU and bandwidth selection, HTTP ranges, ZIP and path rules, OpenPGP packet parsing, provenance statements, display capabilities, palettes and Tern replies. Use `zig build test --watch` to rerun after edits. The `zig-check` mise alias also runs the suite.
+Use `zig build test --watch` to rerun after edits. The `ci-zig` task checks formatting and runs the suite in both Debug and ReleaseSafe. Once Zig is installed, `--skip-tools` keeps mise from fetching the rest of the build toolchain.
+
+The [native suite](../src/tests.zig) exercises the descriptor grammar, flag names, CPU and bandwidth selection, HTTP ranges, ZIP and path rules, OpenPGP packet parsing, provenance statements, display capabilities, palettes and Tern replies.
 
 ## Read the coverage report
 
-Run `mise run coverage` on macOS or Linux with Clang, compiler-rt and llvm-cov. Install lcov for the HTML report. On macOS the script can use Xcode’s llvm-cov. On Ubuntu, install `clang libclang-rt-dev llvm lcov`.
+After the fast tests, run `mise run --skip-tools coverage` on macOS or Linux with Clang, compiler-rt and llvm-cov. Install lcov for the HTML report. On macOS the script can use Xcode’s llvm-cov. On Ubuntu, install `clang libclang-rt-dev llvm lcov`.
 
 * Open `build/coverage/html/index.html` for the annotated sources.
 * Use `build/coverage/lcov.info` in a coverage viewer.
 * On a pull request, open the verification run for the per-file summary and the downloadable coverage artifact.
+
+On pushes to `main` and pull requests from branches in this repository, a [separate CI job](../.github/workflows/job.verify.yml) uploads the LCOV file to [Codecov](https://app.codecov.io/gh/elide-dev/rhun) under the `zig-unit` flag. Only the uploader requests a [GitHub OIDC token](https://github.com/codecov/codecov-action/tree/303a32d7a59b442fa8d48b6a1cc6825c09c847a5#using-oidc) in the verification workflow. Forks still get the summary and artifact. Maintainers can set the repository variable `CODECOV_ENABLED` to `false` to pause uploads. Upload errors fail the job. [Coverage percentages](../codecov.yml) are informational.
 
 The [coverage script](../scripts/coverage.sh) preserves Zig source locations in LLVM bitcode, adds GCOV counters and runs the native tests. The denominator includes only instrumented lines from project modules compiled into that binary. Test blocks are excluded. Zig can omit unused functions. Even a fully green report leaves the native crypto operations, platform calls, network and end-to-end installer paths to the other checks.
 
