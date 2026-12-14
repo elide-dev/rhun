@@ -249,7 +249,7 @@ question confirm Install Elide with these settings?
 
 *Captured on macOS with a disposable signing key and temporary home shown as `~`. Declining at the final prompt left the destination and shell profile untouched.*
 
-The user starts it with `sh ./elide-install.exe --interactive`. Omitting the flag skips installation questions. A separately configured failure report can still ask for consent in a supported terminal. Omitting `interactive on` disables the feature even if the questions are present. A guided build must include a final `confirm` question. Each question has a fixed purpose and a printable ASCII label of at most 127 characters. Descriptors cannot supply executable commands.
+The user starts it with `sh ./elide-install.exe --interactive`. Omitting the flag skips installation questions. A separately configured failure report can still ask for consent in a supported terminal unless the user passes `-y`, `--yes` or `--noninteractive`. Omitting `interactive on` disables the feature even if the questions are present. A guided build must include a final `confirm` question. Each question has a fixed purpose and a printable ASCII label of at most 127 characters. Descriptors cannot supply executable commands.
 
 Guided setup requires a shared, foreground terminal with line input, color support and at least 40 columns by 8 rows. Redirects, recognized agents and CI, plain mode and unsupported terminals make an explicit interactive request fail before any payload transfer or changes. The installer shows its plan and requires a final **yes**. Press Enter at confirmation, type `q` or send EOF to leave without installing. When a system APE loader is unavailable, the executable uses a private temporary loader and cleans it up on exit. On Apple Silicon the bundled loader requires the Xcode command line tools.
 
@@ -469,6 +469,7 @@ For a new version, independently review the runtime commit and update `VERSION` 
 | `--allow-native` | Authorize a [native graphical installer](#native-installers) after verification |
 | `--gui` | Open the [native Mac review window](macos.md) from a Mach-O installer. Use this option alone |
 | `--interactive` | Ask the questions enabled by the release in a supported human terminal |
+| `-y` · `--yes` · `--noninteractive` | Accepted for compatibility with shell installers. Installation is already unattended without `--interactive`. These flags conflict with `--interactive` and also suppress the failure-report question |
 | `--require-attestation` | Reject unsigned installers and missing upstream proof |
 | `--add-path` · `--shell NAME` | Append the installed bin directory to user PATH. Select the Unix profile explicitly if needed |
 | `--register` | Register the launcher in Windows App Paths for the current user |

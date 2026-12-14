@@ -15,6 +15,8 @@ pub const Option = enum {
     telemetry,
     @"no-telemetry",
     interactive,
+    yes,
+    noninteractive,
     @"allow-native",
     @"require-sandbox",
     @"require-attestation",
@@ -66,6 +68,8 @@ test "every CLI control is reserved and plan aliases agree" {
     try std.testing.expectEqual(lookup("plan").?.action(), lookup("dry-run").?.action());
     try std.testing.expect(lookup("default") == null);
     try std.testing.expect(lookup("no-telemetry").?.action() == null);
+    // Unattended aliases from shell installers select no action of their own.
+    try std.testing.expect(lookup("yes").?.action() == null and lookup("noninteractive").?.action() == null);
 }
 test "option counts and bandwidth are bounded decimal integers" {
     for ([_][]const u8{ "", "0", "-1", "+2", " 3", "10000001", "9" ** 512, "1_000" }) |value| try std.testing.expect(number(value) == null);

@@ -60,6 +60,18 @@ class Installer(unittest.TestCase):
         self.assertEqual((self.dest / "bin/file99").read_text(), "bin/file99" * 4096)
         run(BUILDER, self.desc, self.exe, ok=False)
 
+    def test_unattended_aliases(self):
+        self.package("bin/tool")
+        for flag in ("-y", "--yes", "--noninteractive"):
+            self.assertIn("Destination:", run(self.exe, "--small", flag, "--plan", "--prefix", self.dest))
+            run(self.exe, "--small", flag, "--interactive", "--archive", self.zip, "--prefix", self.dest, ok=False)
+            self.assertFalse(self.dest.exists())
+        run(self.exe, "--small", "-y", "--yes", "--noninteractive", "--prefix", self.dest, "--archive", self.zip)
+        self.assertTrue((self.dest / "bin/tool").is_file())
+        self.assertIn("--yes", run(self.exe, "--help"))
+        self.desc.write_text("Example 1 1\n" + self.row.replace(" small ", " yes "))
+        run(BUILDER, self.desc, self.root / "reserved.exe", ok=False)
+
     def test_tamper(self):
         self.package("tool")
         data = bytearray(self.zip.read_bytes())

@@ -226,6 +226,7 @@ const Flags = struct {
     require_sandbox: bool = false,
     allow_native: bool = false,
     json: bool = false,
+    yes: bool = false,
     no_proxy: bool = false,
     variant: Str = "default",
     proxy: Str = null,
@@ -241,7 +242,7 @@ fn arguments(args: []const [*c]u8, plan: *a.Plan) Flags {
     var i: usize = 1;
     while (i < args.len) : (i += 1) {
         const arg = args[i];
-        const option: cli.Option = if (eq(arg, "-h")) .help else if (c.strncmp(arg, "--", 2) == 0) cli.lookup(c.span(arg + 2)) orelse {
+        const option: cli.Option = if (eq(arg, "-h")) .help else if (eq(arg, "-y")) .yes else if (c.strncmp(arg, "--", 2) == 0) cli.lookup(c.span(arg + 2)) orelse {
             if (selected) die("unknown option or conflicting variants (see --help)");
             for (r.assets[0..r.count]) |*asset| {
                 if (eq(arg + 2, &asset.flavor)) break;
@@ -259,6 +260,7 @@ fn arguments(args: []const [*c]u8, plan: *a.Plan) Flags {
             .telemetry => f.allow_reports = true,
             .@"no-telemetry" => f.no_reports = true,
             .interactive => plan.interactive = true,
+            .yes, .noninteractive => f.yes = true,
             .@"allow-native" => f.allow_native = true,
             .@"require-sandbox" => f.require_sandbox = true,
             .@"require-attestation" => plan.require_attestation = true,
@@ -293,9 +295,12 @@ fn arguments(args: []const [*c]u8, plan: *a.Plan) Flags {
     if (jobs < 1 or jobs > a.MAX_JOBS) die("invalid job count (1 to 16)");
     if (f.json and f.mode != .plan) die("--json requires --plan");
     if (plan.interactive and f.mode != .install) die("--interactive is only for installation");
+    if (plan.interactive and f.yes) die("--interactive conflicts with -y, --yes and --noninteractive");
     if (plan.require_attestation and (!app.signed_stage or !r.attested)) die("--require-attestation needs a signed installer and verified upstream provenance");
     // Record terminal eligibility before a sandbox closes stdin.
     if (f.mode == .install or f.mode == .plan) a.report_policy(plan, f.allow_reports, f.no_reports);
+    // Unattended runs never stop to ask about a failure report either.
+    if (f.yes) plan.ask_failure = false;
     if (f.require_sandbox and f.mode != .plan) die("--require-sandbox requires --plan or --dry-run");
     if (f.mode == .plan) {
         plan.sandbox = a.sandbox_plan(f.require_sandbox);

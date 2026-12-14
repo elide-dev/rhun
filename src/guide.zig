@@ -85,6 +85,7 @@ export fn help(app: a.Presentation) void {
     p.row("--archive FILE", "Use a local copy with the expected SHA-256.");
     p.row("--require-attestation", "Require signed stage and upstream proof.");
     if (r.interactive) p.row("--interactive", "Review choices and confirm in a human terminal.");
+    p.row("-y, --yes", "Never ask. Also --noninteractive. This is the default.");
     if (zip) {
         if (native) p.row("ZIP installs", "");
         p.row("--prefix DIR", "Use a new directory. Existing paths are refused.");
