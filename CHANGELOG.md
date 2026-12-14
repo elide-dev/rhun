@@ -1,11 +1,20 @@
 # Changelog
 
-## [0.8.0](https://github.com/elide-dev/rhun/compare/release-please-0.7.0...release-please-0.8.0) (2026-12-14)
+## 0.8 (2026-12-14)
 
+**Rhun now overlaps downloads and verification with installation.** For example, `--with-python` can fetch Python while the base runtime downloads and unpacks. Rhun checks each archive before extraction, applies overlays in order and publishes the tree only when every required component succeeds. Use `--jobs 1` for lower memory and temporary disk use.
 
-### Features
+In a [seven-round GitHub-hosted benchmark](https://github.com/elide-dev/rhun/actions/runs/49410515605), overlapping transfers cut the median Elide plus Python ZIP installation from **19.88 s to 17.02 s** on two CPUs. The p95 fell from 21.46 s to 17.44 s. Both runs peaked at 627 MiB RSS. The local TLS server allowed 128 MiB/s per archive. Results depend on network and CPU.
 
-* pipeline verified components and accelerate standalone installers ([#21](https://github.com/elide-dev/rhun/issues/21)) ([ff89e64](https://github.com/elide-dev/rhun/commit/ff89e6458505b9ca790c615a2e1156d34df154e3)), refs [#18](https://github.com/elide-dev/rhun/issues/18) [#19](https://github.com/elide-dev/rhun/issues/19) [#20](https://github.com/elide-dev/rhun/issues/20)
+* **Archive selection.** Add Zstandard tar with `tzst`. Rhun estimates download and decode time from the compatible rows, using file sizes, bandwidth, CPU capabilities and worker count. Override the estimate with `--mbps` or select a format with `--installer-format`. Short and long extensions such as `.txz` and `.tar.xz` both work.
+* **Parallel extraction.** [ZIP entries](https://github.com/elide-dev/rhun/blob/0.8/docs/zip.md), [indexed XZ blocks and independent Zstandard frames](https://github.com/elide-dev/rhun/blob/0.8/docs/tar.md) can decode in parallel. A single stream still runs sequentially. The embedded libdeflate decoder selects BMI2 and SSSE3 or ARM NEON where available. CRC-32 can use AVX-512, AVX2 or ARM acceleration. Run with `--trace` to see the selected ZIP paths.
+* **GitHub downloads.** Keep a custom CDN as the default and use [`--github`](https://github.com/elide-dev/rhun/blob/0.8/docs/distribution.md#github-release-assets) for GitHub release assets. Token use is restricted to GitHub's asset API. Use `--tool-cache` to reuse archive bytes in the runner cache with fresh size and digest checks.
+* **CI output.** Follow overlapping operations with [`--events=jsonl`](https://github.com/elide-dev/rhun/blob/0.8/docs/events.md) or use [`--github-actions`](https://github.com/elide-dev/rhun/blob/0.8/docs/actions.md) for workflow groups, annotations and an optional job summary.
+* **Startup.** The Unix launcher uses `sh`, `uname`, `mktemp`, `dd`, `chmod` and `rm` when no system APE loader is installed. The download script saves the executable in a temporary directory, checks its digest and runs it from disk. Windows runs the executable directly.
+
+[Download and verify the 0.8 builder](https://github.com/elide-dev/rhun/blob/0.8/docs/releases.md#verify-a-download), then rebuild your installer. Prepare and sign a fresh descriptor for signed releases. Keep the matching builder to verify older installers.
+
+[Implementation and tests](https://github.com/elide-dev/rhun/pull/21) · [Benchmark](https://github.com/elide-dev/rhun/blob/0.8/docs/quality.md#measure-component-downloads) · [Full comparison](https://github.com/elide-dev/rhun/compare/0.7...0.8)
 
 ## 0.7 (2026-12-14)
 

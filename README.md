@@ -24,10 +24,10 @@ Elide installs in `$XDG_DATA_HOME/elide` (usually `~/.local/share/elide`) unless
 
 ## Try it
 
-From a checkout of [Rhun 0.7](https://github.com/elide-dev/rhun/tree/0.7) on Linux or macOS, put a [verified copy of `rhun.exe`](docs/releases.md#verify-a-download) in the repository root. You can package and preview Elide without a compiler.
+From a checkout of [Rhun 0.8](https://github.com/elide-dev/rhun/tree/0.8) on Linux or macOS, put a [verified copy of `rhun.exe`](docs/releases.md#verify-a-download) in the repository root. You can package and preview Elide without a compiler.
 
 <details>
-<summary>Download and verify the 0.7 builder with the GitHub CLI</summary>
+<summary>Download and verify the 0.8 builder with the GitHub CLI</summary>
 
 Use an authenticated `gh` with attestation support. Continue only if verification succeeds.
 
@@ -35,7 +35,7 @@ Use an authenticated `gh` with attestation support. Continue only if verificatio
 (
   set -eu
   repo=elide-dev/rhun
-  version=0.7
+  version=0.8
   gh release download "$version" -R "$repo" -p rhun.exe
   commit=$(gh api "repos/$repo/git/ref/tags/$version" --jq .object.sha)
   gh attestation verify rhun.exe -R "$repo" \
