@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.5 (2026-12-14)
+
+Rhun 0.5 builds the portable builder and both installer stages with [Cosmopolitan 5.1.0](https://github.com/jart/cosmopolitan/releases/tag/5.1.0). The same installer runs on Linux, macOS and Windows.
+
+### For publishers
+
+[Download and verify the builder](https://github.com/elide-dev/rhun/blob/0.5/docs/releases.md#verify-a-download). Existing descriptors and commands still work. When moving a signed installer to 0.5, prepare and sign a new descriptor because the signature covers the installer executable. Keep the matching builder for verifying earlier installers.
+
+### For contributors
+
+- Run `mise install` even if you already have Cosmocc 5.1.0. On Linux and macOS it restores missing execute permissions and linker aliases inside the pinned toolchain. Changes to the mise pins now rebuild the portable libraries and objects.
+- Run `mise exec zig -- zig build test` for the fast Zig suite. [Codecov](https://app.codecov.io/gh/elide-dev/rhun) reports instrumented lines from that suite.
+- Pull requests can now compare builder and installer latency against the base commit on the same runner. See [testing and performance](https://github.com/elide-dev/rhun/blob/0.5/docs/quality.md).
+
+[Adoption guide](https://github.com/elide-dev/rhun/blob/0.5/README.md) · [Toolchain upgrade and benchmark results](https://github.com/elide-dev/rhun/pull/10) · [Full comparison](https://github.com/elide-dev/rhun/compare/0.4...0.5)
+
 ## 0.4 (2026-12-14)
 
 Rhun now builds the portable builder, both installer stages and the Universal 2 Mac installer from Zig 0.16.0 in ReleaseSafe mode. Cosmopolitan still supplies a single executable for Linux, macOS and Windows.

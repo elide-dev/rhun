@@ -10,7 +10,7 @@ You give the **builder** a text file describing your packages. It produces a sin
 
 ## One installer, five builds
 
-The [Elide example](examples/elide.rhun) for version 1.7.0-rc.1 lists five ZIPs totaling 2.74 GB. The **4.2 MiB** installer built with Rhun 0.4 contains the download URLs, file sizes and checksums for all five. The ZIPs stay on GitHub Releases or your CDN.
+The [Elide example](examples/elide.rhun) for version 1.7.0-rc.1 lists five ZIPs totaling 2.74 GB. The **4.2 MiB** installer built with Rhun 0.5 contains the download URLs, file sizes and checksums for all five. The ZIPs stay on GitHub Releases or your CDN.
 
 ```text
 rhun.exe + elide.rhun   ← your CI
@@ -33,7 +33,7 @@ On a Linux x64 machine, `--musl` selects just `elide.linux-amd64-musl.zip`, a 28
 From a checkout of this repository on Linux or macOS, put a [verified release of `rhun.exe`](docs/releases.md#verify-a-download) in the repository root. You can build the Elide example without a compiler.
 
 <details>
-<summary>Download and verify the 0.4 builder with the GitHub CLI</summary>
+<summary>Download and verify the 0.5 builder with the GitHub CLI</summary>
 
 Use an authenticated `gh` with attestation support. Continue only if verification succeeds.
 
@@ -41,8 +41,8 @@ Use an authenticated `gh` with attestation support. Continue only if verificatio
 (
   set -eu
   repo=elide-dev/rhun
-  gh release download 0.4 -R "$repo" -p rhun.exe
-  commit=$(gh api "repos/$repo/git/ref/tags/0.4" --jq .object.sha)
+  gh release download 0.5 -R "$repo" -p rhun.exe
+  commit=$(gh api "repos/$repo/git/ref/tags/0.5" --jq .object.sha)
   gh attestation verify rhun.exe -R "$repo" \
     --source-digest "$commit" --deny-self-hosted-runners
   chmod +x rhun.exe
