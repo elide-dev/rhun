@@ -103,3 +103,25 @@ networks will differ.
 The workflow summary reports median and nearest-rank p95. With seven samples
 p95 is the slowest run. The `component-benchmark` artifact includes raw
 events, selected CPU paths and timings. Run the workflow manually to repeat it.
+
+### Elide 1.7.0-rc.1 on Linux x86-64
+
+The [0.8 benchmark run](https://github.com/elide-dev/rhun/actions/runs/49410515605)
+used two logical CPUs on a GitHub-hosted AMD EPYC 7763 runner. Each case
+installed the base. The Python cases also installed the Python component.
+The installer selected BMI2 and SSSE3 for eligible Deflate entries and AVX2
+with VPCLMULQDQ for CRC-32.
+
+| Case | Median | p95 | Peak RSS | Peak disk |
+| --- | ---: | ---: | ---: | ---: |
+| Base, 1 job | 11.21 s | 11.54 s | 623 MiB | 2,283 MiB |
+| Base, 2 jobs | 9.84 s | 10.33 s | 627 MiB | 2,283 MiB |
+| Base + Python, serial, 1 job | 22.73 s | 23.13 s | 623 MiB | 3,664 MiB |
+| Base + Python, serial, 2 jobs | 19.88 s | 21.46 s | 627 MiB | 3,664 MiB |
+| Base + Python, concurrent, 2 jobs | 17.02 s | 17.44 s | 627 MiB | 3,664 MiB |
+
+At two jobs, overlapping the downloads saved 2.86 seconds at the median
+(14.4%). This measures the full install at the per-archive rate above.
+With a shared network bottleneck, the gain can be smaller. Several
+compressed files can coexist while downloads overlap. Budget for those
+files even though the expanded tree dominated peak disk use here.
