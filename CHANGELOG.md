@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/elide-dev/rhun/compare/release-please-0.6.0...release-please-0.7.0) (2026-12-14)
+
+
+### Features
+
+* run the builder and installers without a compiler on Apple silicon ([#16](https://github.com/elide-dev/rhun/issues/16)) ([da2be82](https://github.com/elide-dev/rhun/commit/da2be825287098a1639430de8297a3be5b7abc92))
+
 ## 0.6 (2026-12-14)
 
 Rhun 0.6 adds in-place upgrades, optional components and a simpler terminal display. The [Elide example](https://github.com/elide-dev/rhun/blob/0.6/examples/elide.rhun) covers five platform builds and 23 verified archives in one installer.
