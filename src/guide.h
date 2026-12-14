@@ -15,6 +15,9 @@ typedef struct {
   bool parents, replaces;
   uint32_t owned;
   bool path_implied, path_declined;
+  const char *host_libc;
+  uint32_t host_glibc;
+  bool auto_variant;
 } Plan;
 
 void help(Presentation);

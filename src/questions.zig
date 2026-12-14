@@ -12,6 +12,51 @@ pub fn nativeAction(asset: *const a.Asset) Str {
     return "Mount read-only, verify and open the named installer, then eject";
 }
 
+const selection = @import("selection.zig");
+const hostlibc = @import("hostlibc.zig");
+
+/// Whether any row states a libc requirement, which enables host detection.
+pub fn libcRelease(r: *const a.Release) bool {
+    for (r.assets[0..r.count]) |*asset| if (asset.libc[0] != 0) return true;
+    return false;
+}
+
+pub fn requirement(asset: *const a.Asset, buf: *[32]u8) ?[]const u8 {
+    if (asset.libc[0] == 0) return null;
+    if (asset.glibc == 0) return c.span(&asset.libc);
+    var version: [16]u8 = undefined;
+    return std.fmt.bufPrint(buf, "glibc {s}", .{hostlibc.format(&version, asset.glibc)}) catch null;
+}
+
+pub fn hostVersion(plan: *const a.Plan, buf: *[16]u8) ?[]const u8 {
+    return if (plan.host_glibc == 0) null else hostlibc.format(buf, plan.host_glibc);
+}
+
+/// One line for plans and review: the selected row's requirement, the host
+/// libc and whether the variant was chosen for it.
+pub fn libcText(plan: *const a.Plan, buf: *[256]u8) Str {
+    const asset: *const a.Asset = plan.app.asset;
+    var need: [32]u8 = undefined;
+    var have: [16]u8 = undefined;
+    var host: [48]u8 = undefined;
+    const family = if (plan.host_libc == null) "unidentified" else c.span(plan.host_libc);
+    const version = hostVersion(plan, &have) orelse "";
+    const h = std.fmt.bufPrint(&host, "{s}{s}{s}", .{ family, if (version.len == 0) "" else " ", version }) catch "";
+    const fits = selection.libcFits(asset, .{
+        .family = if (plan.host_libc == null) .unknown else if (c.eq(plan.host_libc, "musl")) .musl else .glibc,
+        .glibc = if (plan.host_glibc == 0) null else plan.host_glibc,
+    });
+    _ = std.fmt.bufPrintZ(buf, "{s} | host {s}{s}{s}", .{
+        requirement(asset, &need) orelse "no requirement", h,
+        if (plan.auto_variant) " | selected --" else "",   if (plan.auto_variant) c.span(&asset.flavor) else if (fits) "" else " | this build may not run here",
+    }) catch return "";
+    if (plan.auto_variant) {
+        const n = c.strlen(buf);
+        _ = c.snprintf(buf[n..].ptr, buf.len - n, " automatically");
+    }
+    return buf;
+}
+
 var origin_text: [96]u8 = undefined;
 /// Where a destination came from when the user did not pass --prefix.
 pub fn origin(plan: *const a.Plan) Str {
@@ -369,6 +414,10 @@ fn review(plan: *const a.Plan) void {
         _ = c.snprintf(&place, place.len, "%s%s%s", plan.prefix, origin(plan), parents);
         detail("Destination", &place);
         if (r.upgrade) detail("Upgrade", upgradeText(plan, &place));
+        if (libcRelease(r)) {
+            var line_text: [256]u8 = undefined;
+            detail("C library", libcText(plan, &line_text));
+        }
         detail("Integration", &plan.integration.summary);
     }
     if (r.endpoint[0] != 0) {

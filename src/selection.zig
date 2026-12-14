@@ -3,6 +3,42 @@
 const std = @import("std");
 const mem = std.mem;
 const a = @import("abi.zig");
+const hostlibc = @import("hostlibc.zig");
+
+pub const Host = struct { family: hostlibc.Family = .unknown, glibc: ?u32 = null };
+
+/// A row without a requirement, a musl row (built to need no glibc) and a
+/// glibc row on an unidentified host all fit. Unknown versions are trusted.
+pub fn libcFits(asset: *const a.Asset, host: Host) bool {
+    const libc = mem.sliceTo(&asset.libc, 0);
+    if (!mem.eql(u8, libc, "glibc")) return true;
+    return switch (host.family) {
+        .unknown => true,
+        .musl => false,
+        .glibc => if (host.glibc) |v| v >= asset.glibc else true,
+    };
+}
+
+/// The row that would be used for `variant`, ignoring CPU and format.
+pub fn first(assets: []a.Asset, os: []const u8, arch: []const u8, variant: []const u8) ?*a.Asset {
+    for (assets) |*asset| {
+        if (mem.eql(u8, os, mem.sliceTo(&asset.os, 0)) and mem.eql(u8, arch, mem.sliceTo(&asset.arch, 0)) and
+            mem.eql(u8, variant, mem.sliceTo(&asset.flavor, 0))) return asset;
+    }
+    return null;
+}
+
+/// When the host cannot run the default variant's glibc build, the first musl
+/// row for the same OS and architecture supplies the variant instead.
+pub fn libcFallback(assets: []a.Asset, os: []const u8, arch: []const u8, variant: []const u8, host: Host) ?*a.Asset {
+    const chosen = first(assets, os, arch, variant) orelse return null;
+    if (libcFits(chosen, host)) return null;
+    for (assets) |*asset| {
+        if (mem.eql(u8, os, mem.sliceTo(&asset.os, 0)) and mem.eql(u8, arch, mem.sliceTo(&asset.arch, 0)) and
+            mem.eql(u8, mem.sliceTo(&asset.libc, 0), "musl")) return asset;
+    }
+    return null;
+}
 
 pub const Candidates = struct {
     compressed: ?*a.Asset = null,
@@ -33,6 +69,32 @@ pub const Candidates = struct {
         return if (copy < decode) stored else zip;
     }
 };
+test "a musl row replaces a glibc default only when the host needs it" {
+    var assets = std.mem.zeroes([3]a.Asset);
+    for (&assets, [_][]const u8{ "default", "musl", "default" }, [_][]const u8{ "glibc", "musl", "" }, [_][]const u8{ "linux", "linux", "macos" }) |*asset, flavor, libc, os| {
+        @memcpy(asset.os[0..os.len], os);
+        @memcpy(asset.arch[0..5], "amd64");
+        @memcpy(asset.flavor[0..flavor.len], flavor);
+        @memcpy(asset.libc[0..libc.len], libc);
+    }
+    assets[0].glibc = 2 << 16 | 17;
+    const v = hostlibc.parseVersion;
+    const t = std.testing;
+    try t.expect(libcFallback(&assets, "linux", "amd64", "default", .{ .family = .musl }).? == &assets[1]);
+    try t.expect(libcFallback(&assets, "linux", "amd64", "default", .{ .family = .glibc, .glibc = v("2.12") }).? == &assets[1]);
+    try t.expect(libcFallback(&assets, "linux", "amd64", "default", .{ .family = .glibc, .glibc = v("2.17") }) == null);
+    try t.expect(libcFallback(&assets, "linux", "amd64", "default", .{ .family = .glibc, .glibc = v("2.39") }) == null);
+    try t.expect(libcFallback(&assets, "linux", "amd64", "default", .{ .family = .glibc }) == null);
+    try t.expect(libcFallback(&assets, "linux", "amd64", "default", .{}) == null);
+    try t.expect(libcFallback(&assets, "linux", "arm64", "default", .{ .family = .musl }) == null);
+    try t.expect(libcFallback(&assets, "macos", "amd64", "default", .{ .family = .musl }) == null);
+    // Without a musl row the default stays, and an unannotated default always fits.
+    @memset(&assets[1].libc, 0);
+    try t.expect(libcFallback(&assets, "linux", "amd64", "default", .{ .family = .musl }) == null);
+    @memset(&assets[0].libc, 0);
+    try t.expect(libcFits(&assets[0], .{ .family = .musl }));
+}
+
 test "CPU selection precedes transfer estimate and ignores order" {
     var assets = std.mem.zeroes([4]a.Asset);
     for (&assets, 0..) |*asset, i| {

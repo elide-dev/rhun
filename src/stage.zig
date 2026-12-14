@@ -4,7 +4,9 @@ const a = @import("abi.zig");
 const c = @import("libc.zig");
 const os = @import("os.zig");
 const options = @import("options");
-const Candidates = @import("selection.zig").Candidates;
+const selection = @import("selection.zig");
+const Candidates = selection.Candidates;
+const hostlibc = @import("hostlibc.zig");
 const places = @import("places.zig");
 const upgrade = @import("upgrade.zig");
 const Payload = @import("apple.zig").Payload;
@@ -228,6 +230,7 @@ const Flags = struct {
     json: bool = false,
     yes: bool = false,
     no_path: bool = false,
+    explicit_variant: bool = false,
     no_proxy: bool = false,
     variant: Str = "default",
     proxy: Str = null,
@@ -250,6 +253,7 @@ fn arguments(args: []const [*c]u8, plan: *a.Plan) Flags {
             } else die("unknown option or variant (see --help)");
             f.variant = arg + 2;
             selected = true;
+            f.explicit_variant = true;
             continue;
         } else die("unknown option or conflicting variants (see --help)");
         if (option.action()) |mode| {
@@ -310,6 +314,85 @@ fn arguments(args: []const [*c]u8, plan: *a.Plan) Flags {
         if (plan.sandbox == null) die("cannot enforce the requested plan sandbox");
     }
     return f;
+}
+
+fn anyLibc() bool {
+    for (r.assets[0..r.count]) |*asset| if (asset.libc[0] != 0) return true;
+    return false;
+}
+
+extern fn realpath(Str, [*]u8) ?[*:0]u8;
+
+// Map a system file read-only. Callers unmap with the returned length.
+fn mapFile(path: Str, limit: u64) ?[]const u8 {
+    const file = stage_open_input(path);
+    if (file < 0) return null;
+    defer _ = c.close(file);
+    var info: os.Stat = undefined;
+    if (!os.os_fstat(file, &info) or !info.regular or info.size < 64 or info.size > limit) return null;
+    const bytes = stage_map(file, info.size, false);
+    return if (bytes == null) null else bytes[0..info.size];
+}
+
+// Read the interpreter of /bin/sh, then the version nodes of the libc.so.6
+// beside it or in the usual library directories. Never run a host program.
+fn detectLibc(plan: *a.Plan) selection.Host {
+    var host = selection.Host{};
+    var interp: [512]u8 = @splat(0);
+    if (mapFile("/bin/sh", 64 << 20)) |sh| {
+        defer _ = munmap(@constCast(sh.ptr), sh.len);
+        if (hostlibc.interpreter(sh)) |path| {
+            if (path.len < interp.len) @memcpy(interp[0..path.len], path);
+            host.family = hostlibc.family(path);
+        }
+    }
+    if (host.family == .unknown) {
+        const loader: Str = if (c.isAmd64()) "/lib/ld-musl-x86_64.so.1" else "/lib/ld-musl-aarch64.so.1";
+        if (c.access(loader, 0) == 0) host.family = .musl;
+    }
+    if (host.family == .glibc) {
+        var real: [4096]u8 = undefined;
+        var dirs: [8][]const u8 = undefined;
+        var n: usize = 0;
+        if (realpath(&interp, &real)) |resolved| {
+            const full = mem.span(resolved);
+            if (mem.findScalarLast(u8, full, '/')) |i| {
+                dirs[n] = full[0..i];
+                n += 1;
+            }
+        }
+        const plain = mem.sliceTo(&interp, 0);
+        if (mem.findScalarLast(u8, plain, '/')) |i| {
+            dirs[n] = plain[0..i];
+            n += 1;
+        }
+        const fixed: []const []const u8 = if (c.isAmd64())
+            &.{ "/lib/x86_64-linux-gnu", "/usr/lib/x86_64-linux-gnu", "/lib64", "/usr/lib64", "/usr/lib", "/lib" }
+        else
+            &.{ "/lib/aarch64-linux-gnu", "/usr/lib/aarch64-linux-gnu", "/lib64", "/usr/lib64", "/usr/lib", "/lib" };
+        for (fixed) |dir| {
+            if (n == dirs.len) break;
+            dirs[n] = dir;
+            n += 1;
+        }
+        for (dirs[0..n]) |dir| {
+            var path: [4200]u8 = undefined;
+            const file = std.fmt.bufPrintZ(&path, "{s}/libc.so.6", .{dir}) catch continue;
+            const bytes = mapFile(file.ptr, 256 << 20) orelse continue;
+            defer _ = munmap(@constCast(bytes.ptr), bytes.len);
+            if (hostlibc.glibcRelease(bytes)) |v| {
+                host.glibc = v;
+                break;
+            }
+        }
+    }
+    plan.host_libc = switch (host.family) {
+        .glibc => "glibc",
+        .musl => "musl",
+        .unknown => null,
+    };
+    plan.host_glibc = host.glibc orelse 0;
+    return host;
 }
 
 fn verificationDirectory(native: bool, best: *a.Asset) void {
@@ -525,7 +608,17 @@ fn execute(plan: *a.Plan, f: Flags) c_int {
     if (plan.interactive) a.check_terminal(plan);
     if (!a.transport_configure(f.proxy, f.no_proxy)) die("invalid proxy options (use --proxy http[s]://host[:port] or --no-proxy)");
     const readonly = mode == .files or mode == .verify_only;
-    const choices = Candidates.match(r.assets[0..r.count], c.span(system), c.span(arch), c.span(f.variant), stage_avx2());
+    var variant = f.variant;
+    if (!options.macos and c.isLinux() and anyLibc()) {
+        const host = detectLibc(plan);
+        if (!f.explicit_variant) {
+            if (selection.libcFallback(r.assets[0..r.count], c.span(system), c.span(arch), c.span(variant), host)) |row| {
+                variant = &row.flavor;
+                plan.auto_variant = true;
+            }
+        }
+    }
+    const choices = Candidates.match(r.assets[0..r.count], c.span(system), c.span(arch), c.span(variant), stage_avx2());
     var mbps = f.mbps;
     if (choices.compressed != null and choices.stored != null and mbps == 0) {
         os_ignore_pipe();
@@ -575,7 +668,7 @@ fn execute(plan: *a.Plan, f: Flags) c_int {
         if (readonly) app.plain = true;
         _ = a.ui_start(app.*);
     } else {
-        destination(plan, &dest, f.variant);
+        destination(plan, &dest, variant);
         if (r.upgrade) previousInstall(plan);
         if (plan.interactive) {
             if (!a.questions(plan)) return 0;

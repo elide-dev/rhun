@@ -129,7 +129,7 @@ linux arm64 base default zip 627381691 6914f1433bad00fea5b4b36c78f63d831bbe3a740
 | OS | `linux`, `macos` or `windows` |
 | Architecture | `amd64` or `arm64` |
 | CPU | `base` for compatibility or `avx2` for an optimized amd64 build |
-| Variant | `default` needs no flag. A row named `musl` becomes `--musl` |
+| Variant | `default` needs no flag. A row named `musl` becomes `--musl`. A [`libc` line](#select-by-host-c-library) can select it automatically |
 | Format | `zip` allows Deflate and stored entries. `store` requires stored entries. Signed [native installers](#native-installers) accept `msi`, `exe`, `pkg` or `dmg` |
 | Bytes | Exact file length in decimal |
 | SHA-256 | 64 lowercase hexadecimal digits |
@@ -138,6 +138,21 @@ linux arm64 base default zip 627381691 6914f1433bad00fea5b4b36c78f63d831bbe3a740
 Fields are whitespace-delimited. Use letters, digits, dots, underscores and hyphens in the name, version and variant. Variant names cannot collide with installer options. Keep the descriptor under 32 KiB including its generated header and terminating NUL. Up to 64 distributions are supported. Each combination of OS, architecture, CPU, variant and format must be unique.
 
 An optional `contents` line directly after a ZIP records the number of central directory entries, total expanded bytes and comma-separated top-level names. For the Linux arm64 row above, the line is `contents 1882 1713889874 LICENSE.txt,README.txt,bin,conf,doc,include,lib,release`. Rhun compares all three fields with the verified ZIP before extracting it.
+
+### Select by host C library
+
+An optional `libc` line directly after a Linux ZIP row, before or after its `contents` line, states which C library the build needs.
+
+```text
+linux amd64 base default zip … https://…/elide.linux-amd64.zip
+libc glibc 2.17
+linux amd64 base musl zip … https://…/elide.linux-amd64-musl.zip
+libc musl
+```
+
+`libc glibc MAJOR.MINOR` names the oldest glibc release the build runs on. `libc musl` marks a build that needs no glibc, such as a static musl build. When the user names no variant and the host cannot run the selected variant's glibc build, the installer picks the first `libc musl` row for the same OS and architecture instead: on musl hosts and on glibc older than the stated release. An explicit variant flag such as `--default` or `--musl` always wins.
+
+The installer never runs a host program to decide. It reads the ELF interpreter of `/bin/sh`, falling back to the presence of `/lib/ld-musl-*.so.1`, and for glibc maps the `libc.so.6` beside that interpreter or in the usual library directories to read the release it reports, the same string `gnu_get_libc_version` returns. An unidentified host or an unreadable version keeps the default. Detection runs only for releases with a `libc` line. Plans show a `C library` line, and JSON plans a `libc` object with `requires`, `host`, `host_version` and `auto_selected`.
 
 ### Choose the default destination
 
@@ -529,7 +544,7 @@ For a new version, independently review the runtime commit and update `VERSION` 
 | `--help` · `--licenses` | List available variant flags or print embedded dependency notices |
 | `NO_COLOR=1` | Disable the terminal progress bar. Redirected output also omits it |
 
-**Selection.** Rhun checks the host OS, architecture and usable AVX2 support. An eligible AVX2 row wins over the baseline for the chosen variant. If both formats are available, Rhun samples up to 1 MiB to estimate transfer and decode time. Local archives, guided installation, previews and `--plan` assume 100 Mbps unless overridden, so their selection can differ from a live run.
+**Selection.** Rhun checks the host OS, architecture and usable AVX2 support, and on Linux the [host C library](#select-by-host-c-library) when rows state one. An eligible AVX2 row wins over the baseline for the chosen variant. If both formats are available, Rhun samples up to 1 MiB to estimate transfer and decode time. Local archives, guided installation, previews and `--plan` assume 100 Mbps unless overridden, so their selection can differ from a live run.
 
 **Transfer and extraction.** Large downloads use HTTPS byte ranges. A failed range batch retries as one GET. Rhun verifies the full SHA-256 before extracting, inflates independent ZIP entries concurrently, checks CRCs, creates relative links last and renames the staged tree into place. A single Deflate stream uses one worker. Reserve space for the archive and expanded tree. On macOS and Linux, Ctrl-C during transfer, verification or extraction stops the workers and removes staging files. A forced kill, crash or power loss can leave temporary files behind.
 

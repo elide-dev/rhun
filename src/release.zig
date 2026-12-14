@@ -5,6 +5,7 @@ const a = @import("abi.zig");
 const places = @import("places.zig");
 const archivePath = @import("path.zig").archivePath;
 const manifest = @import("manifest.zig");
+const hostlibc = @import("hostlibc.zig");
 const mem = std.mem;
 const Bytes = []const u8;
 
@@ -140,6 +141,17 @@ fn contents(asset: *a.Asset, line: Bytes) bool {
         start += name.len + 1;
     }
     return true;
+}
+
+// libc glibc MAJOR.MINOR | libc musl, directly after a Linux ZIP row.
+fn libc(asset: *a.Asset, line: Bytes) bool {
+    if (asset.libc[0] != 0 or native(asset) or !eq(mem.sliceTo(&asset.os, 0), "linux")) return false;
+    var fields = mem.tokenizeAny(u8, line, " \t");
+    const kind = fields.next() orelse return false;
+    if (eq(kind, "glibc")) {
+        asset.glibc = hostlibc.parseVersion(fields.next() orelse return false) orelse return false;
+    } else if (!eq(kind, "musl")) return false;
+    return copy(&asset.libc, kind) and fields.next() == null;
 }
 
 // Only a public project token or unauthenticated collector can be embedded.
@@ -278,6 +290,8 @@ fn descriptor(data: []u8, r: *a.Release) bool {
             r.upgrade = true;
         } else if (mem.startsWith(u8, line, "question ")) {
             if (!question(r, line["question ".len..])) return false;
+        } else if (mem.startsWith(u8, line, "libc ")) {
+            if (r.count == 0 or !libc(&r.assets[r.count - 1], line["libc ".len..])) return false;
         } else if (mem.startsWith(u8, line, "contents ")) {
             if (r.count == 0 or !contents(&r.assets[r.count - 1], line["contents ".len..])) return false;
         } else if (mem.startsWith(u8, line, "@github-v1 ")) {
@@ -375,6 +389,24 @@ test "default PATH integration is a single signed switch" {
         try expect(!accepts(try std.fmt.bufPrint(&buf, "App 1 1\n{s}" ++ row, .{bad})));
     }
     try expect(!accepts("App 1 1\n" ++ row ++ "path on\n"));
+}
+
+test "libc requirements follow a Linux ZIP row once" {
+    const expect = std.testing.expect;
+    const musl = "linux amd64 base musl zip 1 " ++ sample_sha ++ " https://example.org/musl.zip\n";
+    var text = ("App 1 1\n" ++ row ++ "libc glibc 2.17\ncontents 1 1 bin\n" ++ musl ++ "libc musl\n\x00").*;
+    var r: a.Release = undefined;
+    try expect(parse(&text, &r));
+    try expect(eq(mem.sliceTo(&r.assets[0].libc, 0), "glibc") and r.assets[0].glibc == 2 << 16 | 17);
+    try expect(eq(mem.sliceTo(&r.assets[1].libc, 0), "musl") and r.assets[1].glibc == 0);
+    var plain = ("App 1 1\n" ++ row ++ "\x00").*;
+    try expect(parse(&plain, &r) and r.assets[0].libc[0] == 0);
+    const mac = "macos arm64 base default zip 1 " ++ sample_sha ++ " https://e/m.zip\n";
+    inline for ([_]Bytes{
+        row ++ "libc glibc\n",  row ++ "libc glibc 2\n",         row ++ "libc musl 1.2\n",
+        row ++ "libc uclibc\n", row ++ "libc musl\nlibc musl\n", mac ++ "libc musl\n",
+        "libc musl\n" ++ row,   row ++ "libc glibc 2.17 x\n",
+    }) |bad| try expect(!accepts("App 1 1\n" ++ bad));
 }
 
 test "upgrades are opt-in and name one manifest file" {

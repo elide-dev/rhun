@@ -69,7 +69,7 @@ On Intel Macs, stop at `--list` because this Elide release has no Intel Mac ZIP.
 
 ## Publish your own release
 
-1. **Describe your packages.** Write a [release descriptor](docs/guide.md#read-a-descriptor) like `elide.rhun`. Start with your product name, version and colors. Add one row per package with the OS, architecture, CPU requirements, variant, format, size, SHA-256 and HTTPS URL. A variant named `musl` gives users the `--musl` flag.
+1. **Describe your packages.** Write a [release descriptor](docs/guide.md#read-a-descriptor) like `elide.rhun`. Start with your product name, version and colors. Add one row per package with the OS, architecture, CPU requirements, variant, format, size, SHA-256 and HTTPS URL. A variant named `musl` gives users the `--musl` flag. A [`libc` line](docs/guide.md#select-by-host-c-library) lets the installer pick it on musl or old glibc hosts.
 2. **Sign the installer.** The [signing workflow](docs/guide.md#sign-a-release) uses `--prepare` to bind the descriptor to the executable. Sign it with GnuPG, then use `--seal` to embed `elide.run` and `elide.run.sig` as readable ZIP entries. The installer checks both the signature and executable digest at startup, even for `--plan`.
 3. **Publish one download.** Host the installer alongside your packages. For a one-line install command, use `--bootstrap` to generate [shell and PowerShell launchers](docs/distribution.md) for your CDN. Each launcher checks the installer’s digest and removes its temporary copy on exit. You can discard the builder.
 

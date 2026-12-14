@@ -22,6 +22,8 @@ pub const Asset = extern struct {
     entries: c_uint,
     expanded: u64,
     roots: [512]u8,
+    libc: [8]u8,
+    glibc: c_uint,
 };
 pub const Question = c_uint;
 pub const METHOD = 0;
@@ -130,6 +132,9 @@ pub const Plan = extern struct {
     owned: u32,
     path_implied: bool,
     path_declined: bool,
+    host_libc: [*c]const u8,
+    host_glibc: u32,
+    auto_variant: bool,
 };
 pub const Outcome = c_uint;
 pub const SETUP_ERROR = 0;

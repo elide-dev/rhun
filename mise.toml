@@ -36,7 +36,7 @@ run = 'make COSMO="$(mise where github:jart/cosmopolitan)"'
 depends = ["build", "test-zig"]
 run = """
 set -eu
-for suite in test signing native_descriptor cdn bootstrap provenance ui tern guide sandbox ephemeral integration transport telemetry destination upgrade; do
+for suite in test signing native_descriptor cdn bootstrap provenance ui tern guide sandbox ephemeral integration transport telemetry destination upgrade libc; do
   python3 "tests/$suite.py"
 done
 if [ "$(uname)" = Darwin ]; then

@@ -73,11 +73,17 @@ export fn help(app: a.Presentation) void {
     if (zip) p.row("--list-files", "Verify the ZIP and list type, bytes and path.");
     p.row("--licenses", "Print embedded dependency licenses.");
     p.row("Release variants", "");
+    const glibc = for (assets) |*row| {
+        if (c.eq(&row.libc, "glibc")) break true;
+    } else false;
     variants: for (assets, 0..) |*asset, i| {
         for (assets[0..i]) |*previous| if (c.eq(&asset.flavor, &previous.flavor)) continue :variants;
         var flag: [40]u8 = undefined;
         _ = c.snprintf(&flag, flag.len, "--%s", &asset.flavor);
-        p.row(&flag, if (c.eq(&asset.flavor, "default")) "Selected unless overridden." else "Select this distribution.");
+        const auto = glibc and for (assets) |*row| {
+            if (c.eq(&row.flavor, &asset.flavor) and c.eq(&row.libc, "musl")) break true;
+        } else false;
+        p.row(&flag, if (c.eq(&asset.flavor, "default")) "Selected unless overridden." else if (auto) "Select this distribution. Automatic on musl or old glibc." else "Select this distribution.");
     }
 
     p.row("Install", "");
@@ -210,6 +216,19 @@ fn writePlan(plan: *const a.Plan, route: Str, native: bool) !void {
             .may_request_elevation = true,
         });
     }
+    try json.objectField("libc");
+    if (!questions.libcRelease(r)) {
+        try json.write(null);
+    } else {
+        var need: [32]u8 = undefined;
+        var have: [16]u8 = undefined;
+        try json.write(.{
+            .requires = questions.requirement(asset, &need),
+            .host = optional(plan.host_libc),
+            .host_version = questions.hostVersion(plan, &have),
+            .auto_selected = plan.auto_variant,
+        });
+    }
     try json.objectField("telemetry");
     if (r.endpoint[0] == 0) {
         try json.write(null);
@@ -272,6 +291,10 @@ export fn describe(plan: *const a.Plan, json: bool) void {
         const mode: Str = if (r.opt_out) "opt-out" else "opt-in";
         const success: Str = if (plan.report_success) "send" else "off";
         _ = c.printf("Reporting: %s | success %s | failure %s | %s\n", mode, success, a.failure_policy(plan), &r.endpoint);
+    }
+    if (questions.libcRelease(r)) {
+        var text: [256]u8 = undefined;
+        _ = c.printf("C library: %s\n", questions.libcText(plan, &text));
     }
     if (!native) {
         const parents: Str = if (plan.parents) " | creates missing parents" else "";
