@@ -49,7 +49,51 @@ static void render(void) {
   }
 }
 
+// A generated case carries an independent inventory from Python's zipfile.
+// Reuse the same process across successful and rejected plans. Inspect only.
+static int generated(void) {
+  unsigned count = 0, seed;
+  size_t length, bytes;
+  char text[SLOT], copy[SLOT];
+  while (scanf("%u %zu %zu", &seed, &length, &bytes) == 3) {
+    assert(getchar() == '\n' && length && length < sizeof text && bytes &&
+           bytes <= sizeof input);
+    assert(fread(text, 1, length, stdin) == length);
+    assert(fread(input, 1, bytes, stdin) == bytes);
+    text[length] = 0;
+    memcpy(copy, text, length + 1);
+    memset(&release, 0, sizeof release);
+    assert(parse(text, &release) && release.count == 1);
+    Asset *asset = release.assets;
+    assert(asset->size == bytes);
+    if (!unpack(input, bytes, NULL, asset, false)) {
+      fprintf(stderr, "Unexpected rejection for seed %u\n", seed);
+      return 1;
+    }
+    asset->expanded++;
+    assert(!unpack(input, bytes, NULL, asset, false));
+    asset->expanded--;
+    assert(unpack(input, bytes, NULL, asset, false));
+
+    char *row = strchr(copy, '\n');
+    assert(row && row[1]);
+    row++;
+    size_t row_len = strcspn(row, "\r\n");
+    assert(row_len < sizeof copy - length);
+    memcpy(copy + length, row, row_len);
+    copy[length + row_len] = 0;
+    memset(&release, 0, sizeof release);
+    assert(!parse(copy, &release));
+    count++;
+  }
+  assert(feof(stdin));
+  printf("%u\n", count);
+  return 0;
+}
+
 int main(int argc, char **argv) {
+  if (argc == 2 && !strcmp(argv[1], "generated"))
+    return generated();
   // An empty ZIP serves as the stage. package() appends the real sealed
   // descriptor and canonical replacement directory without executable code.
   static const Byte stage[22] = "PK\005\006";

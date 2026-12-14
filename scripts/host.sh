@@ -8,9 +8,9 @@ CC=${CC:-clang}
 COSMO=${COSMO:-$(mise where github:jart/cosmopolitan)}
 mkdir -p build/host/include/libc
 cp "$COSMO/include/libc/zip.h" build/host/include/libc/
-HOST_FLAGS="-std=gnu11 -D_GNU_SOURCE -DRHUN_HOST -Isrc -Itests/host/include -Ibuild/host/include -Ibuild/host/tls/include"
+export HOST_FLAGS="-std=gnu11 -D_GNU_SOURCE -DRHUN_HOST -Isrc -Itests/host/include -Ibuild/host/include -Ibuild/host/tls/include"
 SANITIZERS="-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all"
-HOST_LIBS="build/host/tls/library/libmbedcrypto.a -lz -lpthread"
+export HOST_LIBS="build/host/tls/library/libmbedcrypto.a -lz -lpthread"
 if [ "$(uname)" = Linux ]; then
   export ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}detect_leaks=1"
 fi

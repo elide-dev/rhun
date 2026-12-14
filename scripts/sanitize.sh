@@ -8,4 +8,8 @@ set -eu
 "$CC" $HOST_FLAGS $SANITIZERS -DREQUIRE_SIGNATURE -o build/host/check \
   tests/host/check.c src/seal.c src/pgp.c src/provenance.c src/unpack.c \
   src/ui.c src/terminal.c src/skin.c src/tern.c $HOST_LIBS -lm
-python3 tests/host/check.py
+case "${1:-unit}" in
+  unit) python3 tests/host/check.py ;;
+  fuzz) python3 tests/host/fuzz.py ;;
+  *) echo 'usage: sh scripts/sanitize.sh [unit|fuzz]' >&2; exit 2 ;;
+esac
