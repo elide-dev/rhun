@@ -1,21 +1,20 @@
 // Exercise the Windows branch using in-memory keys, including the plan/apply
 // boundary. Never read or write the host registry, even on a Windows runner.
+#include "integration.h"
+#include "os_abi.h"
 #include <assert.h>
-#include <cosmo.h>
-#include <sys/stat.h>
+#include <libc/nt/enum/keyaccess.h>
+#include <libc/nt/enum/regtype.h>
+#include <libc/nt/errors.h>
+#include <libc/nt/registry.h>
+#include <libc/x/x.h>
+#include <stdlib.h>
+#include <string.h>
 
-#undef IsWindows
-#define IsWindows() true
-#define GetFullPathName mockFullPath
-#define RegCreateKeyEx mockCreate
-#define RegOpenKeyEx mockOpen
-#define RegQueryValueEx mockRead
-#define RegSetValueEx mockWrite
-#define RegCloseKey mockClose
-static int mockStat(const char *, struct stat *);
-#define lstat mockStat
-#include "integration.c"
-
+#ifndef RHUN_REGISTRY_TEST
+#error "Use the in-memory Windows test build"
+#endif
+#define APP_PATHS "Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\"
 #define BIN "C:\\My Files\\Example\\bin"
 #define APP BIN "\\example.exe"
 
@@ -26,13 +25,17 @@ static struct {
 } keys[3];
 static int creates, writes;
 
-static int mockStat(const char *path, struct stat *s) {
+bool os_lstat(const char *path, struct os_stat *s) {
   assert(!strcasecmp(path, BIN) || !strcasecmp(path, APP));
-  s->st_mode = !strcasecmp(path, BIN) ? S_IFDIR : S_IFREG;
-  return 0;
+  *s = (struct os_stat){.directory = !strcasecmp(path, BIN),
+                        .regular = !strcasecmp(path, APP)};
+  return true;
 }
-uint32_t mockFullPath(const char16_t *s, uint32_t count, char16_t *out,
-                      char16_t **end) {
+
+uint32_t GetFullPathName(const char16_t *, uint32_t, char16_t *, char16_t **);
+uint32_t GetFullPathName(const char16_t *s, uint32_t count, char16_t *out,
+                         char16_t **end) {
+  assert(!end);
   uint32_t i = 0;
   while (*s) {
     assert(i + 1 < count);
@@ -43,9 +46,9 @@ uint32_t mockFullPath(const char16_t *s, uint32_t count, char16_t *out,
   return i;
 }
 
-int mockOpen(int64_t root, const char16_t *path, uint32_t opts, int rights,
-             int64_t *key) {
-  assert(root == -2147483647 && rights == kNtKeyQueryValue);
+int RegOpenKeyEx(int64_t root, const char16_t *path, uint32_t opts, int rights,
+                 int64_t *key) {
+  assert(root == -2147483647 && !opts && rights == kNtKeyQueryValue);
   char *name = utf16to8(path, -1, NULL);
   assert(!strcmp(name, "Environment") ||
          !strcmp(name, APP_PATHS "example.exe"));
@@ -54,17 +57,19 @@ int mockOpen(int64_t root, const char16_t *path, uint32_t opts, int rights,
   return 0;
 }
 
-int mockCreate(int64_t root, const char16_t *path, uint32_t reserved,
-               int16_t *cls, uint32_t opts, int rights,
-               const struct NtSecurityAttributes *sec, int64_t *key,
-               uint32_t *disposition) {
+int RegCreateKeyEx(int64_t root, const char16_t *path, uint32_t reserved,
+                   int16_t *cls, uint32_t opts, int rights,
+                   const struct NtSecurityAttributes *sec, int64_t *key,
+                   uint32_t *disposition) {
+  assert(!reserved && !cls && !opts && !sec && !disposition);
   assert(rights == (kNtKeyQueryValue | kNtKeySetValue));
   creates++;
-  return mockOpen(root, path, 0, kNtKeyQueryValue, key);
+  return RegOpenKeyEx(root, path, 0, kNtKeyQueryValue, key);
 }
 
-int mockRead(int64_t key, const char16_t *name, uint32_t *reserved, int *type,
-             unsigned char *value, uint32_t *bytes) {
+int RegQueryValueEx(int64_t key, const char16_t *name, uint32_t *reserved,
+                    int *type, unsigned char *value, uint32_t *bytes) {
+  assert(!reserved && (key == 1 || key == 2));
   assert(key == 1 ? !memcmp(name, u"Path", sizeof u"Path") : !*name);
   if (!keys[key].type)
     return kNtErrorFileNotFound;
@@ -76,8 +81,9 @@ int mockRead(int64_t key, const char16_t *name, uint32_t *reserved, int *type,
   return 0;
 }
 
-int mockWrite(int64_t key, const char16_t *name, uint32_t reserved, int type,
-              const unsigned char *value, uint32_t bytes) {
+int RegSetValueEx(int64_t key, const char16_t *name, uint32_t reserved,
+                  int type, const unsigned char *value, uint32_t bytes) {
+  assert(!reserved && (key == 1 || key == 2));
   assert(key == 1 ? !memcmp(name, u"Path", sizeof u"Path") : !*name);
   assert(bytes <= sizeof keys[key].value);
   writes++;
@@ -87,7 +93,10 @@ int mockWrite(int64_t key, const char16_t *name, uint32_t reserved, int type,
   return 0;
 }
 
-int mockClose(int64_t key) { return 0; }
+int RegCloseKey(int64_t key) {
+  assert(key == 1 || key == 2);
+  return 0;
+}
 
 int main(void) {
   Integration opt = {.add_path = true, .reg = true};
@@ -118,6 +127,19 @@ int main(void) {
   assert(!integration_plan(&opt, "C:\\Other", "Example"));
   keys[1].bytes++;
   keys[1].value[2] = 0;
+  assert(!integration_plan(&opt, "C:\\Other", "Example"));
+  keys[1].type = kNtRegBinary;
+  keys[1].bytes = sizeof before;
+  memcpy(keys[1].value, before, sizeof before);
+  assert(!integration_plan(&opt, "C:\\Other", "Example"));
+  keys[1].type = kNtRegSz;
+  keys[1].bytes = sizeof keys[1].value;
+  for (size_t i = 0; i < 32767; i++)
+    keys[1].value[i] = 'x';
+  // Neither a full unterminated value nor a complete one that leaves no
+  // room for the new entry may cause an out-of-bounds scan or a write.
+  assert(!integration_plan(&opt, "C:\\Other", "Example"));
+  keys[1].value[32766] = 0;
   assert(!integration_plan(&opt, "C:\\Other", "Example"));
   assert(writes == 2);
   return 0;

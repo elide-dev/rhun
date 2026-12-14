@@ -15,8 +15,10 @@ def build_probe(root):
                                     text=True).strip()
     compiler = Path(cosmo) / "bin/cosmocc"
     probe = root / "landlock.exe"
+    obj = root / "landlock.o"
+    subprocess.run(["sh", "scripts/compile.sh", "landlock", obj], check=True)
     subprocess.run([compiler, "-Os", "-D_COSMO_SOURCE", "-Isrc", "tests/landlock.c",
-                    "-o", probe], check=True)
+                    obj, "src/runtime_abi.c", "src/os_abi.c", "-o", probe], check=True)
     return probe
 
 
