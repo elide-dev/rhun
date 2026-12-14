@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0](https://github.com/elide-dev/rhun/compare/release-please-0.5.0...release-please-0.6.0) (2026-12-14)
+
+
+### Features
+
+* support managed upgrades, verified components and custom terminal layouts ([#13](https://github.com/elide-dev/rhun/issues/13)) ([7aea2e5](https://github.com/elide-dev/rhun/commit/7aea2e521bec28ae4c63dcbccf1dd8375ebaee1a)), refs [#12](https://github.com/elide-dev/rhun/issues/12)
+
 ## 0.5 (2026-12-14)
 
 Rhun 0.5 builds the portable builder and both installer stages with [Cosmopolitan 5.1.0](https://github.com/jart/cosmopolitan/releases/tag/5.1.0). The same installer runs on Linux, macOS and Windows.
