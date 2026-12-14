@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.3 (2026-12-14)
+
+Rhun can now turn a signed portable installer into a native Mac command, a Finder app or a read-only disk image. [Verify the builder](https://github.com/elide-dev/rhun/blob/0.3/docs/releases.md#verify-a-download), then follow the [Mac packaging guide](https://github.com/elide-dev/rhun/blob/0.3/docs/macos.md).
+
+### For publishers
+
+- Use `--macos` with your public key and a portable installer sealed by this builder. Each Universal 2 slice verifies the embedded release, signature and any upstream proof before installation.
+- Package on a Mac with your Developer ID Application identity and a notarytool Keychain profile. Rhun signs with hardened runtime, submits to Apple and staples tickets to apps and disk images. The standalone CLI uses online ticket verification.
+- Use `--ad-hoc` for local tests. CI covers both Mac architectures using ad hoc signatures and simulated notarization responses. The release contains the signed Rhun builder. Publishers sign and notarize their own Mac deliverables.
+
+### For users
+
+The [Mac window](https://github.com/elide-dev/rhun/blob/0.3/docs/elide-macos.png) shows the source, digest and proposed changes before approval. PATH changes and optional reporting start unchecked. Use `--gui` from the native command to open the same window.
+
+The native installer supports Intel and Apple silicon on macOS 12 or later without developer tools or Rosetta. Your release needs a matching product download for each supported architecture. The portable installer and existing shell and PowerShell launchers remain available. The variant name `gui` is now reserved.
+
+[Implementation and CI checks](https://github.com/elide-dev/rhun/pull/4) · [Full comparison](https://github.com/elide-dev/rhun/compare/0.2...0.3)
+
 ## 0.2 (2026-12-13)
 
 Rhun can now download a signed Windows or macOS installer, verify its publisher and open the graphical setup program. [Verify the builder](https://github.com/elide-dev/rhun/blob/0.2/docs/releases.md) and follow the [native installer guide](https://github.com/elide-dev/rhun/blob/0.2/docs/guide.md#native-installers) to add a desktop variant to your release.
