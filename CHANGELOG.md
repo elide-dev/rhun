@@ -1,11 +1,16 @@
 # Changelog
 
-## [0.7.0](https://github.com/elide-dev/rhun/compare/release-please-0.6.0...release-please-0.7.0) (2026-12-14)
+## 0.7 (2026-12-14)
 
+**Rhun and the installers it builds now run on Apple silicon without Xcode Command Line Tools.** The builder, signed installers and unsigned installers carry a precompiled Cosmopolitan loader. It fits in the space previously used for the C source.
 
-### Features
+The portable installer includes HTTPS, CA roots, signature verification and archive extraction. Unix startup still needs [basic shell utilities and executable temporary storage](https://github.com/elide-dev/rhun/blob/0.7/docs/guide.md#running-the-portable-executable) when no system APE loader is installed. Windows runs the executable directly.
 
-* run the builder and installers without a compiler on Apple silicon ([#16](https://github.com/elide-dev/rhun/issues/16)) ([da2be82](https://github.com/elide-dev/rhun/commit/da2be825287098a1639430de8297a3be5b7abc92))
+CI checks static linkage for both CPU architectures in all three executables. The [five-host test matrix](https://github.com/elide-dev/rhun/blob/0.7/docs/quality.md#test-the-shipping-code) packages and installs an unsigned ZIP and a signed TXZ with a minimal PATH that excludes compilers, system APE loaders, curl, OpenSSL, tar, unzip and xz.
+
+[Download and verify the 0.7 builder](https://github.com/elide-dev/rhun/blob/0.7/docs/releases.md#verify-a-download), then rebuild your installer to include the loader. For signed releases, prepare and sign a fresh descriptor. Keep the matching builder to verify previously published installers.
+
+[Implementation and tests](https://github.com/elide-dev/rhun/pull/16) · [Full comparison](https://github.com/elide-dev/rhun/compare/0.6...0.7)
 
 ## 0.6 (2026-12-14)
 
