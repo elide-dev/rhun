@@ -40,7 +40,27 @@ def generate(seed):
     ]
     newline = rng.choice(["\n", "\r\n"])
     release = (newline.join(rows) + newline).encode()
-    return f"{seed} {len(release)} {len(data)}\n".encode() + release + data
+    # Flip one bit in a field that must agree with another part of the ZIP,
+    # or in a marker. Avoid timestamps and other unconstrained metadata.
+    entry = rng.choice(archive.infolist())
+    offset = rng.choice([
+        entry.header_offset + rng.choice([0, 1, 2, 3, 6, 7, 8, 9, 26, 27, 30]),
+        archive.start_dir + rng.choice([0, 1, 2, 3, 8, 9, 10, 11, 28, 29, 34, 35, 46]),
+        len(data) - rng.randint(1, 22),
+    ])
+    before, after = rng.choice([
+        (rows[0], f"Fixture {seed} {2**32 + rng.randrange(256)} {skin}"),
+        (f"contents {entries} ", f"contents {entries + 2**32} "),
+        (f" {total} ", f" {total + 2**64} "),
+        (" default ", " --bad\tflag "),
+        (" default ", " allow-native "),
+        (f" {sha} ", f" {sha}a "), ("https://", "https://@"),
+        ("https://", "https:///"), (skin, "\x1b[31m"),
+    ])
+    bad = release.replace(before.encode(), after.encode())
+    assert bad != release
+    header = f"{seed} {len(release)} {len(data)} {len(bad)} {offset}\n".encode()
+    return header + release + data + bad
 
 
 def main():
@@ -49,7 +69,7 @@ def main():
     if seed < 0 or runs < 1 or seed + runs > 2**32:
         sys.exit("Use a nonnegative seed and positive run count within 32 bits")
     print(f"Testing {runs} generated ZIP and descriptor pairs from seed {seed}", flush=True)
-    # Keep batches small, and reuse the same instrumented C process across cases.
+    # Keep batches small and reuse the instrumented process across cases.
     with tempfile.TemporaryDirectory(dir="build") as work:
         batch = Path(work) / "cases"
         for offset in range(0, runs, 512):
@@ -62,7 +82,7 @@ def main():
             if result.returncode or result.stderr or result.stdout.strip() != str(count).encode():
                 sys.stderr.buffer.write(result.stderr)
                 sys.exit(f"Replay batch with FUZZ_SEED={start} FUZZ_RUNS={count} mise run fuzz")
-    print("All generated inventories matched. Incorrect sizes and duplicate releases were rejected.")
+    print("Inventories matched. Bad sizes, damaged ZIPs and invalid releases were rejected.")
 
 
 if __name__ == "__main__":

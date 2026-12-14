@@ -1,11 +1,14 @@
 // Native test driver for code shared by the builder and signed stage.
+#include "guide.h"
 #include "seal.h"
 #include "skin.h"
 #include "work.h"
 #include <assert.h>
+#include <stddef.h>
 
 int jobs = 4;
-atomic_int interrupted;
+int rhun_interrupted(void);
+int rhun_interrupted(void) { return 0; }
 static Release release;
 static Byte input[1 << 20];
 
@@ -29,9 +32,13 @@ static size_t load(const char *path, void *dst, size_t capacity) {
 }
 
 static void render(void) {
-  Frame f = {.app = {.release = &release, .asset = release.assets, .jobs = jobs},
-             .term = {.height = 24, .interactive = true},
-             .done = 32, .total = 64, .elapsed = 1, .phase_time = 1};
+  Frame f = {
+      .app = {.release = &release, .asset = release.assets, .jobs = jobs},
+      .term = {.height = 24, .interactive = true},
+      .done = 32,
+      .total = 64,
+      .elapsed = 1,
+      .phase_time = 1};
   const char *skins[] = {"aurora", "ember", "tide"};
   int depths[] = {16, 256, 1 << 24};
   for (int i = 0; i < 3; i++) {
@@ -53,11 +60,13 @@ static void render(void) {
 // Reuse the same process across successful and rejected plans. Inspect only.
 static int generated(void) {
   unsigned count = 0, seed;
-  size_t length, bytes;
+  size_t length, bytes, malformed, offset;
   char text[SLOT], copy[SLOT];
-  while (scanf("%u %zu %zu", &seed, &length, &bytes) == 3) {
+  while (scanf("%u %zu %zu %zu %zu", &seed, &length, &bytes, &malformed,
+               &offset) == 5) {
     assert(getchar() == '\n' && length && length < sizeof text && bytes &&
-           bytes <= sizeof input);
+           bytes <= sizeof input && malformed && malformed < sizeof text &&
+           offset < bytes);
     assert(fread(text, 1, length, stdin) == length);
     assert(fread(input, 1, bytes, stdin) == bytes);
     text[length] = 0;
@@ -73,6 +82,9 @@ static int generated(void) {
     asset->expanded++;
     assert(!unpack(input, bytes, NULL, asset, false));
     asset->expanded--;
+    input[offset] ^= 1;
+    assert(!unpack(input, bytes, NULL, asset, false));
+    input[offset] ^= 1;
     assert(unpack(input, bytes, NULL, asset, false));
 
     char *row = strchr(copy, '\n');
@@ -82,8 +94,10 @@ static int generated(void) {
     assert(row_len < sizeof copy - length);
     memcpy(copy + length, row, row_len);
     copy[length + row_len] = 0;
-    memset(&release, 0, sizeof release);
     assert(!parse(copy, &release));
+    assert(fread(text, 1, malformed, stdin) == malformed);
+    text[malformed] = 0;
+    assert(!parse(text, &release));
     count++;
   }
   assert(feof(stdin));
@@ -91,7 +105,26 @@ static int generated(void) {
   return 0;
 }
 
+bool rhun_layout_matches(const size_t *, size_t);
 int main(int argc, char **argv) {
+  const size_t layout[] = {sizeof(Config),
+                           offsetof(Config, key),
+                           sizeof(Envelope),
+                           sizeof(Release),
+                           offsetof(Release, assets),
+                           sizeof(Asset),
+                           offsetof(Asset, size),
+                           offsetof(Asset, expanded),
+                           sizeof(Presentation),
+                           sizeof(Skin),
+                           sizeof(Terminal),
+                           sizeof(Frame),
+                           offsetof(Frame, elapsed),
+                           sizeof(Plan),
+                           offsetof(Plan, previous),
+                           offsetof(Plan, device),
+                           sizeof(Integration)};
+  assert(rhun_layout_matches(layout, sizeof layout / sizeof *layout));
   if (argc == 2 && !strcmp(argv[1], "generated"))
     return generated();
   // An empty ZIP serves as the stage. package() appends the real sealed

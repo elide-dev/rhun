@@ -44,9 +44,11 @@ if sys.argv[1:] == ["--inside"] and Path("/input/crash.exe").exists():
 else:
     cosmo = subprocess.check_output(["mise", "where", "github:jart/cosmopolitan"],text=True).strip()
     with TemporaryDirectory() as tmp:
+        obj = Path(tmp) / "crash.o"
+        subprocess.run(["sh", "scripts/compile.sh", "crash", obj], check=True)
         subprocess.run([Path(cosmo) / "bin/cosmocc", "-Os", "-D_COSMO_SOURCE", "-Isrc",
-                        "tests/crash.c", "src/report.c", "src/questions.c", "src/skin.c",
-                        "src/terminal.c", "src/integration.c", "-o", Path(tmp) / "crash.exe"],check=True)
+                        "tests/crash.c", obj, "src/runtime_abi.c", "src/ui_abi.c",
+                        "src/os_abi.c", "-o", Path(tmp) / "crash.exe"], check=True)
         subprocess.run(["docker", "run", "--rm", "--network", "none", "--read-only",
                         "--ulimit", "core=0", "--user", f"{os.getuid()}:{os.getgid()}",
                         "--cap-drop", "ALL", "--security-opt", "no-new-privileges",

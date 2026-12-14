@@ -73,6 +73,8 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/bad-range":
                 lo = hi = 0
             self.send_response(206)
+            if self.path == "/duplicate-range":
+                self.send_header("Content-Range", f"bytes 0-0/{len(data)}")
             self.send_header("Content-Range", f"bytes {lo}-{hi}/{len(data)}")
             data = data[lo:hi + 1]
         else:
@@ -221,6 +223,11 @@ class Transport(unittest.TestCase):
             self.assertEqual(len(proxy.requests), 3)
             self.assertEqual(["Range" in h for _, h in origin.requests], [True, True, False])
             self.assertTrue(all(version == "TLSv1.3" for version, _ in origin.requests))
+
+    def test_duplicate_range_does_not_hide_conflict(self):
+        with serve(self.root, payload=self.payload) as origin:
+            self.install(origin.url + "/duplicate-range")
+            self.assertEqual(["Range" in h for _, h in origin.requests], [True, True, False])
 
     def test_cancel_parallel_download(self):
         with TemporaryDirectory(dir=self.root) as tmp, \

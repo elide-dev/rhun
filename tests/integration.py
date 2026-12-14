@@ -115,6 +115,18 @@ class Profiles(unittest.TestCase):
         self.assertTrue((self.dest / "tool").exists())
         self.assert_no_profiles()
 
+    def test_unsafe_or_full_profile_is_not_modified(self):
+        fixture.Installer.package(self, "bin/example")
+        profile = self.home / ".profile"
+        for size, mode in [(8, 0o622), (1 << 20, 0o600), ((1 << 20) + 1, 0o600)]:
+            with self.subTest(size=size, mode=mode):
+                original = b"#" * size
+                profile.write_bytes(original)
+                profile.chmod(mode)
+                self.stage("--add-path", ok=False)
+                self.assertFalse(self.dest.exists())
+                self.assertEqual(profile.read_bytes(), original)
+
 
 class Registry(unittest.TestCase):
     def test_mock_windows(self):
@@ -125,8 +137,11 @@ class Registry(unittest.TestCase):
             cosmo = Path(root) / "bin/cosmocc"
         with TemporaryDirectory() as temp:
             exe = Path(temp) / "registry.exe"
-            subprocess.run([cosmo, "-Os", "-D_COSMO_SOURCE", "-Isrc",
-                            "tests/registry.c", "-o", exe], check=True)
+            obj = Path(temp) / "registry.o"
+            subprocess.run(["sh", "scripts/compile.sh", "registry", obj], check=True)
+            subprocess.run([cosmo, "-Os", "-D_COSMO_SOURCE", "-DRHUN_REGISTRY_TEST",
+                            "-Isrc", "tests/registry.c", obj, "src/runtime_abi.c",
+                            "src/os_abi.c", "-o", exe], check=True)
             fixture.run(exe)
 
 

@@ -1,4 +1,5 @@
 [tools]
+zig = "0.16.0"
 "github:elide-dev/elide" = "1.6.4"
 "github:jart/cosmopolitan" = { version = "5.0.0", asset_pattern = "cosmocc-5.0.0.zip", filter_bins = "cosmocc" }
 
@@ -6,7 +7,7 @@
 run = 'make COSMO="$(mise where github:jart/cosmopolitan)"'
 
 [tasks.test]
-depends = ["build"]
+depends = ["build", "test-zig"]
 run = """
 set -eu
 for suite in test signing native_descriptor cdn bootstrap provenance ui tern guide sandbox ephemeral integration transport telemetry; do
@@ -72,9 +73,14 @@ run = "sh scripts/sanitize.sh"
 description = "Check generated release and ZIP pairs under sanitizers"
 run = "sh scripts/sanitize.sh fuzz"
 
-[tasks.zig-check]
-description = "Compare Zig ReleaseSafe and C path validation inside a Cosmo executable"
-run = "mise exec zig@0.16.0 -- sh scripts/zig-check.sh"
+[tasks.test-zig]
+description = "Run the native Zig unit tests without building portable installers"
+alias = "zig-check"
+run = "zig test src/tests.zig"
+
+[tasks.coverage]
+description = "Measure native Zig unit-test source coverage and write LCOV"
+run = "sh scripts/coverage.sh"
 
 [tasks.bench]
 description = "Run nextest checks and measure process latency and peak RSS"

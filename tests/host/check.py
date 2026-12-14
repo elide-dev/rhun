@@ -1,4 +1,5 @@
 """Exercise the sanitized release verifier, renderer and parallel ZIP workers."""
+import base64
 import hashlib
 from io import BytesIO
 from pathlib import Path
@@ -45,8 +46,29 @@ def signed_roundtrip(root):
             run(changed, "inspect", key, error=error)
         run(image[:-1], "inspect", key, error="integrity")
         run(image + b"extra", "inspect", key, error="integrity")
+        # Truncated packets, malformed hashed regions and noncanonical MPIs
+        # must fail before any variable-width field is dereferenced.
+        broken = root / "broken"
+        signing_key_bytes = key.read_bytes()
+        for length in (1, 11, 16, int.from_bytes(signing_key_bytes[1:3], "big") + 2):
+            broken.write_bytes(signing_key_bytes[:length])
+            run(source, "package", broken, sig, error="OpenPGP")
+        packet = sig.read_bytes()
+        tail = 9 + int.from_bytes(packet[7:9], "big")
+        for offset, replacement in ((7, b"\xff\xff"), (9, b"\0"), (9, b"\xbf"),
+                                    (tail + 14, b"\0\0"), (tail + 14, b"\xff\xff")):
+            broken.write_bytes(packet[:offset] + replacement + packet[offset + len(replacement):])
+            run(source, "package", key, broken, error="OpenPGP")
         # Supply a fresh valid descriptor signature over a damaged upstream proof.
         modified = source.replace(b"@github-v1 ", b"@github-v1 other/", 1)
+        descriptor.write_bytes(header + modified)
+        run(modified, "package", key, sign(descriptor), error="provenance")
+        # A second spelling of the same pinned key is not canonical base64.
+        spki = source.split(b"@github-v1 ", 1)[1].split()[2]
+        assert spki.endswith(b"==")
+        alternate = spki[:-3] + bytes([spki[-3] + 1]) + b"=="
+        assert base64.b64decode(alternate) == base64.b64decode(spki)
+        modified = source.replace(spki, alternate, 1)
         descriptor.write_bytes(header + modified)
         run(modified, "package", key, sign(descriptor), error="provenance")
 

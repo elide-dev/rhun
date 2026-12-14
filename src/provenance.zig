@@ -1,0 +1,198 @@
+// The release author verifies upstream certificate identities, timestamps and
+// transparency. On every launch, verify the original publication and build
+// signatures offline using the leaf keys pinned by the signed descriptor.
+const std = @import("std");
+const a = @import("abi.zig");
+const mem = std.mem;
+const Bytes = []const u8;
+
+extern fn rhun_sha256_parts([*]const [*]const u8, [*]const usize, usize, [*]u8) bool;
+extern fn rhun_pk_sha256([*]const u8, usize, [*]const u8, usize, [*]const u8) bool;
+
+fn decode(text: Bytes, out: []u8) ?Bytes {
+    // The standard codec enforces padding, including zero residual bits.
+    const decoder = &std.base64.standard.Decoder;
+    const n = decoder.calcSizeForSlice(text) catch return null;
+    if (n == 0 or n > out.len) return null;
+    decoder.decode(out[0..n], text) catch return null;
+    return out[0..n];
+}
+
+fn signature(key: Bytes, sig: Bytes, digest: *const [32]u8) bool {
+    // SubjectPublicKeyInfo for an uncompressed P-256 point. The curve and
+    // encoding are part of the profile, never selected by the proof.
+    const prefix = "\x30\x59\x30\x13\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\x06" ++
+        "\x08\x2a\x86\x48\xce\x3d\x03\x01\x07\x03\x42\x00\x04";
+    var spki: [prefix.len + 64]u8 = undefined;
+    var der: [72]u8 = undefined;
+    const public = decode(key, &spki) orelse return false;
+    const signed = decode(sig, &der) orelse return false;
+    return public.len == spki.len and mem.startsWith(u8, public, prefix) and
+        rhun_pk_sha256(public.ptr, public.len, signed.ptr, signed.len, digest);
+}
+
+const names = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-";
+const hex = "0123456789abcdef";
+const digits = "0123456789";
+
+const Cursor = struct {
+    rest: Bytes,
+
+    fn take(self: *Cursor, bytes: Bytes) bool {
+        if (!mem.startsWith(u8, self.rest, bytes)) return false;
+        self.rest = self.rest[bytes.len..];
+        return true;
+    }
+
+    fn field(self: *Cursor, alphabet: Bytes) Bytes {
+        const n = mem.findNone(u8, self.rest, alphabet) orelse self.rest.len;
+        const result = self.rest[0..n];
+        self.rest = self.rest[n..];
+        return result;
+    }
+};
+
+// Match the entire compact, ordered GitHub v1 statement. Reject duplicate
+// names, escapes, unknown fields and alternate spellings. Extra published
+// subjects may exist, but every asset must match by filename and digest.
+fn statement(assets: []const a.Asset, bytes: Bytes, source: Bytes, commit: Bytes) bool {
+    var p = Cursor{ .rest = bytes };
+    if (!p.take("{\"_type\":\"https://in-toto.io/Statement/v1\",\"subject\":[")) return false;
+    var found: [@typeInfo(@FieldType(a.Release, "assets")).array.len]bool = @splat(false);
+    var previous: Bytes = "";
+    while (true) {
+        if (!p.take("{\"name\":\"")) return false;
+        const name = p.field(names);
+        if (name.len == 0 or name.len >= 256 or mem.order(u8, previous, name) != .lt or
+            !p.take("\",\"digest\":{\"sha256\":\"")) return false;
+        previous = name;
+        const sha = p.field(hex);
+        if (sha.len != 64 or !p.take("\"}}")) return false;
+        for (assets, 0..) |*asset, i| {
+            const url = mem.sliceTo(&asset.url, 0);
+            const slash = mem.findScalarLast(u8, url, '/') orelse return false;
+            if (!mem.eql(u8, url[slash + 1 ..], name)) continue;
+            if (!mem.eql(u8, mem.sliceTo(&asset.sha, 0), sha)) return false;
+            found[i] = true;
+        }
+        if (!p.take(",")) break;
+    }
+    for (found[0..assets.len]) |ok| if (!ok) return false;
+    return p.take("],\"predicateType\":\"https://slsa.dev/provenance/v1\"," ++
+        "\"predicate\":{\"buildDefinition\":{\"buildType\":" ++
+        "\"https://actions.github.io/buildtypes/workflow/v1\"," ++
+        "\"externalParameters\":{\"workflow\":{\"ref\":\"refs/heads/main\"," ++
+        "\"repository\":\"https://github.com/") and
+        p.take(source) and p.take("\",\"path\":\".github/workflows/") and
+        p.field(names).len != 0 and
+        p.take("\"}},\"internalParameters\":{\"github\":{\"event_name\":\"") and
+        p.field(names).len != 0 and p.take("\",\"repository_id\":\"") and
+        p.field(digits).len != 0 and p.take("\",\"repository_owner_id\":\"") and
+        p.field(digits).len != 0 and
+        p.take("\",\"runner_environment\":\"github-hosted\"}}," ++
+            "\"resolvedDependencies\":[{\"uri\":\"git+https://github.com/") and
+        p.take(source) and p.take("@refs/heads/main\",\"digest\":{\"gitCommit\":\"") and
+        p.take(commit) and
+        p.take("\"}}]},\"runDetails\":{\"builder\":{\"id\":\"https://github.com/") and
+        p.take(source) and p.take("/.github/workflows/") and p.field(names).len != 0 and
+        p.take("@refs/heads/main\"},\"metadata\":{\"invocationId\":\"https://github.com/") and
+        p.take(source) and p.take("/actions/runs/") and p.field(digits).len != 0 and
+        p.take("/attempts/") and p.field(digits).len != 0 and p.take("\"}}}}") and
+        p.rest.len == 0;
+}
+
+fn publication(assets: []const a.Asset, source: Bytes, commit: Bytes, key: Bytes, sig: Bytes, payload: Bytes) bool {
+    var buf: [a.SLOT]u8 = undefined;
+    const bytes = decode(payload, &buf) orelse return false;
+    // DSSE signs the original bytes and media type. No JSON reserialization
+    // or string terminator enters the digest.
+    const media_type = "application/vnd.in-toto+json";
+    var storage: [96]u8 = undefined;
+    const prefix = std.fmt.bufPrint(&storage, "DSSEv1 {d} {s} {d} ", .{
+        media_type.len, media_type, bytes.len,
+    }) catch return false;
+    const inputs = [_][*]const u8{ prefix.ptr, bytes.ptr };
+    const lengths = [_]usize{ prefix.len, bytes.len };
+    var digest: [32]u8 = undefined;
+    return rhun_sha256_parts(&inputs, &lengths, inputs.len, &digest) and
+        signature(key, sig, &digest) and statement(assets, bytes, source, commit);
+}
+
+// Pure Zig unit tests exercise the codecs without linking a native crypto
+// archive. The instrumented host tests exercise the exported verifier.
+comptime {
+    if (!@import("builtin").is_test) @export(&verify_provenance, .{ .name = "verify_provenance" });
+}
+
+fn verify_provenance(release: [*c]a.Release) callconv(.c) bool {
+    const r: *a.Release = release;
+    if (r.proof == null or r.count == 0 or r.count > r.assets.len) return false;
+    const proof = mem.span(r.proof);
+    if (proof.len >= a.SLOT) return false;
+    var fields = mem.splitScalar(u8, proof, ' ');
+    if (!mem.eql(u8, fields.next() orelse return false, "@github-v1")) return false;
+    const source = fields.next() orelse return false;
+    const commit = fields.next() orelse return false;
+    var repo = Cursor{ .rest = source };
+    if (source.len >= r.source.len or repo.field(names).len == 0 or !repo.take("/") or
+        repo.field(names).len == 0 or repo.rest.len != 0 or
+        commit.len != 40 or mem.findNone(u8, commit, hex) != null) return false;
+    const key = fields.next() orelse return false;
+    const sig = fields.next() orelse return false;
+    const payload = fields.next() orelse return false;
+    const assets = r.assets[0..r.count];
+    if (!publication(assets, source, commit, key, sig, payload)) return false;
+    for (assets) |*asset| {
+        var digest: [32]u8 = undefined;
+        _ = std.fmt.hexToBytes(&digest, asset.sha[0..64]) catch return false;
+        const build_key = fields.next() orelse return false;
+        const build_sig = fields.next() orelse return false;
+        if (!signature(build_key, build_sig, &digest)) return false;
+    }
+    if (fields.next() != null) return false;
+    @memcpy(r.source[0..source.len], source);
+    r.source[source.len] = 0;
+    @memcpy(r.commit[0..commit.len], commit);
+    r.commit[commit.len] = 0;
+    return true;
+}
+
+test "only canonical padded base64 is accepted" {
+    var buf: [3]u8 = undefined;
+    try std.testing.expectEqualStrings("x", decode("eA==", &buf).?);
+    try std.testing.expectEqualStrings("xx", decode("eHg=", &buf).?);
+    try std.testing.expectEqualStrings("xxx", decode("eHh4", &buf).?);
+    for ([_]Bytes{ "", "eA", "eB==", "eHh=", "====", "eA=\n", "eHh4eA==" }) |bad| {
+        try std.testing.expect(decode(bad, &buf) == null);
+    }
+}
+
+test "offline statement binds repository, commit and every subject in strict order" {
+    const repo = "owner/repo";
+    const commit = "a" ** 40;
+    const sha = "1" ** 64;
+    const first = "{\"name\":\"app.zip\",\"digest\":{\"sha256\":\"" ++ sha ++ "\"}}";
+    const second = "{\"name\":\"src.zip\",\"digest\":{\"sha256\":\"" ++ sha ++ "\"}}";
+    const start = "{\"_type\":\"https://in-toto.io/Statement/v1\",\"subject\":[";
+    const end =
+        \\],"predicateType":"https://slsa.dev/provenance/v1","predicate":{"buildDefinition":{"buildType":"https://actions.github.io/buildtypes/workflow/v1","externalParameters":{"workflow":{"ref":"refs/heads/main","repository":"https://github.com/owner/repo","path":".github/workflows/publish.yml"}},"internalParameters":{"github":{"event_name":"push","repository_id":"1","repository_owner_id":"2","runner_environment":"github-hosted"}},"resolvedDependencies":[{"uri":"git+https://github.com/owner/repo@refs/heads/main","digest":{"gitCommit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}]},"runDetails":{"builder":{"id":"https://github.com/owner/repo/.github/workflows/build.yml@refs/heads/main"},"metadata":{"invocationId":"https://github.com/owner/repo/actions/runs/123/attempts/1"}}}}
+    ;
+    const valid = start ++ first ++ "," ++ second ++ end;
+    var assets: [2]a.Asset = undefined;
+    @memset(mem.asBytes(&assets), 0);
+    @memcpy(assets[0].url[0.."https://example.org/app.zip".len], "https://example.org/app.zip");
+    @memcpy(assets[1].url[0.."https://example.org/src.zip".len], "https://example.org/src.zip");
+    for (&assets) |*asset| @memcpy(asset.sha[0..64], sha);
+    const expect = std.testing.expect;
+    try expect(statement(&assets, valid, repo, commit));
+    try expect(statement(assets[0..1], valid, repo, commit));
+    try expect(!statement(&assets, valid, "owner/other", commit));
+    try expect(!statement(&assets, valid, repo, "b" ** 40));
+    try expect(!statement(&assets, start ++ first ++ end, repo, commit));
+    try expect(!statement(&assets, start ++ second ++ "," ++ first ++ end, repo, commit));
+    try expect(!statement(&assets, start ++ first ++ "," ++ first ++ "," ++ second ++ end, repo, commit));
+    try expect(!statement(&assets, valid ++ "\x00", repo, commit));
+    for (0..valid.len) |n| try expect(!statement(&assets, valid[0..n], repo, commit));
+    assets[1].sha[0] = '2';
+    try expect(!statement(&assets, valid, repo, commit));
+}

@@ -80,7 +80,8 @@ class Guide(unittest.TestCase):
 
     def test_cancel_and_confirm(self):
         self.build()
-        for answers in (b"q\n", b"\ny\n\n", b"\n\nq\n", b"\n\n\x04"):
+        for answers in (b"q\n", b"\ny\n\n", b"\n\nq\n", b"\n\n\x04",
+                        b"\n\nyes\x00ignore\n", b"\n\nyes" + b" " * 32 + b"\n"):
             out = self.guided(answers)
             self.assertNotIn(b"Reading", out)
             self.assertFalse(self.dest.exists())
@@ -117,6 +118,21 @@ class Guide(unittest.TestCase):
         backups = list(self.root.glob(".Elide-backup-*/.Elide-1-default/bin/tool"))
         self.assertEqual(len(backups), 1)
         self.assertEqual(backups[0].read_text(), "abc")
+
+    def test_cleanup_requires_private_receipt(self):
+        self.build()
+        old = self.root / ".Elide-1-default"
+        old.mkdir()
+        receipt, marker = self.root / "receipt", old / ".install-receipt"
+        receipt.write_text(f"Receipt 1\nElide\n{old.name}\n")
+        for link in (marker.symlink_to, marker.hardlink_to):
+            with self.subTest(link=link.__name__):
+                link(receipt)
+                out = self.guided(b"\n\nn\n")
+                self.assertNotIn(b"Archive previous?", out)
+                self.assertIn(b"Leaving unmanaged directory", out)
+                self.assertTrue(old.is_dir())
+                marker.unlink()
 
     def test_manager(self):
         self.build()
@@ -158,6 +174,11 @@ class Guide(unittest.TestCase):
         self.assertEqual(result["destination"], str(prefix))
         self.assertNotIn("secret.example", str(result))
         self.assertEqual(result["inventory"], dict(entries=2, expanded_bytes=8, roots=["bin", "LICENSE"]))
+        # A quoted, non-ASCII local path can span multiple JSON output buffers.
+        archive = 'archive"\\' + "é" * 2048
+        result = json.loads(output("--plan", "--json", "--archive", archive))
+        self.assertEqual(result["archive"], archive)
+        self.assertEqual(result["transport"], "Offline archive")
         self.assertIn(b"--default", output("--list"))
         self.assertEqual(output("--list-files", *self.local), b"file\t3\tbin/tool\nfile\t5\tLICENSE\n")
         self.assertEqual(output("--verify-only", *self.local), b"")

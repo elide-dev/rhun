@@ -15,6 +15,6 @@ typedef struct {
 } MacPayload;
 _Static_assert(offsetof(MacPayload, image) == 656, "unexpected payload layout");
 
-void macos_inspect(Release *);
-bool macos_bundle(void);
+const MacPayload *macos_payload(size_t *);
+bool macos_path(char *, uint32_t);
 int macos_gui(const Release *);

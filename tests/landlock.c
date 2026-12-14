@@ -1,6 +1,13 @@
 // Run in a private, writable test directory. Exercise Landlock alone as well
 // as the production combination, so seccomp cannot mask a missing ruleset.
-#include "sandbox.c"
+#include "sandbox.h"
+#include <cosmo.h>
+#include <errno.h>
+#include <libc/calls/landlock.h>
+#include <sys/prctl.h>
+#include <unistd.h>
+
+int restrict_plan(int);
 #include <arpa/inet.h>
 #include <assert.h>
 #include <fcntl.h>

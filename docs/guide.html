@@ -32,7 +32,7 @@ article{min-width:0}p{max-width:84ch;margin:12px 0}h1+p{font-size:21px;line-heig
 mise install
 mise run build
 </code></pre>
-<p>The source build needs Python 3.11+, mise, make, curl, tar with xz and bzip2 support, and shasum. It downloads Cosmocc 5.0.0 and the pinned Elide development CLI. The <a href="../scripts/deps.sh">bootstrap script</a> verifies the Mbed TLS, curl and CA bundle downloads before building. Once you have <code>build/rhun.exe</code>, you can package new releases without recompiling C.</p>
+<p>The source build needs Python 3.11+, mise, make, curl, tar with xz and bzip2 support, and shasum. Mise installs Zig 0.16.0, Cosmocc 5.0.0 and the pinned Elide development CLI. The <a href="../scripts/deps.sh">bootstrap script</a> verifies the Mbed TLS, curl and CA bundle downloads before building. Once you have <code>build/rhun.exe</code>, you can package new releases without recompiling Rhun.</p>
 <p>On macOS the source build also uses the Apple SDK to compile a Universal 2 template. Release builders include it. See <a href="../docs/macos.md#build-from-source">Mac packaging</a> for portable-only builds.</p>
 <h3>Build your first installer</h3>
 <p>Run this from the repository root with Python 3.11 or newer. The command creates a fresh working directory and prints its location.</p>
@@ -316,7 +316,7 @@ sh build/elide-install.exe --preview --plain
 </tr>
 </tbody>
 </table></div>
-<p>Plain output takes priority over styling. Redirecting stdout or stderr, running under a recognized <a href="../src/terminal.c">agent or CI environment</a>, or using a dumb terminal suppresses animation, emoji, ANSI escapes and terminal queries. A plain preview finishes immediately. Set <code>RHUN_AGENT=1</code> in an automated runner that allocates a PTY without identifying itself.</p>
+<p>Plain output takes priority over styling. Redirecting stdout or stderr, running under a recognized <a href="../src/terminal.zig">agent or CI environment</a>, or using a dumb terminal suppresses animation, emoji, ANSI escapes and terminal queries. A plain preview finishes immediately. Set <code>RHUN_AGENT=1</code> in an automated runner that allocates a PTY without identifying itself.</p>
 <h3>Tern surfaces</h3>
 <p><img src="../docs/tern.png" alt="Elide preview rendered by Tern with a native spinner and gradient progress bar"></p>
 <p>When Tern identifies itself, Rhun attempts a short <a href="https://docs.stencil.so/tern/protocol/handshake.html">Tern Surface Protocol v1 handshake</a> on a shared interactive terminal. A compatible host draws the progress bar, spinner and <a href="../docs/tern-help.png">grouped help page</a> natively. Help uses the same theme in 24-bit, 256-color and 16-color terminals, then falls back to plain text. Guided questions use ordinary terminal line input. If the handshake fails, the ordinary terminal renderer takes over. Rhun skips the probe inside known multiplexers. Set <code>TERN_TSP=0</code> to opt out or <code>TERN_TSP=1</code> to request a probe when a compatible host does not identify itself. Plain mode always skips it.</p>
@@ -573,7 +573,7 @@ Installed Elide 1.7.0-rc.1+6468be8
 </table></div>
 <p><strong>Selection.</strong> Rhun checks the host OS, architecture and usable AVX2 support. An eligible AVX2 row wins over the baseline for the chosen variant. If both formats are available, Rhun samples up to 1 MiB to estimate transfer and decode time. Local archives, guided installation, previews and <code>--plan</code> assume 100 Mbps unless overridden, so their selection can differ from a live run.</p>
 <p><strong>Transfer and extraction.</strong> Large downloads use HTTPS byte ranges. A failed range batch retries as one GET. Rhun verifies the full SHA-256 before extracting, inflates independent ZIP entries concurrently, checks CRCs, creates relative links last and renames the staged tree into place. A single Deflate stream uses one worker. Reserve space for the archive and expanded tree. On macOS and Linux, Ctrl-C during transfer, verification or extraction stops the workers and removes staging files. A forced kill, crash or power loss can leave temporary files behind.</p>
-<p><strong>Archive limits.</strong> Use classic ZIP below 4 GiB, at most 30,000 entries and at most 8 GiB expanded. Use simple ASCII paths without traversal components or Windows device names. Archive comments, Windows symlinks, ZIP64, xz and zstd are unsupported. See <a href="../src/unpack.c">the extractor</a> for the exact path and link checks.</p>
+<p><strong>Archive limits.</strong> Use classic ZIP below 4 GiB, at most 30,000 entries and at most 8 GiB expanded. Use simple ASCII paths without traversal components or Windows device names. Archive comments, Windows symlinks, ZIP64, xz and zstd are unsupported. See <a href="../src/unpack.zig">the extractor</a> for the exact path and link checks.</p>
 </article></div>
 <script>
 const update=()=>{let links=[...document.querySelectorAll('nav a')];let index=links.filter(el=>document.querySelector(el.hash).getBoundingClientRect().top<110).length;links.forEach((a,i)=>a.classList.toggle('current',i===index-1))};window.addEventListener('scroll',update);update();
