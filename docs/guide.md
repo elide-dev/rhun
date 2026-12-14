@@ -10,6 +10,12 @@ HTTPS, ZIP and compressed tar extraction and signature checks are built in. A ZI
 
 The launchers clean up their temporary executable on exit. A copy you download yourself stays where you saved it. Neither route creates a Rhun directory, a loader cache or a settings file in your home directory.
 
+## Running the portable executable
+
+On Windows, run the `.exe` directly. On Linux and macOS, give the file execute permission and run it with `sh`. If the system has no `ape` loader, the shell extracts the bundled loader into a private directory under `$TMPDIR` (default `/tmp`) and removes it on exit. That directory must allow execution. The shell uses `mktemp`, `uname`, `mkdir`, `dd`, `gzip`, `chmod`, `mv` and `rm`. Apple silicon uses a precompiled loader, so users can run the builder and installers without Xcode Command Line Tools.
+
+The portable installer embeds its CA bundle and links curl and Mbed TLS statically. It handles archives internally using Cosmopolitan's zlib and XZ Embedded. For offline installation, supply the matching local archive with `--archive`. The optional shell bootstrap still uses host tools to download the executable, and native package handoff uses the platform installer.
+
 ![Signed Elide installer with a violet, blue and mint progress bar on macOS arm64](elide-install.png)
 
 *Captured from a real Elide install on macOS arm64 using a disposable test key.* [Replay the three skins and compare color modes](skins.html) by opening the gallery locally.
@@ -275,7 +281,7 @@ question confirm Install Elide with these settings?
 
 The user starts it with `sh ./elide-install.exe --interactive`. Omitting the flag skips installation questions. A separately configured failure report can still ask for consent in a supported terminal. Omitting `interactive on` disables the feature even if the questions are present. A guided build must include a final `confirm` question. Each question has a fixed purpose and a printable ASCII label of at most 127 characters. Descriptors cannot supply executable commands.
 
-Guided setup requires a shared, foreground terminal with line input, color support and at least 40 columns by 8 rows. Redirects, recognized agents and CI, plain mode and unsupported terminals make an explicit interactive request fail before any payload transfer or changes. The installer shows its plan and requires a final **yes**. Press Enter at confirmation, type `q` or send EOF to leave without installing. When a system APE loader is unavailable, the executable uses a private temporary loader and cleans it up on exit. On Apple Silicon the bundled loader requires the Xcode command line tools.
+Guided setup requires a shared, foreground terminal with line input, color support and at least 40 columns by 8 rows. Redirects, recognized agents and CI, plain mode and unsupported terminals make an explicit interactive request fail before any payload transfer or changes. The installer shows its plan and requires a final **yes**. Press Enter at confirmation, type `q` or send EOF to leave without installing.
 
 | Question | Behavior |
 | --- | --- |

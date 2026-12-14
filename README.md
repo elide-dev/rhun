@@ -6,6 +6,8 @@
 
 Give the **builder** a text file describing your packages. It produces a single executable with your product’s name and branding. The **installer** checks the host, downloads and verifies the matching archives, and installs or updates your software. Nobody needs to install Rhun.
 
+The portable builder and installers run without a compiler, including on Apple silicon. HTTPS, certificate roots, signature verification and ZIP, TAR, gzip and XZ extraction are built in. On Unix, the [APE launcher](docs/guide.md#running-the-portable-executable) uses basic shell utilities. Windows runs the executable directly.
+
 [Try it](#try-it) · [Terminal design](#customize-the-terminal) · [Adoption guide](docs/guide.md) · [Signing](docs/guide.md#sign-a-release) · [Mac packaging](docs/macos.md) · [CLI reference](docs/guide.md#reference) · [Development](#working-on-rhun)
 
 ![Elide’s terminal installer on Apple silicon showing the verified attestation and download progress](docs/elide-install.png)

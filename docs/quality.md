@@ -30,6 +30,8 @@ The [coverage script](../scripts/coverage.sh) preserves Zig source locations in 
 
 The [release build](../Makefile) compiles the builder, both portable stages and the native macOS stage from Zig in ReleaseSafe mode. Zig emits C as an intermediate format. Cosmocc builds both portable architectures, and Apple Clang builds the two native Mac slices. The build keeps OS-specific layouts, compiler intrinsics, embedded resources and library bindings in C adapters. AppKit uses Objective-C. The publisher and end user need none of these compilers when using a released builder.
 
+Zig's C compiler cross-compiles the Apple silicon loader from the pinned Cosmopolitan source. Before signing, the build checks the source embedded by Cosmocc and replaces it with the compressed Mach-O in the same space. The build fails if the source differs or the loader no longer fits.
+
 The hand-written adapters compile with warnings treated as errors. Cosmopolitan’s mutex initializer needs an exception for implicit trailing fields. Generated C compiles separately with Zig’s matching headers. The [host harness](../tests/host/check.c) checks shared structure sizes and offsets before passing data across this boundary.
 
 [Install the build tools](guide.md#try-it-locally) and choose the checks that match your change.
@@ -37,6 +39,8 @@ The hand-written adapters compile with warnings treated as errors. Cosmopolitan�
 | Command | What it checks |
 | --- | --- |
 | `mise run test` | Native units, installer behavior, component overlays, upgrade rollback, signatures, local TLS proxies, terminal renderers and OS integration |
+| `python3 tests/static_link.py` | Both ELF slices in the finished builder and each portable installer stage have no interpreter or dynamic segment |
+| `python3 tests/ci.py build/rhun.exe build/elide-install.exe` | Packaging, unsigned ZIP and signed TXZ installs with a minimal PATH. Only the test harness needs GnuPG to sign the fixture. |
 | `mise run sanitize` | OpenPGP round trips, upstream proofs, terminal rendering, concurrent ZIP extraction and compressed tar streams |
 | `mise run fuzz` | Reproducible valid and malformed descriptor and ZIP pairs under sanitizers |
 | `mise run bench` | Correctness with nextest followed by latency and peak resident memory |

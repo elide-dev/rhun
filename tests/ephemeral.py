@@ -3,13 +3,13 @@ import errno
 import hashlib
 import os
 from pathlib import Path
-import shutil
 import signal
 import subprocess
 from tempfile import TemporaryDirectory
 import time
 import zipfile
 
+from standalone import loader_path
 from test import OS, ARCH, BUILDER
 
 
@@ -53,12 +53,9 @@ def interrupt(app, raw, tools, sig, *options):
                 proc.wait()
 
 
-with TemporaryDirectory() as tmp, TemporaryDirectory() as tools:
+with TemporaryDirectory() as tmp, TemporaryDirectory() as bin_root:
     home = Path(tmp)
-    # Exercise the embedded loader even on a host with /usr/bin/ape.
-    for name in ("sh", "mktemp", "uname", "mkdir", "dd", "gzip", "mv", "chmod", "cc", "rm"):
-        if path := shutil.which(name, path="/usr/bin:/bin"):
-            (Path(tools) / name).symlink_to(path)
+    tools = loader_path(Path(bin_root))
     env = dict(PATH=tools, HOME=tmp, TMPDIR=tmp, NO_COLOR="1")
 
     def run(app, *args, ok=True):

@@ -164,6 +164,8 @@ jobs:
           printf '%s  build/macos-stage.z\n' "$TEMPLATE_DIGEST" | sha256sum --check --strict
           test "$(uname -sm)" = 'Linux x86_64'
           mise run build
+      - name: Verify static linkage of both CPUs in the builder and installer stages
+        run: python3 tests/static_link.py
       - name: Record the exact build under test
         id: manifest
         working-directory: build
@@ -221,7 +223,7 @@ jobs:
         with:
           name: ${{ needs.build.outputs.artifact }}
           path: build
-      - name: Verify and exercise the Linux-built binaries
+      - name: Verify the Linux-built binaries and install ZIP and signed TXZ with a minimal PATH
         id: binaries
         env:
           EXPECTED_TARGET: ${{ matrix.target }}
