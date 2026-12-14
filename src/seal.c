@@ -151,6 +151,7 @@ void inspect(const Byte *image, size_t len, const Config *cfg, Release *r) {
   // mislead external readers. Require the one canonical encoding.
   size_t actual;
   Byte *canonical = package(image, cfg, &e, &actual);
-  check(actual == len && !memcmp(canonical, image, len));
+  bool matches = actual == len && !memcmp(canonical, image, len);
   free(canonical);
+  check(matches);
 }

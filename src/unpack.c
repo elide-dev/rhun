@@ -143,8 +143,8 @@ static bool link_entry(Entry *e, const char *root, bool create) {
   return !strchr(target, '/') && errno == ENOENT;
 }
 
-bool unpack(unsigned char *z, size_t len, const char *root, const Asset *asset,
-            bool list) {
+static bool unpack_archive(unsigned char *z, size_t len, const char *root,
+                           const Asset *asset, bool list) {
   bool inspect_only = !root;
   if (inspect_only)
     root = "";
@@ -157,7 +157,10 @@ bool unpack(unsigned char *z, size_t len, const char *root, const Asset *asset,
     return false;
   count = ZIP_CDIR_RECORDS(end);
   size_t off = ZIP_CDIR_OFFSET(end);
-  if (!count || count > 30000 || off + ZIP_CDIR_SIZE(end) != len - 22 ||
+  // Every file needs a central header and at least one byte of name. Bound
+  // the entry allocation by the actual directory before trusting its count.
+  if (!count || count > 30000 || count > ZIP_CDIR_SIZE(end) / 47 ||
+      off + ZIP_CDIR_SIZE(end) != len - 22 ||
       count != ZIP_CDIR_RECORDSONDISK(end))
     return false;
   if (asset->entries && count != asset->entries)
@@ -240,7 +243,6 @@ bool unpack(unsigned char *z, size_t len, const char *root, const Asset *asset,
                                   : "file",
                e->size, e->path + 1);
       }
-    free(entries);
     return true;
   }
   for (unsigned i = 0; i < count; i++) {
@@ -271,4 +273,17 @@ bool unpack(unsigned char *z, size_t len, const char *root, const Asset *asset,
       if (S_ISLNK(entries[i].mode) && !link_entry(&entries[i], root, pass))
         return false;
   return true;
+}
+
+bool unpack(unsigned char *z, size_t len, const char *root, const Asset *asset,
+            bool list) {
+  // Workers share one table. parallel() joins them before returning, even
+  // when thread creation or extraction fails.
+  cursor = 0;
+  completed = 0;
+  failed = false;
+  bool ok = unpack_archive(z, len, root, asset, list);
+  free(entries);
+  entries = NULL;
+  return ok;
 }
