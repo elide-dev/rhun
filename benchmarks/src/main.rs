@@ -11,6 +11,7 @@ use std::time::Instant;
 use tempfile::tempdir;
 
 const CASES: [&str; 6] = ["build", "help", "plan", "verify", "install-1", "install-4"];
+const FULL_CASES: [&str; 2] = ["build-23", "help-23"];
 const ROUNDS: usize = 7;
 
 fn repo() -> &'static Path {
@@ -45,25 +46,32 @@ fn prepare(fixture: &Path) -> io::Result<()> {
     if !status.success() {
         return Err(Error::other("cannot prepare benchmark inputs"));
     }
-    let status = shell(&binary("rhun.exe"), fixture)
-        .args(["release.rhun", "install.exe"])
-        .stdout(Stdio::null())
-        .status()?;
-    if !status.success() {
-        return Err(Error::other("cannot prepare installer fixture"));
+    for (source, output) in [
+        ("release.rhun", "install.exe"),
+        ("elide-5.rhun", "elide-5.exe"),
+    ] {
+        let status = shell(&binary("rhun.exe"), fixture)
+            .args([source, output])
+            .stdout(Stdio::null())
+            .status()?;
+        if !status.success() {
+            return Err(Error::other(format!("cannot prepare {output}")));
+        }
     }
     Ok(())
 }
 
 fn command(case: &str, fixture: &Path, work: &Path) -> io::Result<Command> {
     let mut cmd = match case {
-        "build" => shell(&binary("rhun.exe"), work),
-        "help" => shell(&binary("elide-install.exe"), work),
+        "build" | "build-23" => shell(&binary("rhun.exe"), work),
+        "help" => shell(&fixture.join("elide-5.exe"), work),
+        "help-23" => shell(&binary("elide-install.exe"), work),
         _ => shell(&fixture.join("install.exe"), work),
     };
     match case {
-        "build" => cmd.arg(fixture.join("elide.rhun")).arg("output.exe"),
-        "help" => cmd.arg("--help"),
+        "build" => cmd.arg(fixture.join("elide-5.rhun")).arg("output.exe"),
+        "build-23" => cmd.arg(fixture.join("elide-23.rhun")).arg("output.exe"),
+        "help" | "help-23" => cmd.arg("--help"),
         "plan" => cmd.args(["--plan", "--json", "--prefix", "product"]),
         "verify" | "install-1" | "install-4" => {
             cmd.arg("--archive").arg(fixture.join("payload.zip"));
@@ -124,7 +132,11 @@ fn measure() -> io::Result<()> {
     let fixture = tempdir()?;
     prepare(fixture.path())?;
     let mut results = Vec::new();
-    for case in CASES {
+    let full = fixture.path().join("elide-23.rhun").try_exists()?;
+    for case in CASES
+        .into_iter()
+        .chain(full.then_some(FULL_CASES).into_iter().flatten())
+    {
         sample(case, fixture.path())?; // One untimed warm-up.
         let mut latency = Vec::new();
         let mut rss = Vec::new();
@@ -159,7 +171,19 @@ fn main() -> io::Result<()> {
             prepare(work.path())?;
             fs::copy(env::current_exe()?, work.path().join("rhun-bench"))?;
             fs::create_dir_all(&prepared)?;
-            for name in ["elide.rhun", "payload.zip", "install.exe", "rhun-bench"] {
+            // CodSpeed runs all eight cases on the current pair. Refuse
+            // incomplete inputs before replacing any prepared files.
+            if !work.path().join("elide-23.rhun").try_exists()? {
+                return Err(Error::other("CodSpeed requires the 23-archive installer"));
+            }
+            for name in [
+                "elide-5.rhun",
+                "elide-5.exe",
+                "elide-23.rhun",
+                "payload.zip",
+                "install.exe",
+                "rhun-bench",
+            ] {
                 fs::rename(work.path().join(name), prepared.join(name))?;
             }
             Ok(())

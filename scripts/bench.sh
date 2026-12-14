@@ -29,7 +29,9 @@ print("| Command | Median latency | Peak RSS |" + (" Base latency | Change |" if
 print("| --- | ---: | ---: |" + (" ---: | ---: |" if base else ""))
 for case in report["results"]:
     comparison = ""
-    if base:
+    if base and case["case"] in ("build-23", "help-23") and case["case"] not in base:
+        comparison = " N/A | N/A |"
+    elif base:
         before = base[case["case"]]
         comparison = f" {before / 1e6:.2f} ms | {case['median_ns'] / before - 1:+.1%} |"
     print(f"| {case['case']} | {case['median_ns'] / 1e6:.2f} ms "

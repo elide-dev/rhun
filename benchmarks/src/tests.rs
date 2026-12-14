@@ -10,15 +10,37 @@ fn checked(case: &str, fixture: &Path, work: &Path) -> Output {
 
 #[test]
 fn builds_identical_elide_installer_and_reads_help() {
-    let work = tempdir().unwrap();
-    prepare(work.path()).unwrap();
-    checked("build", work.path(), work.path());
-    let output = fs::read(work.path().join("output.exe")).unwrap();
-    let expected = fs::read(binary("elide-install.exe")).unwrap();
-    assert!(output == expected, "rebuilt installer bytes differ");
-    let help = checked("help", work.path(), work.path());
-    let help = String::from_utf8(help.stdout).unwrap();
-    assert!(help.contains("Elide") && help.contains("--verify-only"));
+    let fixture = tempdir().unwrap();
+    prepare(fixture.path()).unwrap();
+    let legacy = fixture.path().join("elide-5.exe");
+    let full = fixture.path().join("elide-23.rhun").try_exists().unwrap();
+    let mut workloads = vec![("build", "help", &legacy, 5)];
+    let paired = binary("elide-install.exe");
+    if full {
+        workloads.push(("build-23", "help-23", &paired, 23));
+    } else {
+        assert!(fs::read(&legacy).unwrap() == fs::read(&paired).unwrap());
+    }
+    for (build, help, installer, count) in workloads {
+        let work = tempdir().unwrap();
+        checked(build, fixture.path(), work.path());
+        let output = fs::read(work.path().join("output.exe")).unwrap();
+        let expected = fs::read(installer).unwrap();
+        assert!(output == expected, "{build} installer bytes differ");
+        let list = shell(installer, work.path())
+            .arg("--list")
+            .output()
+            .unwrap();
+        assert!(list.status.success());
+        assert!(
+            String::from_utf8(list.stdout)
+                .unwrap()
+                .contains(&format!("| {count} distributions"))
+        );
+        let help = checked(help, fixture.path(), work.path());
+        let help = String::from_utf8(help.stdout).unwrap();
+        assert!(help.contains("Elide") && help.contains("--verify-only"));
+    }
 }
 
 #[test]
@@ -75,11 +97,13 @@ fn local_and_codspeed_cases_match() {
         line.trim_start()
             .strip_prefix("exec: ./build/benchmarks/rhun-bench once ")
     });
-    assert!(codspeed.eq(CASES));
+    assert!(codspeed.eq(CASES.into_iter().chain(FULL_CASES)));
 }
 
 #[test]
 fn records_fresh_child_measurements() {
-    let (ns, bytes) = sample("help", repo()).unwrap();
+    let fixture = tempdir().unwrap();
+    prepare(fixture.path()).unwrap();
+    let (ns, bytes) = sample("help", fixture.path()).unwrap();
     assert!(ns > 0 && bytes > 0);
 }

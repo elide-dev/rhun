@@ -61,6 +61,15 @@ FUZZ_SEED=12001 FUZZ_RUNS=1 mise run fuzz
 
 Use Rust 1.89 or later and Cargo. Mise supplies nextest on demand. The [Rust harness](../benchmarks/src/main.rs) launches the real builder and installer through `/bin/sh` in private workspaces. It exercises building and inspecting Elide, an offline JSON plan, ZIP verification and installs with one and four workers. The local ZIP expands to 128 files totaling 8 MiB. There is no network download or modification to the user’s profile.
 
+The Elide cases measure two releases of the installer for the same Elide version. Compare results within each row so the number of provenance signatures stays constant.
+
+| Cases | Input |
+| --- | --- |
+| `build`, `help` | The [five-archive descriptor](../benchmarks/elide-0.5.rhun) from [Rhun 0.5](https://github.com/elide-dev/rhun/blob/a0d1ceb1bea4a5d6c8ac427e366d9834be01a315/examples/elide.rhun). Setup checks the descriptor’s SHA-256 and builds a matching installer with each builder before timing help. |
+| `build-23`, `help-23` | The [23-archive example](../examples/elide.rhun) with compressed tar options and the Python component. Setup reads the descriptor from the tested installer. The help case launches that installer directly. |
+
+The correctness tests check each installer’s distribution count, help output and byte-for-byte reproducibility. The Rhun 0.5 baseline supports the six original cases. For that exact descriptor the summary shows `N/A` for the two new comparisons. CodSpeed requires all eight workloads from the current build.
+
 Each case gets a warm-up and seven measured runs. The table reports median process latency and the maximum per-run resident high-water mark from `wait4`. It includes process startup and the ephemeral loader. It excludes Cargo, fixture generation and cleanup. Peak RSS records the largest individual process footprint. Concurrent processes can consume more in total. See `build/benchmarks.json` for every sample.
 
 CI records the table in the job summary and retains the JSON as a workflow artifact for 30 days. The [CodSpeed configuration](../benchmarks/codspeed.yml) runs the same workloads under the [wall-time](https://codspeed.io/docs/instruments/walltime) and [memory](https://codspeed.io/docs/instruments/memory) instruments. Its measurements include the Rust command wrapper and workspace cleanup. Use the JSON for direct process RSS, since allocator tracing can miss allocations made by Cosmopolitan. Compare repeated runs on the same hardware. Shared runners introduce timing noise, so an individual time delta does not fail a release.
