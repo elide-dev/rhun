@@ -1,21 +1,24 @@
-COSMO := $(shell mise where github:jart/cosmopolitan)
+# The TLS fixture invokes this Makefile from a separate working directory.
+PROJECT := $(dir $(firstword $(MAKEFILE_LIST)))
+TOOLCHAIN := $(addprefix $(PROJECT),mise.toml mise.lock)
+COSMO := $(shell cd "$(PROJECT)" && mise where github:jart/cosmopolitan)
 .DELETE_ON_ERROR:
 export PATH := $(COSMO)/bin:$(PATH)
 CURL = build/curl-8.24.0
 TLS = build/tls
 # Both stage variants and the builder must stay warning-clean on both CPUs.
 WARN = -Wall -Wextra -Werror -Wformat=2 -Wshadow -Wstrict-prototypes -Wmissing-prototypes -Wvla -Wundef -Wcast-qual
-# Cosmopolitan 5.0.0's PTHREAD_MUTEX_INITIALIZER omits the trailing fields.
+# Cosmopolitan's PTHREAD_MUTEX_INITIALIZER omits the trailing fields.
 FLAGS = $(WARN) -Wno-missing-field-initializers -Os -D_COSMO_SOURCE -I$(CURL)/include -I$(TLS)/include
 LIBS = $(CURL)/lib/.libs/libcurl.a $(TLS)/library/libmbedtls.a $(TLS)/library/libmbedx509.a $(TLS)/library/libmbedcrypto.a
 
 all: build/elide-install.exe
 
-build/deps: scripts/deps.sh scripts/configure.sh scripts/sources.sh
+build/deps: scripts/deps.sh scripts/configure.sh scripts/sources.sh $(TOOLCHAIN)
 	sh scripts/deps.sh
 	touch $@
 
-ZIG = $(wildcard src/*.zig) src/zig-include/stdarg.h scripts/compile.sh scripts/emit.sh $(firstword $(MAKEFILE_LIST))
+ZIG = $(wildcard src/*.zig) src/zig-include/stdarg.h scripts/compile.sh scripts/emit.sh $(firstword $(MAKEFILE_LIST)) $(TOOLCHAIN)
 HEADERS = $(wildcard src/*.h)
 ABI = src/runtime_abi.c src/os_abi.c src/crypto_abi.c
 STAGE = $(ABI) src/stage_abi.c src/archive_abi.c src/ui_abi.c src/curl_abi.c

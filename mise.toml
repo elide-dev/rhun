@@ -3,7 +3,31 @@ zig = "0.16.0"
 # Elide 1.6.4 has no Intel Mac CLI. Without a platform filter, refreshing
 # Zig's five-platform lock can select the editor plugin on that host.
 "github:elide-dev/elide" = { version = "1.6.4", os = ["linux", "macos/arm64", "windows/x64"] }
-"github:jart/cosmopolitan" = { version = "5.0.0", asset_pattern = "cosmocc-5.0.0.zip", filter_bins = "cosmocc" }
+
+[tools."github:jart/cosmopolitan"]
+version = "5.1.0"
+asset_pattern = "cosmocc-5.1.0.zip"
+filter_bins = "cosmocc"
+
+# The upstream 5.1.0 ZIP stores these compiler helpers with mode 0644.
+[tools."github:jart/cosmopolitan".postinstall]
+when = "always"
+run = '''
+{% if os() != "windows" %}
+set -eu
+cd "${MISE_TOOL_INSTALL_PATH:?}"
+for tool in bin/mktemper bin/tlscc bin/*-linux-cosmo-gcc bin/*-linux-cosmo-ar bin/*-linux-cosmo-ranlib \
+            libexec/gcc/*/*/as libexec/gcc/*/*/cc1 libexec/gcc/*/*/collect2 libexec/gcc/*/*/ld
+do
+  test -x "$tool" || chmod u+x "$tool"
+done
+# cosmocc passes -fuse-ld=bfd, but the archive only includes ld.
+for linker in libexec/gcc/*/*/ld
+do
+  test -e "$linker.bfd" || ln -s ld "$linker.bfd"
+done
+{% endif %}
+'''
 
 [tasks.build]
 run = 'make COSMO="$(mise where github:jart/cosmopolitan)"'

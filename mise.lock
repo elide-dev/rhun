@@ -32,42 +32,42 @@ url_api = "https://api.github.com/repos/elide-dev/elide/releases/assets/81041421
 provenance = "github-attestations"
 
 [[tools."github:jart/cosmopolitan"]]
-version = "5.0.0"
+version = "5.1.0"
 backend = "github:jart/cosmopolitan"
-specifiers = ["5.0.0"]
+specifiers = ["5.1.0"]
 
 [tools."github:jart/cosmopolitan".options]
-asset_pattern = "cosmocc-5.0.0.zip"
+asset_pattern = "cosmocc-5.1.0.zip"
 
 [tools."github:jart/cosmopolitan"."platforms.linux-arm64"]
-checksum = "sha256:a452a98100902479a8f36eda9c2b5f99556784127799609b01bb4cffc345efe0"
+checksum = "sha256:cae69b5f44f1252082c8a7800c7b525dc9770ce53be2759e05b24f9c88338f17"
 checksum_source = "mise-versions"
-url = "https://github.com/jart/cosmopolitan/releases/download/5.0.0/cosmocc-5.0.0.zip"
-url_api = "https://api.github.com/repos/jart/cosmopolitan/releases/assets/862763877"
+url = "https://github.com/jart/cosmopolitan/releases/download/5.1.0/cosmocc-5.1.0.zip"
+url_api = "https://api.github.com/repos/jart/cosmopolitan/releases/assets/877709509"
 
 [tools."github:jart/cosmopolitan"."platforms.linux-x64"]
-checksum = "sha256:a452a98100902479a8f36eda9c2b5f99556784127799609b01bb4cffc345efe0"
+checksum = "sha256:cae69b5f44f1252082c8a7800c7b525dc9770ce53be2759e05b24f9c88338f17"
 checksum_source = "mise-versions"
-url = "https://github.com/jart/cosmopolitan/releases/download/5.0.0/cosmocc-5.0.0.zip"
-url_api = "https://api.github.com/repos/jart/cosmopolitan/releases/assets/862763877"
+url = "https://github.com/jart/cosmopolitan/releases/download/5.1.0/cosmocc-5.1.0.zip"
+url_api = "https://api.github.com/repos/jart/cosmopolitan/releases/assets/877709509"
 
 [tools."github:jart/cosmopolitan"."platforms.macos-arm64"]
-checksum = "sha256:a452a98100902479a8f36eda9c2b5f99556784127799609b01bb4cffc345efe0"
+checksum = "sha256:cae69b5f44f1252082c8a7800c7b525dc9770ce53be2759e05b24f9c88338f17"
 checksum_source = "mise-versions"
-url = "https://github.com/jart/cosmopolitan/releases/download/5.0.0/cosmocc-5.0.0.zip"
-url_api = "https://api.github.com/repos/jart/cosmopolitan/releases/assets/862763877"
+url = "https://github.com/jart/cosmopolitan/releases/download/5.1.0/cosmocc-5.1.0.zip"
+url_api = "https://api.github.com/repos/jart/cosmopolitan/releases/assets/877709509"
 
 [tools."github:jart/cosmopolitan"."platforms.macos-x64"]
-checksum = "sha256:a452a98100902479a8f36eda9c2b5f99556784127799609b01bb4cffc345efe0"
+checksum = "sha256:cae69b5f44f1252082c8a7800c7b525dc9770ce53be2759e05b24f9c88338f17"
 checksum_source = "mise-versions"
-url = "https://github.com/jart/cosmopolitan/releases/download/5.0.0/cosmocc-5.0.0.zip"
-url_api = "https://api.github.com/repos/jart/cosmopolitan/releases/assets/862763877"
+url = "https://github.com/jart/cosmopolitan/releases/download/5.1.0/cosmocc-5.1.0.zip"
+url_api = "https://api.github.com/repos/jart/cosmopolitan/releases/assets/877709509"
 
 [tools."github:jart/cosmopolitan"."platforms.windows-x64"]
-checksum = "sha256:a452a98100902479a8f36eda9c2b5f99556784127799609b01bb4cffc345efe0"
+checksum = "sha256:cae69b5f44f1252082c8a7800c7b525dc9770ce53be2759e05b24f9c88338f17"
 checksum_source = "mise-versions"
-url = "https://github.com/jart/cosmopolitan/releases/download/5.0.0/cosmocc-5.0.0.zip"
-url_api = "https://api.github.com/repos/jart/cosmopolitan/releases/assets/862763877"
+url = "https://github.com/jart/cosmopolitan/releases/download/5.1.0/cosmocc-5.1.0.zip"
+url_api = "https://api.github.com/repos/jart/cosmopolitan/releases/assets/877709509"
 
 [[tools.zig]]
 version = "0.16.0"
