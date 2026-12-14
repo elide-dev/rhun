@@ -1,11 +1,27 @@
 # Changelog
 
-## [0.6.0](https://github.com/elide-dev/rhun/compare/release-please-0.5.0...release-please-0.6.0) (2026-12-14)
+## 0.6 (2026-12-14)
 
+Rhun 0.6 adds in-place upgrades, optional components and a simpler terminal display. The [Elide example](https://github.com/elide-dev/rhun/blob/0.6/examples/elide.rhun) covers five platform builds and 23 verified archives in one installer.
 
-### Features
+### For publishers
 
-* support managed upgrades, verified components and custom terminal layouts ([#13](https://github.com/elide-dev/rhun/issues/13)) ([7aea2e5](https://github.com/elide-dev/rhun/commit/7aea2e521bec28ae4c63dcbccf1dd8375ebaee1a)), refs [#12](https://github.com/elide-dev/rhun/issues/12)
+- Set a stable XDG destination, an environment override and a Unix launcher in the descriptor. A [manifest](https://github.com/elide-dev/rhun/blob/0.6/docs/upgrade.md) lets upgrades replace and prune owned files while keeping user files. In-place updates require hard links and publish one file at a time. Descriptors without a manifest still require a new directory.
+- Offer [TXZ or TGZ alongside ZIP](https://github.com/elide-dev/rhun/blob/0.6/docs/tar.md). The installer selects the smallest compatible compressed archive and can choose a static musl build when the host lacks a suitable glibc.
+- Ship [named components](https://github.com/elide-dev/rhun/blob/0.6/docs/guide.md#stable-destinations-and-components) such as `--with-python`. Rhun checks independent build signatures in parallel. The installer checks each archive against its own digest and combines them in private staging before publishing the installation.
+- Keep the built-in artwork or [supply a Zig renderer](https://github.com/elide-dev/rhun/blob/0.6/docs/guide.md#custom-terminal-renderers) for the animation, layout or both. The default view uses one progress bar and shows **Attestation verified** when the signed installer verifies upstream proof.
+
+### For users
+
+Use `--install-dir` to choose a destination and `--no-path` to skip launcher and profile changes. CI scripts can pass `-y`, `--yes` or `--noninteractive`. The shell bootstrap now supports stock macOS curl with a TLS 1.2 minimum and three retries. Archive downloads still require TLS 1.3.
+
+### Upgrading the builder
+
+[Download and verify Rhun 0.6](https://github.com/elide-dev/rhun/blob/0.6/docs/releases.md#verify-a-download). Prepare and sign a fresh descriptor when rebuilding a signed installer. Keep the matching builder for verifying earlier installers. Check variant names against the [new flags](https://github.com/elide-dev/rhun/blob/0.6/docs/guide.md#reference), including the reserved `with-` prefix.
+
+Source builds now pin the replacement [Cosmocc 5.1.0 archive](https://github.com/jart/cosmopolitan/releases/tag/5.1.0). If a previous 5.1.0 install is cached, use a fresh mise install of that tool to match CI.
+
+[Installer changes and tests](https://github.com/elide-dev/rhun/pull/13) · [Full comparison](https://github.com/elide-dev/rhun/compare/0.5...0.6)
 
 ## 0.5 (2026-12-14)
 
