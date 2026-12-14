@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/elide-dev/rhun/compare/release-please-0.2.0...release-please-0.3.0) (2026-12-14)
+
+
+### Features
+
+* build signable Universal 2 macOS installers ([#4](https://github.com/elide-dev/rhun/issues/4)) ([ddf5888](https://github.com/elide-dev/rhun/commit/ddf588818972cc075102316c1f10c9cb18b5bc45))
+
 ## 0.2 (2026-12-13)
 
 Rhun can now download a signed Windows or macOS installer, verify its publisher and open the graphical setup program. [Verify the builder](https://github.com/elide-dev/rhun/blob/0.2/docs/releases.md) and follow the [native installer guide](https://github.com/elide-dev/rhun/blob/0.2/docs/guide.md#native-installers) to add a desktop variant to your release.
