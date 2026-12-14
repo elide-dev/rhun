@@ -189,6 +189,8 @@ def main():
         raise SystemExit("This test requires macOS")
     with TemporaryDirectory() as work:
         test = Path(work, "gui-test")
+        skin = Path(work, "gui.o")
+        subprocess.run(["sh", "scripts/compile.sh", "gui", skin], check=True)
         subprocess.run(
             [
                 "/usr/bin/clang",
@@ -198,7 +200,8 @@ def main():
                 "-I.",
                 "-framework",
                 "AppKit",
-                "src/skin.c",
+                skin,
+                "src/runtime_abi.c",
                 "-x",
                 "objective-c",
                 "-",

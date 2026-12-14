@@ -94,7 +94,9 @@ class Tern(unittest.TestCase):
         self.assertFalse(session(help_page=True, RHUN_AGENT="1"))
 
     def test_negotiation(self):
-        for reply in (None, dict(HELLO, features=[])):
+        for reply in (None, dict(HELLO, features=[]), dict(HELLO, apc=1023),
+                      dict(HELLO, v=2), dict(HELLO, features=[["flow"]]),
+                      dict(unrelated=HELLO), dict(HELLO, kinds=["col", "row", "text"])):
             with self.subTest(reply=reply):
                 self.assertEqual([v for v, _ in session(reply, preview=False)], ["q"])
         self.assertFalse(session(TERN_TSP="0", preview=False))
