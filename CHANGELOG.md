@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.4 (2026-12-14)
+
+Rhun now builds the portable builder, both installer stages and the Universal 2 Mac installer from Zig 0.16.0 in ReleaseSafe mode. Cosmopolitan still supplies a single executable for Linux, macOS and Windows.
+
+### For publishers
+
+[Verify the builder](https://github.com/elide-dev/rhun/blob/0.4/docs/releases.md#verify-a-download) and use the same descriptor and commands as before. Zig is only needed when building Rhun from source. Keep the matching builder for each signed installer. When moving a release to 0.4, prepare and sign a fresh descriptor because its signature covers the installer stage.
+
+- The descriptor parser checks numeric bounds and reserves the installer’s flag names. It rejects ambiguous distribution rows and duplicate policy settings.
+- A parallel download must match the requested byte ranges. Conflicting range headers cause a retry with one connection.
+- The ZIP reader checks local and central headers, bounded sizes, paths and link targets before extraction.
+
+### For contributors
+
+Run `zig build test` for fast native checks. `mise run coverage` produces an LCOV report for source lines compiled into those tests, with HTML when lcov is installed. CI also exercises the generated C with sanitizers, tests 4,096 generated archive and descriptor pairs, and measures process latency and memory with nextest and CodSpeed. [Read the testing guide](https://github.com/elide-dev/rhun/blob/0.4/docs/quality.md).
+
+[Implementation and CI checks](https://github.com/elide-dev/rhun/pull/7) · [Full comparison](https://github.com/elide-dev/rhun/compare/0.3...0.4)
+
 ## 0.3 (2026-12-14)
 
 Rhun can now turn a signed portable installer into a native Mac command, a Finder app or a read-only disk image. [Verify the builder](https://github.com/elide-dev/rhun/blob/0.3/docs/releases.md#verify-a-download), then follow the [Mac packaging guide](https://github.com/elide-dev/rhun/blob/0.3/docs/macos.md).
