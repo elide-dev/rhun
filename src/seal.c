@@ -20,7 +20,7 @@ static void header(Byte *dst, const Byte *stage, const Config *cfg) {
   check(!mbedtls_sha256(stage, cfg->length, hash, 0));
   memcpy(dst, PREFIX, sizeof(PREFIX) - 1);
   for (int i = 0; i < 32; i++)
-    sprintf((char *)dst + sizeof(PREFIX) - 1 + 2 * i, "%02x", hash[i]);
+    snprintf((char *)dst + sizeof(PREFIX) - 1 + 2 * i, 3, "%02x", hash[i]);
   dst[HEADER - 1] = '\n';
 }
 void prepare(const Byte *stage, const Config *cfg, Envelope *e, const Byte *raw,
@@ -151,6 +151,7 @@ void inspect(const Byte *image, size_t len, const Config *cfg, Release *r) {
   // mislead external readers. Require the one canonical encoding.
   size_t actual;
   Byte *canonical = package(image, cfg, &e, &actual);
-  check(actual == len && !memcmp(canonical, image, len));
+  bool matches = actual == len && !memcmp(canonical, image, len);
   free(canonical);
+  check(matches);
 }

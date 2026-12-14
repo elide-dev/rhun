@@ -94,6 +94,8 @@ Publish `dist/installer.exe`, `dist/install.sh` and `dist/install.ps1` together.
 
 ## Verify the example
 
+[Check the C implementation and benchmark it](docs/quality.md) with Clang sanitizers, seeded ZIP and descriptor tests, a Zig comparison, and real-process latency and memory measurements.
+
 [`mise run container`](docs/guide.md#test-elide-in-docker) verifies all five Elide ZIPs, creates a disposable signing key and installs the matching Linux build in a network-disabled container. It compares the installed tree with the archive and runs the installed executable.
 
 ```text

@@ -14,6 +14,32 @@ permissions:
   actions: read
 
 jobs:
+  checks:
+    name: Sanitizers, generated cases and Zig parity
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+        with:
+          version: 2026.11.1
+          install_args: github:jart/cosmopolitan
+          cache: false
+      - name: Check the signed verifier and concurrent extraction with ASan, LSan and UBSan
+        run: sh scripts/sanitize.sh
+      - name: Exercise generated release and inventory pairs
+        run: sh scripts/sanitize.sh fuzz
+      - name: Compare Zig ReleaseSafe and C via Cosmopolitan
+        run: mise exec zig@0.16.0 -- sh scripts/zig-check.sh
+
   macos:
     name: Compile Universal 2 template
     runs-on: macos-15
@@ -162,3 +188,54 @@ jobs:
       - name: Exercise Windows Authenticode, elevation and process exit handling
         if: ${{ !cancelled() && runner.os == 'Windows' && steps.binaries.outcome == 'success' }}
         run: python tests/native_windows.py build/rhun.exe
+
+  benchmarks:
+    name: Process latency and memory
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+        with:
+          version: 2026.11.1
+          install: false
+          cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.build.outputs.artifact }}
+          path: build
+      - name: Verify inputs and benchmark the tested binaries
+        env:
+          EXPECTED_BUILDER: ${{ needs.build.outputs.digest }}
+        run: |
+          cd build
+          printf '%s  rhun.exe\n' "$EXPECTED_BUILDER" | sha256sum --check --strict
+          sha256sum --check --strict SHA256SUMS
+          chmod 700 rhun.exe elide-install.exe
+          cd ..
+          sh scripts/bench.sh | tee -a "$GITHUB_STEP_SUMMARY"
+          cargo run --locked --release --manifest-path benchmarks/Cargo.toml -- prepare
+        shell: bash
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: benchmarks-${{ github.run_id }}-${{ github.run_attempt }}
+          path: build/benchmarks.json
+          if-no-files-found: error
+          retention-days: 30
+      # Public repo uploads use no credentials. Forks still run all local checks.
+      - name: Report end-to-end measurements to CodSpeed
+        if: github.repository == 'elide-dev/rhun' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: CodSpeedHQ/action@ca909ca8b60401c041f627a1d9117aa90dce9524 # v5.8.1
+        with:
+          mode: walltime,memory
+          config: benchmarks/codspeed.yml
+          cache-instruments: false

@@ -88,7 +88,8 @@ static size_t header(char *p, size_t size, size_t n, void *ctx) {
     int bytes = snprintf(expected, sizeof expected,
                          "Content-Range: bytes %zu-%zu/%llu\r\n", s->from,
                          s->to - 1, s->a->size);
-    s->range = len == bytes && !strncasecmp(p, expected, len);
+    s->range = bytes > 0 && (size_t)bytes < sizeof expected &&
+               len == (size_t)bytes && !strncasecmp(p, expected, len);
   }
   return len;
 }
@@ -207,6 +208,11 @@ finish:
 
 static int progress(void *ctx, curl_off_t total, curl_off_t now,
                     curl_off_t upload, curl_off_t sent) {
+  (void)ctx;
+  (void)total;
+  (void)now;
+  (void)upload;
+  (void)sent;
   return interrupted != 0;
 }
 static void *transfer(void *idx) {
@@ -281,14 +287,18 @@ bool fetch(const Asset *a, unsigned char *dst) {
   problem[0] = 0;
   if (curl_global_init(CURL_GLOBAL_DEFAULT))
     return false;
-  int count = a->size >= jobs * 65536 ? jobs : 1;
+  int count = a->size >= (unsigned)jobs * 65536u ? jobs : 1;
   bool ok = false;
   for (;;) {
     done = 0;
     for (int i = 0; i < count; i++) {
       size_t start = a->size * i / count;
-      parts[i] =
-          (Part){a, dst, start, a->size * (i + 1) / count, start, count == 1};
+      parts[i] = (Part){.a = a,
+                        .dst = dst,
+                        .from = start,
+                        .to = a->size * (i + 1) / count,
+                        .pos = start,
+                        .full = count == 1};
     }
     ok = parallel(transfer, count);
     for (int i = 0; i < count; i++)
@@ -316,7 +326,7 @@ double sample_mbps(const Asset *a) {
     free(data);
     return 100;
   }
-  parts[0] = (Part){a, data, 0, n, 0, false};
+  parts[0] = (Part){.a = a, .dst = data, .to = n};
   struct timespec begin, end;
   clock_gettime(CLOCK_MONOTONIC, &begin);
   transfer(NULL);

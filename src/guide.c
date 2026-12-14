@@ -27,9 +27,9 @@ static void row(Page *p, const char *key, const char *detail) {
   if (p->term.colors)
     fputs("\033[0m", stdout);
   if (!heading) {
-    int pad = 24 - strlen(key);
+    int pad = 24 - (int)strlen(key);
     if (p->term.interactive &&
-        (p->term.width < 27 + strlen(detail) || pad <= 0))
+        (p->term.width < 27 + (int)strlen(detail) || pad <= 0))
       fputs("\n    ", stdout);
     else
       printf("%*s", pad > 0 ? pad : 1, "");

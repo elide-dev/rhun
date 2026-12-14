@@ -23,7 +23,7 @@ bool questions(Plan *);
 bool record_install(const Plan *, const char *root);
 bool archive_previous(const Plan *);
 
-static const char *native_action(const Asset *a) {
+static inline const char *native_action(const Asset *a) {
   if (!strcmp(a->format, "msi"))
     return "Open Windows Installer with automatic restart disabled";
   if (!strcmp(a->format, "exe"))
@@ -33,7 +33,7 @@ static const char *native_action(const Asset *a) {
   return "Mount read-only, verify and open the named installer, then eject";
 }
 
-static const char *publisher_type(const Asset *a) {
+static inline const char *publisher_type(const Asset *a) {
   return !strcmp(a->os, "windows") ? "Authenticode certificate SHA-256"
                                    : "Apple Team ID";
 }

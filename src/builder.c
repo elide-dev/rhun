@@ -25,7 +25,7 @@ bool write_new(const char *name, const Byte *data, size_t len, int mode) {
   int fd = open(name, O_CREAT | O_EXCL | O_WRONLY, mode);
   if (fd < 0)
     return false;
-  bool ok = write(fd, data, len) == len;
+  bool ok = write(fd, data, len) == (ssize_t)len;
   if (close(fd) || !ok) {
     unlink(name);
     return false;
@@ -63,13 +63,13 @@ static int run_verified(const Byte *data, size_t size, char **args) {
     base = IsWindows() ? getenv("TEMP") : "/tmp";
   char dir[1024], path[1100];
   if (!base || !*base || (base[0] != '/' && !(IsWindows() && base[1] == ':')) ||
-      snprintf(dir, sizeof dir, "%s/rhun-run-XXXXXX", base) >= sizeof dir ||
+      (size_t)snprintf(dir, sizeof dir, "%s/rhun-run-XXXXXX", base) >= sizeof dir ||
       !mkdtemp(dir))
     die("cannot create a private launcher directory");
   snprintf(path, sizeof path, "%s/install.exe", dir);
   int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0700);
   int result = 1;
-  bool saved = fd >= 0 && write(fd, data, size) == size;
+  bool saved = fd >= 0 && write(fd, data, size) == (ssize_t)size;
   if (fd >= 0 && close(fd))
     saved = false;
   if (saved) {
@@ -105,7 +105,7 @@ static int run_verified(const Byte *data, size_t size, char **args) {
 // launchers. Authenticating the publisher itself requires --verify with an
 // independently supplied key. An embedded key alone cannot provide that.
 static void check_installer(const Byte *data, size_t n) {
-  Config cfg = {STAMP};
+  Config cfg = {.stamp = STAMP};
   Byte *image = personalize(&cfg, false);
   if (n < cfg.length || memcmp(data, image, cfg.length)) {
     size_t length = endsealed - sealed;
@@ -184,7 +184,7 @@ int main(int argc, char **argv) {
         "  --seal PUBLIC.gpg elide.run elide.run.sig OUTPUT.exe\n"
         "  --verify PUBLIC.gpg INSTALLER.exe\n"
         "  --run-stdin PUBLIC.gpg -- [OPTIONS] < INSTALLER.exe");
-  Config cfg = {STAMP};
+  Config cfg = {.stamp = STAMP};
   if (sign) {
     Byte packet[sizeof cfg.key];
     FILE *f = fopen(argv[2], "rb");

@@ -1,5 +1,12 @@
 # Rhun work list
 
+## C quality and performance
+
+- [x] Treat compiler warnings as errors on both the portable and Apple builds.
+- [x] Exercise shared code under address, leak and undefined behavior sanitizers. Add reproducible randomized tests.
+- [x] Compare a Zig ReleaseSafe implementation of a real policy function with C using Cosmopolitan.
+- [x] [Measure end-to-end latency and peak RSS](docs/quality.md). Check the workloads with nextest and report CI benchmarks to CodSpeed.
+
 ## Signable macOS installers · 0.3
 
 - [x] Build a Universal 2 installer from a verified portable release. Run the shared verifier and installation code natively on Intel and Apple silicon.

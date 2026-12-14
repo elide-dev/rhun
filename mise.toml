@@ -63,3 +63,20 @@ python3 .github/test_action.py
 python3 bazel/test_rules.py
 python3 integrations/tuf/test.py
 """
+
+[tasks.sanitize]
+description = "Run signed fixtures, terminal rendering and ZIP workers under Clang sanitizers"
+run = "sh scripts/sanitize.sh"
+
+[tasks.fuzz]
+description = "Check generated release and ZIP pairs under sanitizers"
+run = "sh scripts/sanitize.sh fuzz"
+
+[tasks.zig-check]
+description = "Compare Zig ReleaseSafe and C path validation inside a Cosmo executable"
+run = "mise exec zig@0.16.0 -- sh scripts/zig-check.sh"
+
+[tasks.bench]
+description = "Run nextest checks and measure process latency and peak RSS"
+depends = ["build"]
+run = "sh scripts/bench.sh"

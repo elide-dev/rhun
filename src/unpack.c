@@ -1,3 +1,4 @@
+#include "archive_path.h"
 #include "work.h"
 #include <libc/zip.h>
 #ifdef RHUN_MACOS
@@ -17,28 +18,6 @@ static atomic_uint cursor, completed;
 static atomic_bool failed;
 static char problem[1200];
 static unsigned count;
-
-static bool safe(char *p) {
-  if (!*p || strspn(p, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ012"
-                       "3456789._-+ ()/") != strlen(p))
-    return false;
-  for (char *q = p;;) {
-    size_t n = strcspn(q, "/");
-    if (!n || q[n - 1] == '.' || q[n - 1] == ' ')
-      return false;
-    size_t stem = strcspn(q, "./");
-    if ((stem == 3 &&
-         (!strncasecmp(q, "con", 3) || !strncasecmp(q, "aux", 3) ||
-          !strncasecmp(q, "prn", 3) || !strncasecmp(q, "nul", 3))) ||
-        (stem == 4 &&
-         (!strncasecmp(q, "com", 3) || !strncasecmp(q, "lpt", 3)) &&
-         q[3] >= '0' && q[3] <= '9'))
-      return false;
-    if (!q[n])
-      return true;
-    q += n + 1;
-  }
-}
 
 // Serialize descriptor reuse on XNU. Writes and inflation stay parallel.
 static pthread_mutex_t handles = PTHREAD_MUTEX_INITIALIZER;
@@ -88,6 +67,7 @@ static bool extract(Entry *e) {
   return result == 0 && ok;
 }
 static void *worker(void *unused) {
+  (void)unused;
   while (!failed && !interrupted) {
     unsigned i = atomic_fetch_add(&cursor, 1);
     if (i >= count)
@@ -124,7 +104,7 @@ static bool link_entry(Entry *e, const char *root, bool create) {
     *strrchr(path, '/') = 0;
     p += 3;
   }
-  if (!safe(p) || strlen(path) + strlen(p) + 2 > sizeof path)
+  if (!archive_path(p) || strlen(path) + strlen(p) + 2 > sizeof path)
     return false;
   strcat(path, "/");
   strcat(path, p);
@@ -143,8 +123,8 @@ static bool link_entry(Entry *e, const char *root, bool create) {
   return !strchr(target, '/') && errno == ENOENT;
 }
 
-bool unpack(unsigned char *z, size_t len, const char *root, const Asset *asset,
-            bool list) {
+static bool unpack_archive(unsigned char *z, size_t len, const char *root,
+                           const Asset *asset, bool list) {
   bool inspect_only = !root;
   if (inspect_only)
     root = "";
@@ -157,7 +137,10 @@ bool unpack(unsigned char *z, size_t len, const char *root, const Asset *asset,
     return false;
   count = ZIP_CDIR_RECORDS(end);
   size_t off = ZIP_CDIR_OFFSET(end);
-  if (!count || count > 30000 || off + ZIP_CDIR_SIZE(end) != len - 22 ||
+  // Every file needs a central header and at least one byte of name. Bound
+  // the entry allocation by the actual directory before trusting its count.
+  if (!count || count > 30000 || count > ZIP_CDIR_SIZE(end) / 47 ||
+      off + ZIP_CDIR_SIZE(end) != len - 22 ||
       count != ZIP_CDIR_RECORDSONDISK(end))
     return false;
   if (asset->entries && count != asset->entries)
@@ -205,16 +188,16 @@ bool unpack(unsigned char *z, size_t len, const char *root, const Asset *asset,
       e->mode = S_IFDIR;
     else if ((e->mode & S_IFMT) && !S_ISREG(e->mode) && !S_ISLNK(e->mode))
       return false;
-    if (snprintf(e->path, sizeof e->path, "%s/%.*s", root, (int)(n - dir),
-                 ZIP_CFILE_NAME(c)) >= sizeof e->path ||
-        !safe(e->path + strlen(root) + 1))
+    if ((size_t)snprintf(e->path, sizeof e->path, "%s/%.*s", root,
+                         (int)(n - dir), ZIP_CFILE_NAME(c)) >= sizeof e->path ||
+        !archive_path(e->path + strlen(root) + 1))
       return false;
     if (asset->entries) {
       const char *name = e->path + strlen(root) + 1;
-      size_t n = strcspn(name, "/");
+      size_t root_len = strcspn(name, "/");
       const char *part = names;
       for (; *part; part += strlen(part) + 1)
-        if (strlen(part) == n && !memcmp(part, name, n))
+        if (strlen(part) == root_len && !memcmp(part, name, root_len))
           break;
       if (!*part)
         return false;
@@ -240,7 +223,6 @@ bool unpack(unsigned char *z, size_t len, const char *root, const Asset *asset,
                                   : "file",
                e->size, e->path + 1);
       }
-    free(entries);
     return true;
   }
   for (unsigned i = 0; i < count; i++) {
@@ -271,4 +253,17 @@ bool unpack(unsigned char *z, size_t len, const char *root, const Asset *asset,
       if (S_ISLNK(entries[i].mode) && !link_entry(&entries[i], root, pass))
         return false;
   return true;
+}
+
+bool unpack(unsigned char *z, size_t len, const char *root, const Asset *asset,
+            bool list) {
+  // Workers share one table. parallel() joins them before returning, even
+  // when thread creation or extraction fails.
+  cursor = 0;
+  completed = 0;
+  failed = false;
+  bool ok = unpack_archive(z, len, root, asset, list);
+  free(entries);
+  entries = NULL;
+  return ok;
 }

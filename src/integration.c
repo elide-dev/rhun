@@ -361,6 +361,9 @@ static bool registry(const Integration *o, bool apply) {
 #endif
 
 bool integration_plan(Integration *o, const char *prefix, const char *product) {
+#ifdef RHUN_MACOS
+  (void)product;
+#endif
   if (o->shell && !o->add_path)
     return error("--shell requires --add-path");
   if (!o->add_path && !o->reg) {

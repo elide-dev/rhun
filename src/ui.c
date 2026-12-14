@@ -56,6 +56,7 @@ static void draw(void) {
 }
 
 static void *animate(void *unused) {
+  (void)unused;
   for (;;) {
     usleep(62500);
     pthread_mutex_lock(&lock);

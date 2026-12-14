@@ -69,18 +69,20 @@ void check_signature(const Config *cfg, const Envelope *env) {
   Byte trailer[] = {4, 255, 0, 0, hashed >> 8, hashed};
   mbedtls_sha256_context sha;
   mbedtls_sha256_init(&sha);
-  require(!mbedtls_sha256_starts(&sha, 0) &&
-          !mbedtls_sha256_update(&sha, env->run, env->n) &&
-          !mbedtls_sha256_update(&sha, sig + 3, hashed) &&
-          !mbedtls_sha256_update(&sha, trailer, 6) &&
-          !mbedtls_sha256_finish(&sha, hash) && !memcmp(hash, tail + 12, 2));
+  bool ok = !mbedtls_sha256_starts(&sha, 0) &&
+            !mbedtls_sha256_update(&sha, env->run, env->n) &&
+            !mbedtls_sha256_update(&sha, sig + 3, hashed) &&
+            !mbedtls_sha256_update(&sha, trailer, 6) &&
+            !mbedtls_sha256_finish(&sha, hash) && !memcmp(hash, tail + 12, 2);
   mbedtls_sha256_free(&sha);
+  require(ok);
   mbedtls_rsa_context rsa;
   mbedtls_rsa_init(&rsa);
-  require(!mbedtls_rsa_import_raw(&rsa, key + 11, width, NULL, 0, NULL, 0, NULL,
-                                  0, key + 13 + width, 3) &&
-          !mbedtls_rsa_complete(&rsa) && !mbedtls_rsa_check_pubkey(&rsa) &&
-          !mbedtls_rsa_pkcs1_verify(&rsa, MBEDTLS_MD_SHA256, 32, hash,
-                                    signature + sizeof signature - width));
+  ok = !mbedtls_rsa_import_raw(&rsa, key + 11, width, NULL, 0, NULL, 0, NULL,
+                               0, key + 13 + width, 3) &&
+       !mbedtls_rsa_complete(&rsa) && !mbedtls_rsa_check_pubkey(&rsa) &&
+       !mbedtls_rsa_pkcs1_verify(&rsa, MBEDTLS_MD_SHA256, 32, hash,
+                                 signature + sizeof signature - width);
   mbedtls_rsa_free(&rsa);
+  require(ok);
 }
