@@ -1,0 +1,19 @@
+# Run the harness's "prepare" command once from the repository root first.
+options:
+  working-directory: ..
+  warmup-time: 250ms
+  max-time: 3s
+  max-rounds: 40
+benchmarks:
+  - name: Build Elide installer
+    exec: ./build/benchmarks/rhun-bench once build
+  - name: Elide help with provenance
+    exec: ./build/benchmarks/rhun-bench once help
+  - name: Offline JSON plan
+    exec: ./build/benchmarks/rhun-bench once plan
+  - name: Verify local ZIP
+    exec: ./build/benchmarks/rhun-bench once verify
+  - name: Install ZIP with one worker
+    exec: ./build/benchmarks/rhun-bench once install-1
+  - name: Install ZIP with four workers
+    exec: ./build/benchmarks/rhun-bench once install-4
