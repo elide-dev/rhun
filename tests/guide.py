@@ -95,6 +95,16 @@ class Guide(unittest.TestCase):
         self.assertIn(str(self.dest), (self.root / ".profile").read_text())
         self.assertEqual((self.dest / "bin/tool").read_bytes(), b"abc")
 
+    def test_existing_destination(self):
+        self.build()
+        self.dest.mkdir()
+        (self.dest / "keep").write_text("mine")
+        out = self.guided(b"\n", ok=False)
+        self.assertIn(f"destination must be new: {self.dest} already exists".encode(), out)
+        self.assertNotIn(b"Commit this installation?", out)
+        self.assertEqual([p.name for p in self.dest.iterdir()], ["keep"])
+        self.assertFalse((self.root / ".profile").exists())
+
     def test_cleanup(self):
         self.build(version="1")
         self.guided(b"\n\ny\n")

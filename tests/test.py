@@ -72,6 +72,40 @@ class Installer(unittest.TestCase):
         self.desc.write_text("Example 1 1\n" + self.row.replace(" small ", " yes "))
         run(BUILDER, self.desc, self.root / "reserved.exe", ok=False)
 
+    def test_existing_destination(self):
+        self.package("bin/tool")
+        cmd = ["sh", self.exe, "--small", "--archive", self.zip, "--prefix", self.dest]
+        for kind in ("directory", "empty", "file", "link", "dangling"):
+            with self.subTest(kind=kind):
+                if kind == "directory":
+                    self.dest.mkdir()
+                    (self.dest / "keep").write_text("mine")
+                elif kind == "empty":
+                    self.dest.mkdir()
+                elif kind == "file":
+                    self.dest.write_text("mine")
+                else:
+                    target = self.root / "target"
+                    if kind == "link":
+                        target.mkdir()
+                    self.dest.symlink_to(target)
+                p = subprocess.run(cmd, capture_output=True, text=True)
+                self.assertEqual(p.returncode, 1, p.stderr)
+                self.assertIn(f"destination must be new: {self.dest} already exists", p.stderr)
+                self.assertFalse(list(self.root.glob("dest.install-*")))
+                if kind == "directory":
+                    self.assertEqual([x.name for x in self.dest.iterdir()], ["keep"])
+                if kind == "link":
+                    self.assertEqual(list((self.root / "target").iterdir()), [])
+                if self.dest.is_dir() and not self.dest.is_symlink():
+                    for child in self.dest.iterdir():
+                        child.unlink()
+                    self.dest.rmdir()
+                else:
+                    self.dest.unlink()
+                if (self.root / "target").is_dir():
+                    (self.root / "target").rmdir()
+
     def test_tamper(self):
         self.package("tool")
         data = bytearray(self.zip.read_bytes())

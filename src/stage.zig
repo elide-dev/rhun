@@ -331,6 +331,13 @@ fn destination(plan: *a.Plan, dest: *[901]u8, variant: Str) void {
     if (prefix.len == 0 or prefix.len > 900) die("invalid prefix");
     for (prefix) |ch| if (std.ascii.isControl(ch)) die("control character in prefix");
 }
+// Exit 1 without touching the existing path or leaving a staging directory.
+fn refuseExisting(prefix: Str) noreturn {
+    checkInterrupt();
+    a.ui_finish(false);
+    _ = c.fprintf(c.stderr(), "installer: destination must be new: %s already exists. Choose another --prefix.\n", prefix);
+    c.exit(1);
+}
 fn absent(path: Str) bool {
     var st: os.Stat = undefined;
     return !os.os_lstat(path, &st) and os.os_errno() == os.ENOENT;
@@ -475,7 +482,7 @@ fn execute(plan: *a.Plan, f: Flags) c_int {
         if (!plan.interactive and (plan.integration.reg or plan.integration.add_path)) _ = c.fprintf(c.stderr(), "%s\n", &plan.integration.summary);
         animated = a.ui_start(app.*);
         if (!animated and !plan.interactive) a.describe(plan, false);
-        if (!absent(plan.prefix)) failure("destination must be new");
+        if (!absent(plan.prefix)) refuseExisting(plan.prefix);
         watchInterrupts();
         _ = c.snprintf(&tmp, tmp.len, "%s.install-XXXXXX", plan.prefix);
         if (c.mkdtemp(&tmp) == null) failure("cannot stage beside destination");

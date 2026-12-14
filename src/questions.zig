@@ -353,7 +353,10 @@ export fn questions(plan: *a.Plan) bool {
         if (r.questions[a.CLEANUP][0] != 0 and c.eq(&r.name, "Elide")) _ = discover("elide", true);
         if (!method(plan)) return false;
         var target: os.Stat = undefined;
-        if (os.os_lstat(plan.prefix, &target) or os.os_errno() != os.ENOENT) a.die("destination must be new");
+        if (os.os_lstat(plan.prefix, &target) or os.os_errno() != os.ENOENT) {
+            _ = c.fprintf(c.stderr(), "installer: destination must be new: %s already exists. Choose another --prefix.\n", plan.prefix);
+            c.exit(1);
+        }
         if (r.questions[a.PATH_CHANGE][0] != 0 and !plan.integration.add_path) {
             heading(&r.questions[a.PATH_CHANGE]);
             const selected = choice("[y/N]", 0) orelse return cancel();

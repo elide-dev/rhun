@@ -355,7 +355,7 @@ sh ./elide-install.exe --prefix "$HOME/elide-1.7.0-rc.1"
 & "$HOME\elide-1.7.0-rc.1\bin\elide.exe" --version
 ```
 
-This release flow covers initial installation. An existing destination is always refused.
+This release flow covers initial installation. An existing destination is always refused: the installer names the path, changes nothing and exits with status 1, including through the generated launchers.
 
 ### User PATH and Windows registration
 
