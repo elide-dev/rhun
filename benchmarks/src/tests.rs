@@ -13,7 +13,7 @@ fn builds_identical_elide_installer_and_reads_help() {
     let work = tempdir().unwrap();
     checked("build", work.path(), work.path());
     let output = fs::read(work.path().join("output.exe")).unwrap();
-    let expected = fs::read(repo().join("build/elide-install.exe")).unwrap();
+    let expected = fs::read(binary("elide-install.exe")).unwrap();
     assert!(output == expected, "rebuilt installer bytes differ");
     let help = checked("help", work.path(), work.path());
     let help = String::from_utf8(help.stdout).unwrap();
