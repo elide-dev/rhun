@@ -46,3 +46,28 @@ int __fixdfsi(double value) { return (int)value; }
 double __floatsidf(int value) { return (double)value; }
 double __floatunsidf(unsigned value) { return (double)value; }
 #endif
+
+// Preserve an exclusive output channel for JSONL or workflow commands.
+// Ordinary printf calls (including platform integration helpers) must not
+// interleave with machine records. Only Actions suppresses human diagnostics.
+#include <fcntl.h>
+#include <unistd.h>
+FILE *rhun_machine_output(bool);
+FILE *rhun_machine_output(bool quiet) {
+  int sink = open("/dev/null", O_WRONLY);
+  if (sink < 0)
+    return NULL;
+  int fd = dup(STDOUT_FILENO);
+  if (fd < 0 || fcntl(fd, F_SETFD, FD_CLOEXEC) < 0 ||
+      dup2(sink, STDOUT_FILENO) < 0 || (quiet && dup2(sink, STDERR_FILENO) < 0)) {
+    close(sink);
+    if (fd >= 0)
+      close(fd);
+    return NULL;
+  }
+  close(sink);
+  FILE *out = fdopen(fd, "w");
+  if (!out)
+    close(fd);
+  return out;
+}

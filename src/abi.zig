@@ -17,6 +17,7 @@ pub const Asset = extern struct {
     size: u64,
     sha: [65]u8,
     url: [1024]u8,
+    github: [1024]u8,
     publisher: [65]u8,
     member: [256]u8,
     entries: c_uint,
@@ -96,7 +97,7 @@ pub const Frame = extern struct {
         const asset: *const Asset = self.app.asset;
         const mem = @import("std").mem;
         const format = mem.sliceTo(&asset.format, 0);
-        return mem.eql(u8, format, "tgz") or mem.eql(u8, format, "txz");
+        return mem.eql(u8, format, "tgz") or mem.eql(u8, format, "txz") or mem.eql(u8, format, "tzst");
     }
 };
 pub const Phase = c_uint;

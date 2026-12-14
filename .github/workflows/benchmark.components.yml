@@ -1,0 +1,48 @@
+name: Component benchmark
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - tests/component_bench.py
+      - .github/workflows/benchmark.components.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: component-benchmark-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  measure:
+    name: Cold Elide installation on two CPUs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+        with:
+          version: 2026.11.1
+          install_args: github:jart/cosmopolitan zig
+          cache: false
+      - name: Compile both portable stages
+        run: make MACOS=0 build/rhun.exe
+      - name: Compare serial and concurrent downloads with identical verified archives
+        run: |
+          lscpu
+          python3 tests/component_bench.py
+          cat build/component-benchmark/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: component-benchmark
+          path: build/component-benchmark/
+          if-no-files-found: error
+          retention-days: 30

@@ -135,7 +135,26 @@ const Client = struct {
 
 // Null leaves environment routing in effect across redirects. An empty
 // override disables proxies, including ALL_PROXY.
+pub var github = false;
 var proxy_override: Str = null;
+
+// The browser URL and every custom mirror remain anonymous. libcurl's
+// restricted redirect policy drops Authorization on a change of origin.
+// HEADEROPT=SEPARATE also keeps origin headers out of proxy CONNECT.
+fn assetHeaders(client: *Client, asset: *const a.Asset) ConfigError!?*Headers {
+    if (@import("github.zig").kind(c.span(&asset.url)) != .api) return null;
+    var headers = curl_slist_append(null, "Accept: application/octet-stream") orelse return error.OptionFailed;
+    errdefer curl_slist_free_all(headers);
+    const token = if (github) c.span(c.getenv("GITHUB_TOKEN")) else "";
+    if (token.len != 0) {
+        for (token) |ch| if (ch < 33 or ch > 126) return error.OptionFailed;
+        var auth: [2048]u8 = undefined;
+        const line = std.fmt.bufPrintZ(&auth, "Authorization: Bearer {s}", .{token}) catch return error.OptionFailed;
+        headers = curl_slist_append(headers, line.ptr) orelse return error.OptionFailed;
+    }
+    try client.set(.HTTPHEADER, headers);
+    return headers;
+}
 
 // Only the first non-empty variable in libcurl HTTPS precedence order applies.
 // Reject credentials over plaintext CONNECT when starting an online operation.
@@ -239,9 +258,50 @@ pub export fn transport_post(url: Str, public_token: Str, json: Str) bool {
 }
 
 const Part = @import("range.zig");
+const events = @import("events.zig");
+const os = @import("os.zig");
 
-var parts: [a.MAX_JOBS]Part = undefined;
+// One private spool per prefetched component. Curl invokes the write callback
+// on that component's worker. Only the byte counter is observed concurrently.
+pub const Spool = struct {
+    fd: c_int,
+    received: std.atomic.Value(usize) = .init(0),
+    problem: [160]u8 = @splat(0),
+
+    fn append(self: *Spool, data: []const u8, limit: usize) bool {
+        const pos = self.received.load(.monotonic);
+        if (data.len > limit - pos) return false;
+        var left = data;
+        while (left.len != 0) {
+            if (c.interrupted() != 0) return false;
+            const n = c.write(self.fd, left.ptr, left.len);
+            if (n < 0 and os.os_errno() == os.EINTR) continue;
+            if (n <= 0) return false;
+            left = left[@intCast(n)..];
+        }
+        self.received.store(pos + data.len, .monotonic);
+        return true;
+    }
+};
+
+const Request = struct {
+    part: Part,
+    spool: ?*Spool = null,
+    probe: bool = false,
+
+    fn describe(self: *Request, comptime fmt: []const u8, args: anytype) void {
+        // Ranges can fail concurrently. Only a failed single GET is final.
+        if (!self.part.full or c.interrupted() != 0) return;
+        const out = if (self.spool) |s| &s.problem else &problem;
+        _ = std.fmt.bufPrintZ(out, fmt, args) catch {
+            out[0] = 0;
+        };
+    }
+};
+
+var parts: [a.MAX_JOBS]Request = undefined;
 var done = std.atomic.Value(usize).init(0);
+var retry_range = std.atomic.Value(bool).init(false);
 var problem: [160]u8 = .{0} ** 160;
 
 fn header(data: [*]u8, size: usize, n: usize, ctx: *anyopaque) callconv(.c) usize {
@@ -252,11 +312,22 @@ fn header(data: [*]u8, size: usize, n: usize, ctx: *anyopaque) callconv(.c) usiz
 }
 
 fn receive(data: [*]u8, size: usize, n: usize, ctx: *anyopaque) callconv(.c) usize {
-    const part: *Part = @ptrCast(@alignCast(ctx));
+    const request: *Request = @ptrCast(@alignCast(ctx));
+    const part = &request.part;
     const len = std.math.mul(usize, size, n) catch return 0;
-    if (!part.append(data[0..len])) return 0;
-    const old = done.fetchAdd(len, .monotonic);
-    if (old >> 16 != (old + len) >> 16 or old + len == part.asset.size) a.ui_update(old + len);
+    if (c.interrupted() != 0) return 0;
+    if (request.spool) |spool| {
+        if (!spool.append(data[0..len], part.asset.size)) return 0;
+        events.progress(.download, part.asset, spool.received.load(.monotonic));
+    } else {
+        if (!part.append(data[0..len])) return 0;
+        if (request.probe) return len;
+        const old = done.fetchAdd(len, .monotonic);
+        if (old >> 16 != (old + len) >> 16 or old + len == part.asset.size) {
+            a.ui_update(old + len);
+            events.progress(.download, part.asset, old + len);
+        }
+    }
     return len;
 }
 
@@ -264,16 +335,19 @@ fn progress(_: ?*anyopaque, _: i64, _: i64, _: i64, _: i64) callconv(.c) c_int {
     return @intFromBool(c.interrupted() != 0);
 }
 
-fn describeProblem(comptime fmt: []const u8, args: anytype) void {
-    _ = std.fmt.bufPrintZ(&problem, fmt, args) catch {
-        problem[0] = 0;
-    };
+// One bad range invalidates the entire attempt. Do not wait for a stalled
+// sibling's low-speed timeout or cancel unrelated component GETs.
+fn rangeProgress(_: ?*anyopaque, _: i64, _: i64, _: i64, _: i64) callconv(.c) c_int {
+    return @intFromBool(c.interrupted() != 0 or retry_range.load(.monotonic));
 }
 
-fn download(client: *Client, part: *Part) ConfigError!void {
+fn download(client: *Client, request: *Request) ConfigError!void {
+    const part = &request.part;
     try client.https();
+    const headers = try assetHeaders(client, part.asset);
+    defer if (headers) |list| curl_slist_free_all(list);
     try client.set(.URL, &part.asset.url);
-    try client.set(.XFERINFOFUNCTION, progress);
+    try client.set(.XFERINFOFUNCTION, if (part.full or request.probe) progress else rangeProgress);
     try client.set(.NOPROGRESS, 0);
     try client.set(.FOLLOWLOCATION, 1);
     try client.set(.MAXREDIRS, 5);
@@ -282,19 +356,22 @@ fn download(client: *Client, part: *Part) ConfigError!void {
     try client.set(.LOW_SPEED_TIME, 60);
     try client.set(.FAILONERROR, 1);
     try client.set(.USERAGENT, "Installer/1");
-    try client.set(.HEADERFUNCTION, header);
-    try client.set(.HEADERDATA, part);
     try client.set(.WRITEFUNCTION, receive);
-    try client.set(.WRITEDATA, part);
+    try client.set(.WRITEDATA, request);
     var buffer: [64]u8 = undefined;
     if (!part.full) {
+        try client.set(.HEADERFUNCTION, header);
+        try client.set(.HEADERDATA, part);
         const range = std.fmt.bufPrintZ(&buffer, "{d}-{d}", .{ part.start, part.last() }) catch return;
         try client.set(.RANGE, range.ptr);
     }
     const rc = curl_easy_perform(client.handle);
     var status: c_long = 0;
     _ = rhun_curl_status(client.handle, &status);
-    part.ok = rc == 0 and part.complete(status);
+    part.ok = rc == 0 and if (request.spool) |spool|
+        status == 200 and spool.received.load(.monotonic) == part.asset.size
+    else
+        part.complete(status);
     if (!part.ok and part.full) {
         // curl_easy_strerror emits fixed messages without URLs or secrets.
         const why: []const u8 = if (rc == rhun_curl_peer_failed)
@@ -306,43 +383,66 @@ fn download(client: *Client, part: *Part) ConfigError!void {
         else
             "unexpected status or body length";
         if (status != 0)
-            describeProblem("HTTPS {d}: {s}", .{ status, why })
+            request.describe("HTTPS {d}: {s}", .{ status, why })
         else
-            describeProblem("HTTPS: {s}", .{why});
+            request.describe("HTTPS: {s}", .{why});
     }
 }
 
-fn transfer(idx: ?*anyopaque) callconv(.c) ?*anyopaque {
-    const part = &parts[@intFromPtr(idx)];
+fn perform(request: *Request) void {
+    if (c.interrupted() != 0) return;
     if (insecureProxyCredentials()) {
-        if (part.full) describeProblem("proxy credentials require an HTTPS proxy or use --no-proxy", .{});
-        return null;
+        request.describe("proxy credentials require an HTTPS proxy or use --no-proxy", .{});
+        return;
     }
-    var client = Client{ .handle = curl_easy_init() orelse return null };
+    var client = Client{ .handle = curl_easy_init() orelse return };
     defer curl_easy_cleanup(client.handle);
-    download(&client, part) catch {
-        if (part.full) describeProblem("HTTPS configuration failed ({s})", .{client.failed});
+    download(&client, request) catch {
+        request.describe("HTTPS configuration failed ({s})", .{client.failed});
     };
+}
+
+fn transfer(idx: ?*anyopaque) callconv(.c) ?*anyopaque {
+    const request = &parts[@intFromPtr(idx)];
+    perform(request);
+    if (!request.probe and !request.part.full and !request.part.ok) retry_range.store(true, .monotonic);
     return null;
+}
+
+// The main thread brackets the entire batch, including background workers.
+// Never race a worker using an easy handle against curl_global_cleanup.
+pub fn beginBatch() bool {
+    return curl_global_init(rhun_curl_global_default) == 0;
+}
+pub fn endBatch() void {
+    curl_global_cleanup();
+}
+
+pub fn prefetch(asset: *const a.Asset, spool: *Spool) bool {
+    var request = Request{
+        .part = .{ .asset = asset, .bytes = &.{}, .start = 0, .full = true },
+        .spool = spool,
+    };
+    perform(&request);
+    return request.part.ok;
 }
 
 pub export fn fetch(raw: [*c]const a.Asset, dst: [*c]u8) bool {
     const asset: *const a.Asset = raw;
     if (asset.size == 0 or asset.size > std.math.maxInt(u32) or a.jobs < 1 or a.jobs > parts.len) return false;
     problem[0] = 0;
-    if (curl_global_init(rhun_curl_global_default) != 0) return false;
-    defer curl_global_cleanup();
     const jobs: usize = @intCast(a.jobs);
     var count: usize = if (asset.size >= jobs * 65536) jobs else 1;
     while (true) {
         done.store(0, .monotonic);
+        retry_range.store(false, .monotonic);
         for (parts[0..count], 0..) |*part, i| {
             const start = asset.size * i / count;
             const end = asset.size * (i + 1) / count;
-            part.* = .{ .asset = asset, .bytes = dst[start..end], .start = start, .full = count == 1 };
+            part.* = .{ .part = .{ .asset = asset, .bytes = dst[start..end], .start = start, .full = count == 1 } };
         }
         var ok = a.parallel(transfer, @intCast(count));
-        for (parts[0..count]) |part| ok = ok and part.ok;
+        for (parts[0..count]) |request| ok = ok and request.part.ok;
         if (ok) return true;
         if (count == 1 or c.interrupted() != 0) break;
         a.ui_retry();
@@ -364,11 +464,10 @@ pub export fn sample_mbps(raw: [*c]const a.Asset) f64 {
     defer c.free(data);
     if (curl_global_init(rhun_curl_global_default) != 0) return 100;
     defer curl_global_cleanup();
-    done.store(0, .monotonic);
-    parts[0] = .{ .asset = asset, .bytes = @as([*]u8, @ptrCast(data))[0..n], .start = 0 };
+    parts[0] = .{ .probe = true, .part = .{ .asset = asset, .bytes = @as([*]u8, @ptrCast(data))[0..n], .start = 0 } };
     const start = c.seconds();
     _ = transfer(null);
     const seconds = c.seconds() - start;
-    if (!parts[0].ok or seconds <= 0) return 100;
+    if (!parts[0].part.ok or seconds <= 0) return 100;
     return @as(f64, @floatFromInt(n)) * 8e-6 / seconds;
 }

@@ -1,6 +1,7 @@
 """Offline TLS and proxy checks with a disposable CA and a real APE installer."""
 from contextlib import contextmanager
 import hashlib
+import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import os
@@ -18,23 +19,32 @@ import zipfile
 from test import ARCH, OS, BUILDER, run
 
 
-def fixture_builder(root, *make_args):
+def fixture_builder(root, *make_args, serial=False):
     # Use the same sources and pinned libraries, but build the fixture in an
     # isolated tree. The production root bundle and binaries stay untouched.
     repo = BUILDER.parent.parent
     build = root / "build"
     build.mkdir()
     (build / "ca.pem").symlink_to(root / "ca.pem")
-    (root / "src").symlink_to(repo / "src")
+    if serial:
+        import shutil
+        shutil.copytree(repo / "src", root / "src")
+        pipeline = root / "src/pipeline.zig"
+        source = pipeline.read_text()
+        assert source.count("const lookahead = 3;") == 1
+        pipeline.write_text(source.replace("const lookahead = 3;", "const lookahead = 0;"))
+    else:
+        (root / "src").symlink_to(repo / "src")
     (root / "scripts").symlink_to(repo / "scripts")
-    for path in [repo / "build/tls", repo / "build/xz", *repo.glob("build/curl-*/")]:
+    for path in [repo / "build/tls", repo / "build/xz", repo / "build/zstd",
+                 repo / "build/deflate", *repo.glob("build/curl-*/")]:
         (build / path.name).symlink_to(path)
     subprocess.run(["make", "-s", "MACOS=0", "-f", repo / "Makefile", "-o", "build/deps",
                     *make_args, "build/rhun.exe"], cwd=root, check=True)
     return build / "rhun.exe"
 
 
-def certificates(root):
+def certificates(root, extra_hosts=()):
     def openssl(*args):
         subprocess.run(["openssl", *args], cwd=root, check=True,
                        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
@@ -44,13 +54,20 @@ def certificates(root):
             "-addext", "basicConstraints=critical,CA:TRUE")
     openssl("req", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=localhost",
             "-keyout", "key.pem", "-out", "server.csr")
-    (root / "ext").write_text("subjectAltName=DNS:localhost\n")
+    (root / "ext").write_text("subjectAltName=DNS:localhost" + "".join(f",DNS:{h}" for h in extra_hosts) + "\n")
     openssl("x509", "-req", "-in", "server.csr", "-CA", "ca.pem", "-CAkey",
             "root.key", "-CAcreateserial", "-days", "1", "-extfile", "ext",
             "-out", "server.pem")
 
 
 class Handler(BaseHTTPRequestHandler):
+    def handle(self):
+        try:
+            super().handle()
+        except (ConnectionResetError, BrokenPipeError):
+            # Another failed range can cancel this connection mid-request.
+            pass
+
     def log_message(self, *args):
         pass
 
@@ -84,7 +101,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_CONNECT(self):
-        if self.path != f"localhost:{self.server.origin}":
+        if self.path != f"localhost:{self.server.origin}" and not (
+                getattr(self.server, "github", False) and self.path == "api.github.com:443"):
             self.send_error(403)
             return
         self.server.requests.append((self.path, self.headers))
@@ -102,8 +120,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 @contextmanager
-def serve(root, tls=ssl.TLSVersion.TLSv1_3, **attributes):
-    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+def serve(root, tls=ssl.TLSVersion.TLSv1_3, handler=None, **attributes):
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler or Handler) as server:
         if tls:
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             context.minimum_version = context.maximum_version = tls
@@ -128,7 +146,7 @@ class Transport(unittest.TestCase):
         tmp = TemporaryDirectory(dir=BUILDER.parent)
         cls.addClassCleanup(tmp.cleanup)
         cls.root = Path(tmp.name)
-        certificates(cls.root)
+        certificates(cls.root, ("api.github.com",))
         cls.builder = fixture_builder(cls.root)
         cls.file = b"rhun" * 40000
         buf = io.BytesIO()
@@ -160,6 +178,68 @@ class Transport(unittest.TestCase):
                 self.assertEqual((Path(tmp) / "app.zip").read_bytes(), self.payload)
             self.assertFalse((Path(tmp) / ".profile").exists())
             return output
+
+    def test_github_auth_and_cache(self):
+        # A disposable CA and loopback CONNECT proxy test the real libcurl
+        # redirect policy. No DNS or live service is involved.
+        class Asset(Handler):
+            def do_GET(self):
+                if self.path.startswith("/repos/"):
+                    self.server.requests.append(("api", self.headers))
+                    self.send_response(302)
+                    self.send_header("Location", self.server.url + "/tool.zip?sig=SECRET")
+                    self.end_headers()
+                else:
+                    super().do_GET()
+
+        with TemporaryDirectory(dir=self.root) as tmp, serve(self.root, handler=Asset, payload=self.payload) as origin, \
+                serve(self.root, None, origin=origin.server_port, github=True) as proxy:
+            work = Path(tmp)
+            desc, app = work / "release", work / "install.exe"
+            digest = hashlib.sha256(self.payload).hexdigest()
+            primary = origin.url + "/custom.zip"
+            github = "https://api.github.com/repos/example/project/releases/assets/12345"
+            row = f"Example 1 39\n{OS} {ARCH} base default zip {len(self.payload)} {digest} {primary}\n"
+            desc.write_text(row + f"github {github}\n")
+            run(self.builder, desc, app)
+            for alt in (github.replace(".com/", ".com.evil/"), github + "?token=SECRET",
+                        github + "\ngithub " + github):
+                desc.write_text(row + "github " + alt + "\n")
+                run(self.builder, desc, work / "bad", ok=False)
+
+            def install(name, *args, error=None):
+                dest = work / name
+                env = dict(os.environ, RUNNER_TOOL_CACHE=tmp, GITHUB_TOKEN="SECRET")
+                result = subprocess.run(["sh", app, "--proxy", proxy.url, "--jobs=1",
+                                         "--prefix", dest, "--events=jsonl", "--no-telemetry", *args],
+                                        capture_output=True, text=True, timeout=30, env=env)
+                self.assertNotIn("SECRET", result.stdout + result.stderr)
+                events = [json.loads(line) for line in result.stdout.splitlines()]
+                self.assertEqual(events[-1]["error"], error)
+                self.assertEqual(result.returncode == 0, not error)
+                self.assertEqual(dest.exists(), not error)
+                if error is None:
+                    self.assertEqual((dest / "bin/tool").read_bytes(), self.file)
+                return [e["phase"] for e in events if e["event"] == "start"]
+
+            install("custom")
+            self.assertEqual(len(origin.requests), 1)
+            self.assertNotIn("Authorization", origin.requests[0][1])
+            install("github", "--github", "--tool-cache")
+            self.assertEqual(len(origin.requests), 3)
+            self.assertEqual(origin.requests[1][1]["Authorization"], "Bearer SECRET")
+            self.assertEqual(origin.requests[1][1]["Accept"], "application/octet-stream")
+            self.assertNotIn("Authorization", origin.requests[2][1])
+            self.assertTrue(all("Authorization" not in headers for _, headers in proxy.requests))
+            hits = install("cached", "--tool-cache")
+            self.assertIn("read", hits)
+            self.assertNotIn("download", hits)
+            cache = work / "rhun-archives-v1" / digest
+            self.assertEqual(cache.read_bytes(), self.payload)
+            cache.write_bytes(b"!" + self.payload[1:])
+            failed = install("bad-cache", "--tool-cache", error="verify")
+            self.assertNotIn("extract", failed)
+            self.assertEqual(len(origin.requests), 3)
 
     def test_keep_download(self):
         with serve(self.root, payload=self.payload) as origin:
@@ -230,14 +310,15 @@ class Transport(unittest.TestCase):
         with serve(self.root, payload=self.payload) as origin, \
                 serve(self.root, None, origin=origin.server_port) as proxy:
             self.install(origin.url + "/bad-range", "--proxy", proxy.url)
-            self.assertEqual(len(proxy.requests), 3)
-            self.assertEqual(["Range" in h for _, h in origin.requests], [True, True, False])
+            # A failed range may cancel its sibling before the GET or CONNECT.
+            self.assertIn(len(proxy.requests), (2, 3))
+            self.assertIn(["Range" in h for _, h in origin.requests], ([True, False], [True, True, False]))
             self.assertTrue(all(version == "TLSv1.3" for version, _ in origin.requests))
 
     def test_duplicate_range_does_not_hide_conflict(self):
         with serve(self.root, payload=self.payload) as origin:
             self.install(origin.url + "/duplicate-range")
-            self.assertEqual(["Range" in h for _, h in origin.requests], [True, True, False])
+            self.assertIn(["Range" in h for _, h in origin.requests], ([True, False], [True, True, False]))
 
     def test_cancel_parallel_download(self):
         with TemporaryDirectory(dir=self.root) as tmp, \

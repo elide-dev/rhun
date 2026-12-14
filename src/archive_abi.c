@@ -12,22 +12,34 @@
 #include <third_party/zlib/zlib.h>
 #endif
 
-// XZ Embedded's standalone userspace build, with bounded multi-call
-// decompression, integrity checks and no optional executable filters.
+// XZ Embedded's standalone userspace build. Indexed blocks decode directly
+// into their output buffers. Sequential streams use a bounded dictionary.
 #define XZ_DEC_DYNALLOC
+#define XZ_DEC_SINGLE
 #define XZ_USE_CRC64
 #define XZ_USE_SHA256
-#include <xz_crc32.c>
+#include <xz_private.h>
+// XZ uses the same incremental IEEE CRC-32 as ZIP. Reuse its CPU dispatch
+// for stream metadata and CRC-32 block checks. CRC-64 is a distinct check.
+uint32_t libdeflate_crc32(uint32_t, const void *, size_t);
+uint32_t xz_crc32(const uint8_t *data, size_t len, uint32_t crc) {
+  return libdeflate_crc32(crc, data, len);
+}
 #include <xz_crc64.c>
 #include <xz_sha256.c>
 #include <xz_dec_stream.c>
 #include <xz_dec_lzma2.c>
+#include "xz_block.h"
+#include <zstddeclib.c>
 
-enum Codec { RAW_DEFLATE, GZIP, XZ };
+enum Codec { RAW_DEFLATE, GZIP, XZ, ZSTD };
 typedef struct {
   struct xz_dec *xz;
+  ZSTD_DStream *zstd;
+  bool gzip;
   union {
     struct xz_buf buf;
+    ZSTD_inBuffer input;
     z_stream z;
   };
 } Decoder;
@@ -38,7 +50,27 @@ bool archive_makedirs(const char *);
 Decoder *archive_open(unsigned char *, unsigned, int);
 int archive_read(Decoder *, unsigned char *, unsigned *, unsigned *);
 void archive_close(Decoder *);
-uint32_t archive_crc(uint32_t, const unsigned char *, unsigned);
+size_t archive_zstd_frame(const unsigned char *, size_t, size_t *);
+
+// Inspect a complete frame before assigning it to a worker. Unknown output
+// sizes use the codec's block bound. Skippable frames carry no tar bytes.
+size_t archive_zstd_frame(const unsigned char *data, size_t size, size_t *bound) {
+  ZSTD_FrameHeader header;
+  if (ZSTD_getFrameHeader(&header, data, size) || header.windowSize > (64 << 20))
+    return 0;
+  size_t length = ZSTD_findFrameCompressedSize(data, size);
+  if (ZSTD_isError(length))
+    return 0;
+  if (header.frameType == ZSTD_skippableFrame) {
+    *bound = 0;
+  } else {
+    *bound = ZSTD_decompressBound(data, length);
+    // Even a frame with no content must pass the decoder's checksum check.
+    if (!*bound)
+      *bound = 1;
+  }
+  return length;
+}
 
 static pthread_mutex_t handles = PTHREAD_MUTEX_INITIALIZER;
 void archive_lock(void) { pthread_mutex_lock(&handles); }
@@ -57,18 +89,24 @@ Decoder *archive_open(unsigned char *data, unsigned size, int format) {
   if (!d)
     return NULL;
   if (format == XZ) {
-    // The stage decodes compressed tar streams sequentially.
-    xz_crc32_init();
     xz_crc64_init();
     d->buf.in = data;
     d->buf.in_size = size;
     d->xz = xz_dec_init(XZ_DYNALLOC, 64 << 20);
     if (d->xz)
       return d;
+  } else if (format == ZSTD) {
+    d->input = (ZSTD_inBuffer){data, size, 0};
+    d->zstd = ZSTD_createDStream();
+    if (d->zstd && !ZSTD_isError(ZSTD_DCtx_setParameter(
+                       d->zstd, ZSTD_d_windowLogMax, 26)))
+      return d;
+    ZSTD_freeDStream(d->zstd);
   } else {
+    d->gzip = format == GZIP;
     d->z.next_in = data;
     d->z.avail_in = size;
-    if (inflateInit2(&d->z, format == GZIP ? 15 + 16 : -15) == Z_OK)
+    if (inflateInit2(&d->z, d->gzip ? 15 + 16 : -15) == Z_OK)
       return d;
   }
   free(d);
@@ -86,20 +124,39 @@ int archive_read(Decoder *d, unsigned char *out, unsigned *length,
     *remaining = d->buf.in_size - d->buf.in_pos;
     return result == XZ_OK ? 0 : result == XZ_STREAM_END ? 1 : -1;
   }
+  if (d->zstd) {
+    ZSTD_outBuffer output = {out, *length, 0};
+    size_t before = d->input.pos;
+    size_t result = ZSTD_decompressStream(d->zstd, &output, &d->input);
+    *length = output.pos;
+    *remaining = d->input.size - d->input.pos;
+    if (ZSTD_isError(result))
+      return -1;
+    if (!result && !*remaining)
+      return 1;
+    // A skippable frame consumes input without producing output.
+    return output.pos ? 0 : d->input.pos > before ? 2 : -1;
+  }
   d->z.next_out = out;
   d->z.avail_out = *length;
   int result = inflate(&d->z, Z_NO_FLUSH);
   *length -= d->z.avail_out;
   *remaining = d->z.avail_in;
-  return result;
+  // A gzip file can comprise multiple independently checksummed members.
+  // Never accept a second stream inside a raw Deflate ZIP entry.
+  if (result == Z_STREAM_END && d->gzip && *remaining) {
+    if (inflateReset(&d->z) != Z_OK)
+      return -1;
+    return *length ? 0 : 2;
+  }
+  return result == Z_OK ? 0 : result == Z_STREAM_END ? 1 : -1;
 }
 void archive_close(Decoder *d) {
   if (d->xz)
     xz_dec_end(d->xz);
+  else if (d->zstd)
+    ZSTD_freeDStream(d->zstd);
   else
     inflateEnd(&d->z);
   free(d);
-}
-uint32_t archive_crc(uint32_t crc, const unsigned char *data, unsigned size) {
-  return crc32(crc, data, size);
 }

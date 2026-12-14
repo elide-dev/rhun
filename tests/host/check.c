@@ -5,8 +5,10 @@
 #include "work.h"
 #include <assert.h>
 #include <stddef.h>
+#include <stdlib.h>
 
 int jobs = 4;
+static int peak_workers;
 int rhun_interrupted(void);
 int rhun_interrupted(void) { return 0; }
 static Release release;
@@ -14,7 +16,9 @@ static Byte input[1 << 20];
 
 bool parallel(void *(*worker)(void *), int n) {
   pthread_t group[MAX_JOBS];
-  assert(n > 0 && n <= MAX_JOBS);
+  assert(n > 0 && n <= jobs && n <= MAX_JOBS);
+  if (n > peak_workers)
+    peak_workers = n;
   for (int i = 0; i < n; i++)
     assert(!pthread_create(group + i, NULL, worker, NULL));
   for (int i = 0; i < n; i++)
@@ -134,7 +138,9 @@ int main(int argc, char **argv) {
   size_t n = load(NULL, input, sizeof input);
   assert(argc >= 2);
   if (!strcmp(argv[1], "extract")) {
-    assert(argc == 5);
+    assert(argc == 5 || argc == 6);
+    if (argc == 6)
+      jobs = atoi(argv[5]);
     char descriptor[SLOT] = {0};
     load(argv[2], descriptor, sizeof descriptor - 1);
     parse_checked(descriptor, &release);
@@ -143,6 +149,8 @@ int main(int argc, char **argv) {
         !unpack(input, n, argv[3], a, false) ||
         !unpack(input, n, argv[4], a, false))
       die("archive rejected");
+    if (argc == 6)
+      assert(peak_workers == (jobs == 1 ? 0 : jobs));
     return 0;
   }
   assert(argc >= 3);

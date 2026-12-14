@@ -12,9 +12,9 @@ The launchers clean up their temporary executable on exit. A copy you download y
 
 ## Running the portable executable
 
-On Windows, run the `.exe` directly. On Linux and macOS, give the file execute permission and run it with `sh`. If the system has no `ape` loader, the shell extracts the bundled loader into a private directory under `$TMPDIR` (default `/tmp`) and removes it on exit. That directory must allow execution. The shell uses `mktemp`, `uname`, `mkdir`, `dd`, `gzip`, `chmod`, `mv` and `rm`. Apple silicon uses a precompiled loader, so users can run the builder and installers without Xcode Command Line Tools.
+On Windows, run the `.exe` directly. On Linux and macOS, give the file execute permission and run it with `sh`. If the system has no `ape` loader, the shell extracts the bundled loader into a private directory under `$TMPDIR` (default `/tmp`) and removes it on exit. That directory must allow execution. The shell uses only `uname`, `mktemp`, `dd`, `chmod` and `rm`. The loaders are precompiled for both Intel and Apple silicon. No compiler or external decompression tool is needed. The optional [download script](distribution.md) also uses `curl` and one of `sha256sum`, `shasum` or `openssl`.
 
-The portable installer embeds its CA bundle and links curl and Mbed TLS statically. It handles archives internally using Cosmopolitan's zlib and XZ Embedded. For offline installation, supply the matching local archive with `--archive`. The optional shell bootstrap still uses host tools to download the executable, and native package handoff uses the platform installer.
+The portable installer embeds its CA bundle and links curl and Mbed TLS statically. It handles archives internally using Cosmopolitan's zlib, libdeflate, XZ Embedded and Zstandard. For offline installation, supply the matching local archive with `--archive`. The optional shell bootstrap still uses host tools to download the executable, and native package handoff uses the platform installer.
 
 ![Signed Elide installer with a violet, blue and mint progress bar on macOS arm64](elide-install.png)
 
@@ -137,7 +137,7 @@ linux arm64 base default zip 627381691 6914f1433bad00fea5b4b36c78f63d831bbe3a740
 | CPU | `base` for compatibility or `avx2` for an optimized amd64 build |
 | Variant | `default` needs no flag. A row named `musl` becomes `--musl` |
 | Linux libc (optional) | `glibc>=2.17` or `musl` for a static fallback |
-| Format | [`tgz` and `txz`](tar.md) support gzip and XZ tar archives. `zip` allows Deflate and stored entries. `store` requires stored entries. Signed [native installers](#native-installers) accept `msi`, `exe`, `pkg` or `dmg` |
+| Format | [Compressed tar](tar.md) accepts `tgz` (gzip), `txz` (XZ) or `tzst` (Zstandard). [ZIP](zip.md) accepts `zip` for Deflate or stored entries and `store` for stored entries only. Signed [native installers](#native-installers) accept `msi`, `exe`, `pkg` or `dmg` |
 | Bytes | Exact file length in decimal |
 | SHA-256 | 64 lowercase hexadecimal digits |
 | URL | Direct HTTPS URL without credentials or spaces |
@@ -167,7 +167,7 @@ sh build/elide-install.exe --plan --with-python --installer-format=txz
 sh build/elide-install.exe --archive ./elide.macos-arm64.zip --with-python=./elide.python.macos-arm64.zip --no-path
 ```
 
-Use either all local files or all downloads. For local archives, a matching filename suffix selects the format unless explicitly overridden. Online, the smallest compatible compressed archive wins. `--install-digest` additionally pins the base archive to a lowercase SHA-256 already in the descriptor. It cannot disable signature or digest checks. To offer other versions, channels or classic builds, serve the launcher for the requested release from a versioned URL. Each signed executable covers one release.
+Use either all local files or all downloads. For local archives, a matching filename suffix selects the format unless explicitly overridden. Rhun recognizes case-insensitive aliases such as `.txz`, `.tar.xz`, `.tgz`, `.tar.gz`, `.tzst`, `.tar.zst` and `.tar.zstd` in filenames, descriptors and `--installer-format`. Online, Rhun estimates total download and extraction time for compatible formats. `--install-digest` additionally pins the base archive to a lowercase SHA-256 already in the descriptor. It cannot disable signature or digest checks. To offer other versions, channels or classic builds, serve the launcher for the requested release from a versioned URL. Each signed executable covers one release.
 
 ## Mac packaging
 
@@ -533,19 +533,25 @@ For a new version, independently review the runtime commit and update `VERSION` 
 | `-y` · `--yes` · `--noninteractive` | Skip questions. Conflicts with `--interactive` |
 | `--libc=glibc\|musl` | Override detection for a Linux build with a declared libc |
 | `--with-NAME[=FILE]` | Add a component. Specify its local file when using `--archive` |
-| `--installer-format FMT` | Require a published `txz`, `tgz`, `zip` or `store` |
+| `--installer-format FMT` | Require a published `txz`, `tgz`, `tzst`, `zip` or `store` for the base and selected components |
+| `--github` | Prefer [GitHub release assets](distribution.md#github-release-assets) for rows that provide them |
+| `--tool-cache` | Reuse and reverify archive bytes under `RUNNER_TOOL_CACHE` during an online portable install |
+| `--events=jsonl` | Stream [versioned installation events](events.md) to stdout |
+| `--github-actions` · `--no-summary` | Emit [Actions workflow commands](actions.md). Add `--no-summary` to skip writing the job summary |
 | `--install-digest SHA256` | Pin the base download to a specific descriptor digest |
 | `--preserve-installer` | Keep verified downloads by original filename in the current directory. Refuse to overwrite files |
 | `--debug` · `--trace` | Print selection details or include per-archive digests on stderr |
 | `--no-color` · `--no-banner` | Use plain output or skip the startup banner |
 | `--archive FILE` | Use a local copy of the selected file with the same length and digest checks |
-| `--jobs N` | Use 1–16 workers. Defaults to at most eight. Use 1 to disable parallel transfers |
-| `--mbps N` | Override the throughput estimate when both ZIP formats are offered |
+| `--jobs N` | Share 1–16 workers across downloads, verification and unpacking. Defaults to at most eight. Use 1 for serial operation |
+| `--mbps N` | Set the estimated download rate in megabits per second and skip the speed probe |
 | `--help` · `--licenses` | List available variant flags or print embedded dependency notices |
 | `NO_COLOR=1` | Disable the terminal progress bar. Redirected output also omits it |
 
-**Selection.** Rhun checks the host OS, architecture and usable AVX2 support. An eligible AVX2 row wins over the baseline for the chosen variant. If both compressed and stored rows are available, Rhun samples up to 1 MiB to estimate transfer and decode time. Local archives, guided installation, previews and `--plan` assume 100 Mbps unless overridden, so their selection can differ from a live run.
+**Selection.** Rhun matches OS, architecture, Linux libc and CPU requirements first. An eligible AVX2 row wins over the baseline for the chosen variant. For multiple eligible formats, Rhun estimates transfer plus decode time using archive sizes, available CPU features and the ZIP worker budget. It samples up to 1 MiB once and shares the rate across components. Local files, guided installation, previews, `--plan`, `--tool-cache` and failed probes assume 100 Mbps unless overridden. This is a heuristic. To reproduce a choice, specify the format explicitly.
 
-**Transfer and extraction.** Large downloads use HTTPS byte ranges. A failed range batch retries as one GET. Rhun verifies the full SHA-256 before extracting, inflates independent ZIP entries concurrently, checks CRCs, creates relative links last and publishes the staged tree. A single Deflate stream uses one worker. Reserve space for the archive and expanded tree. On macOS and Linux, Ctrl-C during transfer, verification or extraction stops the workers and removes staging files. A forced kill, crash or power loss can leave temporary files behind.
+**Transfer and extraction.** Large foreground downloads use HTTPS ranges and retry a failed batch as one GET. Up to three workers can fetch and verify upcoming components in private files. Rhun checks the exact length and SHA-256 of each archive before extracting it. It can unpack independent ZIP entries, XZ blocks and Zstandard frames concurrently. A single Deflate stream uses one worker. Overlays apply in selection order, and the tree is published only after all succeed.
+
+Reserve space for the expanded tree and in-flight archives. Use `--jobs 1` to reduce memory and disk use. On macOS and Linux, Ctrl-C stops workers and removes staging files. A forced kill, crash or power loss can leave temporary files behind.
 
 **Archive limits.** Use classic ZIP below 4 GiB, at most 30,000 entries and at most 8 GiB expanded. Use simple ASCII paths without traversal components or Windows device names. Archive comments, Windows symlinks, ZIP64 and zstd are unsupported. See [the extractor](../src/unpack.zig) for the exact path and link checks.

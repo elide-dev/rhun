@@ -212,6 +212,7 @@ fn distribution(r: *a.Release, line: Bytes) bool {
         if (!eq(format, "musl") and @import("selection.zig").version(format[7..]) == null) return false;
         format = fields.next() orelse return false;
     }
+    format = @import("selection.zig").archiveFormat(format) orelse format;
     const size = decimal(u32, fields.next() orelse return false) orelse return false;
     const sha = fields.next() orelse return false;
     const url = fields.next() orelse return false;
@@ -226,7 +227,7 @@ fn distribution(r: *a.Release, line: Bytes) bool {
         !copy(&asset.flavor, flavor) or !copy(&asset.format, format) or
         !copy(&asset.sha, sha) or !copy(&asset.url, url)) return false;
     asset.size = size;
-    if (!oneOf(format, &.{ "zip", "store", "txz", "tgz" }) and
+    if (!oneOf(format, &.{ "zip", "store", "txz", "tgz", "tzst" }) and
         (!native(asset) or asset.component[0] != 0)) return false;
 
     // Bandwidth and CPU may select variants, never the installation method.
@@ -291,6 +292,11 @@ fn descriptor(data: []u8, r: *a.Release) bool {
             if (r.count != 0 or r.endpoint[0] != 0 or !reporting(r, line["telemetry ".len..])) return false;
         } else if (mem.startsWith(u8, line, "question ")) {
             if (!question(r, line["question ".len..])) return false;
+        } else if (mem.startsWith(u8, line, "github ")) {
+            const url = line["github ".len..];
+            if (r.count == 0 or @import("github.zig").kind(url) == null) return false;
+            const asset = &r.assets[r.count - 1];
+            if (asset.github[0] != 0 or !copy(&asset.github, url)) return false;
         } else if (mem.startsWith(u8, line, "contents ")) {
             if (r.count == 0 or !contents(&r.assets[r.count - 1], line["contents ".len..])) return false;
         } else if (mem.startsWith(u8, line, "@github-v1 ")) {

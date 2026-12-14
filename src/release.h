@@ -14,7 +14,7 @@
 typedef struct {
   char os[16], arch[16], cpu[16], flavor[32], format[12];
   unsigned long long size;
-  char sha[65], url[1024];
+  char sha[65], url[1024], github[1024];
   char publisher[65], member[256];
   unsigned entries;
   unsigned long long expanded;

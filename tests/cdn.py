@@ -16,6 +16,9 @@ with TemporaryDirectory() as temp:
     run(BUILDER, "--cdn", base, prefix, source, release)
     before = source.read_text().splitlines()
     after = release.read_text().splitlines()
+    expected = [line.split()[-1] for line in before if " https://github.com/" in line]
+    assert [line.split()[1] for line in after if line.startswith("github ")] == expected
+    after = [line for line in after if not line.startswith("github ")]
     assert len(before) == len(after)
     for old, new in zip(before, after):
         if " https://" in old:
@@ -24,6 +27,14 @@ with TemporaryDirectory() as temp:
         else:
             assert new == old
     run(BUILDER, release, setup)
+    for extra, url_prefix in (([], f"{base}{prefix}/assets/"), (["--github"], "https://github.com/")):
+        result = json.loads(run(setup, "--plan", "--json", "--with-python", "--no-banner", *extra))
+        assert result["url"].startswith(url_prefix)
+        assert result["components"][0]["url"].startswith(url_prefix)
+        assert result["attested"]
+    rewritten = work / "second"
+    run(BUILDER, "--cdn", base, "second", release, rewritten)
+    assert rewritten.read_text().count("\ngithub ") == len(expected)
     run(BUILDER, "--bootstrap", base, prefix, setup, output)
     run(BUILDER, "--bootstrap", base, prefix, setup, output, ok=False)
     assert {p.name for p in output.iterdir()} == {"installer.exe", "install.sh", "install.ps1"}

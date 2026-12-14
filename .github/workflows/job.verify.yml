@@ -234,6 +234,11 @@ jobs:
         run: |
           if [ "$RUNNER_OS" != Windows ]; then chmod 700 build/rhun.exe; fi
           python tests/upgrade.py
+          python tests/fast_zip.py
+          python tests/events.py
+      - name: Render a GitHub Actions installation and check failure annotations
+        if: matrix.target == 'linux-amd64'
+        run: python tests/actions.py --hosted
       - name: Verify Universal 2 assembly and signed release binding
         run: python tests/macos_stage.py
       - name: Check signed native plans, approval and rejection before launch

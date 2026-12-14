@@ -69,6 +69,13 @@ export fn help(app: a.Presentation) void {
     p.row("--plan, --dry-run", "Show the selection and changes offline.");
     p.row("--require-sandbox", "Require Landlock and seccomp for a Linux plan.");
     p.row("--plan --json", "Write a machine-readable plan to stdout.");
+    if (portable) {
+        p.row("--events=jsonl", "Stream local installation events to stdout.");
+        p.row("--github-actions", "Group logs and append a GitHub step summary.");
+        p.row("--no-summary", "Let the calling action own its summary.");
+        p.row("--tool-cache", "Reuse verified archives in RUNNER_TOOL_CACHE.");
+    }
+    p.row("--github", "Prefer GitHub release assets when supplied.");
     p.row("--verify-only", if (native) "Verify payload and any native publisher without launching." else "Fetch and check the archive without installing.");
     if (portable) p.row("--list-files", "Verify the archive and list type, bytes and path.");
     p.row("--licenses", "Print embedded dependency licenses.");
@@ -107,7 +114,7 @@ export fn help(app: a.Presentation) void {
     if (portable) {
         if (native) p.row("Archive installs", "");
         p.row("--prefix, --install-dir DIR", "Override the destination.");
-        p.row("--installer-format FMT", "Select a published txz, tgz, zip or store archive.");
+        p.row("--installer-format FMT", "Select a published tzst, txz, tgz, zip or store archive.");
         p.row("--preserve-installer", "Keep verified downloads in the current directory.");
         p.row("--no-path", "Skip PATH and launcher changes.");
         p.row("--add-path", if (r.launcher[0] != 0) "Link into ~/.local/bin on Unix (default)." else "Append bin to your user PATH.");
@@ -116,7 +123,7 @@ export fn help(app: a.Presentation) void {
     }
     p.row("Network  /  TLS 1.3", "");
     p.row("--jobs N", "Use 1 to 16 workers for transfers and extraction.");
-    if (portable) p.row("--mbps N", "Choose ZIP encoding for this link speed in Mb/s.");
+    if (portable) p.row("--mbps N", "Estimate transfer and decoding at this speed in Mb/s.");
     p.row("--proxy URL", "Override environment routing with HTTP or HTTPS.");
     p.row("--no-proxy", "Ignore HTTPS_PROXY, ALL_PROXY and NO_PROXY.");
     if (r.endpoint[0] != 0) {

@@ -8,10 +8,14 @@ const Member = @import("zip.zig").Member;
 const Bytes = []const u8;
 const invalid = error.InvalidArchive;
 
+pub const Codec = enum(c_int) { deflate, gzip, xz, zstd };
+extern fn archive_open([*]const u8, u32, Codec) ?*anyopaque;
+extern fn archive_close(*anyopaque) void;
 extern fn archive_read(*anyopaque, [*]u8, *u32, *u32) c_int;
 
 pub const Stream = struct {
-    decoder: *anyopaque,
+    decoder: ?*anyopaque = null,
+    frames: @import("frames.zig").Frames = .{},
     buf: [65536]u8 = undefined,
     pending: Bytes = "",
     ended: bool = false,
@@ -19,25 +23,56 @@ pub const Stream = struct {
     path: [514]u8 = undefined,
     target: [512]u8 = undefined,
 
-    // Bound the complete stream including tar headers, metadata and padding.
-    fn chunk(self: *Stream, limit: usize) !Bytes {
-        if (self.pending.len == 0 and !self.ended) {
-            if (c.interrupted() != 0) return invalid;
+    pub fn open(data: Bytes, codec: Codec) !Stream {
+        if (codec == .zstd) return .{ .frames = .{ .rest = data } };
+        if (codec == .xz) {
+            if (try @import("xz.zig").Stream.open(data)) |index| return .{ .frames = .{ .indexed = index, .rest = data } };
+        }
+        return .{ .decoder = archive_open(data.ptr, @intCast(data.len), codec) orelse return invalid };
+    }
+
+    pub fn close(self: *Stream) void {
+        if (self.decoder) |decoder| archive_close(decoder);
+        self.frames.release();
+    }
+
+    fn refill(self: *Stream) !Bytes {
+        if (self.decoder == null) {
+            if (try self.frames.next()) |body| return body;
+            self.frames.release();
+            const rest = self.frames.rest;
+            if (rest.len == 0) {
+                self.ended = true;
+                return "";
+            }
+            const codec: Codec = if (self.frames.indexed != null) .xz else .zstd;
+            self.decoder = archive_open(rest.ptr, @intCast(rest.len), codec) orelse return invalid;
+        }
+        while (c.interrupted() == 0) {
             var len: u32 = self.buf.len;
             var remaining: u32 = undefined;
-            switch (archive_read(self.decoder, &self.buf, &len, &remaining)) {
+            switch (archive_read(self.decoder.?, &self.buf, &len, &remaining)) {
                 0 => if (len == 0) return invalid,
                 1 => {
                     if (remaining != 0) return invalid;
                     self.ended = true;
                 },
+                2 => continue, // Consumed input without producing any tar bytes.
                 else => return invalid,
             }
-            self.expanded += len;
-            if (self.expanded > (8 << 30) + (64 << 20)) return invalid;
-            self.pending = self.buf[0..len];
+            return self.buf[0..len];
         }
-        const bytes = self.pending[0..@min(limit, self.pending.len)];
+        return invalid;
+    }
+
+    // Bound the complete stream including tar headers, metadata and padding.
+    fn chunk(self: *Stream, limit: usize) !Bytes {
+        if (self.pending.len == 0 and !self.ended) {
+            self.pending = try self.refill();
+            self.expanded += self.pending.len;
+            if (self.expanded > (8 << 30) + (64 << 20)) return invalid;
+        }
+        const bytes = self.pending[0..@min(limit, self.pending.len, self.buf.len)];
         self.pending = self.pending[bytes.len..];
         return bytes;
     }

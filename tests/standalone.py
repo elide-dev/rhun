@@ -8,7 +8,7 @@ def loader_path(root):
     directory.mkdir()
     # Unix only needs tools for the APE shell stub. Windows runs the PE directly.
     if os.name != "nt":
-        for name in ("sh", "mktemp", "uname", "mkdir", "dd", "gzip", "mv", "chmod", "rm"):
+        for name in ("sh", "mktemp", "uname", "dd", "chmod", "rm"):
             if path := shutil.which(name, path="/usr/bin:/bin"):
                 (directory / name).symlink_to(path)
     return str(directory)
