@@ -212,7 +212,7 @@ class Transport(unittest.TestCase):
                 env = dict(os.environ, RUNNER_TOOL_CACHE=tmp, GITHUB_TOKEN="SECRET")
                 result = subprocess.run(["sh", app, "--proxy", proxy.url, "--jobs=1",
                                          "--prefix", dest, "--events=jsonl", "--no-telemetry", *args],
-                                        capture_output=True, text=True, timeout=30, env=env)
+                                        capture_output=True, text=True, timeout=30, env=env, cwd=work)
                 self.assertNotIn("SECRET", result.stdout + result.stderr)
                 events = [json.loads(line) for line in result.stdout.splitlines()]
                 self.assertEqual(events[-1]["error"], error)
@@ -240,6 +240,10 @@ class Transport(unittest.TestCase):
             failed = install("bad-cache", "--tool-cache", error="verify")
             self.assertNotIn("extract", failed)
             self.assertEqual(len(origin.requests), 3)
+
+            install("kept", "--github", "--preserve-installer")
+            self.assertEqual((work / "custom.zip").read_bytes(), self.payload)
+            self.assertFalse((work / "12345").exists())
 
     def test_keep_download(self):
         with serve(self.root, payload=self.payload) as origin:

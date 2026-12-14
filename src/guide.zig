@@ -2,6 +2,7 @@
 // trust decisions. Only the presentation layer changes with the terminal.
 const std = @import("std");
 const a = @import("abi.zig");
+const assetUrl = @import("fetch.zig").assetUrl;
 const c = @import("libc.zig");
 const options = @import("options");
 const questions = @import("questions.zig");
@@ -151,7 +152,7 @@ export fn distributions(r: *const a.Release) void {
     for (r.assets[0..r.count]) |*asset| {
         if (asset.component[0] != 0) _ = c.printf("--with-%s  ", &asset.component);
         if (asset.libc[0] != 0) _ = c.printf("%s  ", &asset.libc);
-        _ = c.printf("%s-%s %-4s  --%-12s %-5s %10llu bytes  %s\n", &asset.os, &asset.arch, &asset.cpu, &asset.flavor, &asset.format, asset.size, &asset.url);
+        _ = c.printf("%s-%s %-4s  --%-12s %-5s %10llu bytes  %s\n", &asset.os, &asset.arch, &asset.cpu, &asset.flavor, &asset.format, asset.size, assetUrl(asset));
     }
 }
 
@@ -211,7 +212,7 @@ fn writePlan(plan: *const a.Plan, route: Str, native: bool) !void {
         .trusted_attestation = app.signed_stage and r.attested,
         .source = if (r.attested) c.span(&r.source) else null,
         .commit = if (r.attested) c.span(&r.commit) else null,
-        .url = c.span(&asset.url),
+        .url = c.span(assetUrl(asset)),
         .archive = optional(plan.archive),
         .destination = optional(plan.prefix),
         .sandbox = optional(plan.sandbox),
@@ -231,7 +232,7 @@ fn writePlan(plan: *const a.Plan, route: Str, native: bool) !void {
             .format = c.span(&component.format),
             .bytes = component.size,
             .sha256 = c.span(&component.sha),
-            .url = c.span(&component.url),
+            .url = c.span(assetUrl(component)),
             .archive = optional(archive),
         });
     }
@@ -286,7 +287,7 @@ export fn describe(plan: *const a.Plan, json: bool) void {
     if (json) return writePlan(plan, route, native) catch a.die("cannot write JSON plan");
 
     _ = c.printf("%s %s | %s-%s %s | %s %s | %d workers\n", &r.name, &r.version, &asset.os, &asset.arch, &asset.cpu, &asset.flavor, &asset.format, app.jobs);
-    _ = c.printf("%s\n%llu bytes | SHA-256 %s\n", &asset.url, asset.size, &asset.sha);
+    _ = c.printf("%s\n%llu bytes | SHA-256 %s\n", assetUrl(asset), asset.size, &asset.sha);
     if (plan.archive != null) {
         const format: Str = if (c.eq(&asset.format, "zip")) "ZIP" else &asset.format;
         _ = c.printf("Local %s: %s\n", format, plan.archive);
@@ -294,7 +295,7 @@ export fn describe(plan: *const a.Plan, json: bool) void {
     if (asset.libc[0] != 0) _ = c.printf("Linux libc: %s\n", &asset.libc);
     for (plan.components[0..plan.component_count], 0..) |ptr, i| {
         const part: *const a.Asset = ptr;
-        _ = c.printf("Component %s: %s (%llu bytes)\n%s\nSHA-256 %s\n", &part.component, &part.format, part.size, plan.component_archives[i] orelse part.url[0..].ptr, &part.sha);
+        _ = c.printf("Component %s: %s (%llu bytes)\n%s\nSHA-256 %s\n", &part.component, &part.format, part.size, plan.component_archives[i] orelse assetUrl(part), &part.sha);
     }
     if (plan.preserve) _ = c.puts("Keep verified downloads in the current directory.");
     if (!native and r.manifest[0] != 0) _ = c.printf("Replace files listed in %s and preserve other files.\n", &r.manifest);

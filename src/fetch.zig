@@ -133,16 +133,22 @@ const Client = struct {
     }
 };
 
+pub var github = false;
+
+// Keep the signed primary URL intact, including the publisher's filename.
+pub fn assetUrl(asset: *const a.Asset) Str {
+    return if (github and asset.github[0] != 0) &asset.github else &asset.url;
+}
+
 // Null leaves environment routing in effect across redirects. An empty
 // override disables proxies, including ALL_PROXY.
-pub var github = false;
 var proxy_override: Str = null;
 
 // The browser URL and every custom mirror remain anonymous. libcurl's
 // restricted redirect policy drops Authorization on a change of origin.
 // HEADEROPT=SEPARATE also keeps origin headers out of proxy CONNECT.
 fn assetHeaders(client: *Client, asset: *const a.Asset) ConfigError!?*Headers {
-    if (@import("github.zig").kind(c.span(&asset.url)) != .api) return null;
+    if (@import("github.zig").kind(c.span(assetUrl(asset))) != .api) return null;
     var headers = curl_slist_append(null, "Accept: application/octet-stream") orelse return error.OptionFailed;
     errdefer curl_slist_free_all(headers);
     const token = if (github) c.span(c.getenv("GITHUB_TOKEN")) else "";
@@ -346,7 +352,7 @@ fn download(client: *Client, request: *Request) ConfigError!void {
     try client.https();
     const headers = try assetHeaders(client, part.asset);
     defer if (headers) |list| curl_slist_free_all(list);
-    try client.set(.URL, &part.asset.url);
+    try client.set(.URL, assetUrl(part.asset));
     try client.set(.XFERINFOFUNCTION, if (part.full or request.probe) progress else rangeProgress);
     try client.set(.NOPROGRESS, 0);
     try client.set(.FOLLOWLOCATION, 1);

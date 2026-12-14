@@ -534,6 +534,7 @@ export fn main(argc: c_int, argv: [*c][*c]u8) c_int {
     }
     if (actions or jsonl) {
         os_ignore_pipe();
+        @import("report.zig").beforeRedirection();
         events.open(actions and !jsonl, summary);
     }
     inspectSelf();
@@ -544,12 +545,7 @@ export fn main(argc: c_int, argv: [*c][*c]u8) c_int {
     app.signed_stage = options.signed_stage;
     const flags = arguments(args, &plan);
     if (jsonl != flags.jsonl or actions != flags.actions) die("unexpected output flag as option value");
-    if (flags.github) {
-        for (r.assets[0..r.count]) |*asset| {
-            if (asset.github[0] != 0) asset.url = asset.github;
-        }
-        @import("fetch.zig").github = true;
-    }
+    @import("fetch.zig").github = flags.github;
     if (!flags.no_banner) {
         if (options.signed_stage) {
             _ = c.fputs("OpenPGP signature and stage SHA-256 verified\n", c.stderr());

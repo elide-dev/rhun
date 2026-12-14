@@ -14,6 +14,16 @@ fn veto(v: []const u8) bool {
     return v.len > 0 and !is(v, "0") and !is(v, "off") and !is(v, "no") and !is(v, "false");
 }
 
+// Machine output redirects the standard descriptors before argument parsing.
+// Keep the original terminal policy without enabling interactive prompts.
+var original_terminal: ?bool = null;
+fn terminalAttached() bool {
+    return c.isatty(2) != 0 and c.isatty(1) != 0;
+}
+pub fn beforeRedirection() void {
+    original_terminal = terminalAttached();
+}
+
 pub export fn report_policy(raw: [*c]a.Plan, allow: bool, opt_out: bool) void {
     const p: *a.Plan = raw;
     const release: *const a.Release = p.app.release;
@@ -31,7 +41,7 @@ pub export fn report_policy(raw: [*c]a.Plan, allow: bool, opt_out: bool) void {
     const explicit = allow or yes(pref) or yes(legacy);
     if (p.archive != null and !explicit) return;
     p.report_success = explicit or release.opt_out;
-    const terminal = c.isatty(2) != 0 and c.isatty(1) != 0;
+    const terminal = original_terminal orelse terminalAttached();
     p.ask_failure = release.interactive and release.questions[a.REPORT][0] != 0 and a.prompt_supported(p);
     // A person at a terminal never implicitly consents to sending failures.
     p.report_failure = p.report_success and !p.ask_failure and (!terminal or explicit);

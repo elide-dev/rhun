@@ -10,7 +10,7 @@ pub const Payload = extern struct {
     marker: [40]u8,
     cfg: a.Config,
     size: u64,
-    image: [5 << 20]u8,
+    image: [6 << 20]u8,
 };
 comptime {
     if (@offsetOf(Payload, "image") != 656) @compileError("macOS payload layout changed");
