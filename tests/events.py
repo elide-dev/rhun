@@ -37,7 +37,9 @@ class Events(unittest.TestCase):
                             "--prefix", "PRIVATE-prefix", "--archive", "PRIVATE-base.zip", *options],
                            env=dict(os.environ, GITHUB_TOKEN="PRIVATE", INSTALLER_TELEMETRY="1"),
                            cwd=self.root, capture_output=True, text=True, timeout=45)
-        self.assertEqual(p.returncode, 1 if error else 0, p.stderr)
+        # Cosmopolitan 5 returns POSIX wait status to a Win32 parent.
+        status = 1 if error else 0
+        self.assertEqual(p.returncode, status << 8 if OS == "windows" else status, p.stderr)
         self.assertNotIn("PRIVATE", p.stdout)
         records = [json.loads(line) for line in p.stdout.splitlines()]
         self.assertEqual(records[-1]["event"], "result")
