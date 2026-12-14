@@ -44,13 +44,14 @@ typedef struct {
   int used, col, width, depth, last;
   bool unicode;
 } Canvas;
-static void add(Canvas *c, int cols, const char *format, ...) {
+__attribute__((format(printf, 3, 4))) static void add(Canvas *c, int cols,
+                                                      const char *format, ...) {
   va_list args;
   va_start(args, format);
   size_t left = sizeof c->data - c->used;
   int n = vsnprintf(c->data + c->used, left, format, args);
   va_end(args);
-  if (n >= 0 && n < left) {
+  if (n >= 0 && (size_t)n < left) {
     c->used += n;
     c->col += cols;
   }
@@ -353,8 +354,9 @@ static void stats(Canvas *c, const Frame *f) {
     snprintf(right, sizeof right, "%d worker%s  /  %.1fs", f->app.jobs,
              f->app.jobs == 1 ? "" : "s", f->elapsed);
   text(c, left);
-  if (strlen(right) + 2 + c->col <= c->width) {
-    spaces(c, c->width - strlen(right) - c->col);
+  int right_width = (int)strlen(right);
+  if (right_width + 2 + c->col <= c->width) {
+    spaces(c, c->width - right_width - c->col);
     text(c, right);
   }
 }

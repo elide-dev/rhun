@@ -88,6 +88,7 @@ static bool extract(Entry *e) {
   return result == 0 && ok;
 }
 static void *worker(void *unused) {
+  (void)unused;
   while (!failed && !interrupted) {
     unsigned i = atomic_fetch_add(&cursor, 1);
     if (i >= count)
@@ -208,16 +209,16 @@ static bool unpack_archive(unsigned char *z, size_t len, const char *root,
       e->mode = S_IFDIR;
     else if ((e->mode & S_IFMT) && !S_ISREG(e->mode) && !S_ISLNK(e->mode))
       return false;
-    if (snprintf(e->path, sizeof e->path, "%s/%.*s", root, (int)(n - dir),
-                 ZIP_CFILE_NAME(c)) >= sizeof e->path ||
+    if ((size_t)snprintf(e->path, sizeof e->path, "%s/%.*s", root,
+                         (int)(n - dir), ZIP_CFILE_NAME(c)) >= sizeof e->path ||
         !safe(e->path + strlen(root) + 1))
       return false;
     if (asset->entries) {
       const char *name = e->path + strlen(root) + 1;
-      size_t n = strcspn(name, "/");
+      size_t root_len = strcspn(name, "/");
       const char *part = names;
       for (; *part; part += strlen(part) + 1)
-        if (strlen(part) == n && !memcmp(part, name, n))
+        if (strlen(part) == root_len && !memcmp(part, name, root_len))
           break;
       if (!*part)
         return false;

@@ -20,7 +20,7 @@
 #ifndef RHUN_MACOS
 asm(".pushsection .rodata\nlicenses:\n.incbin \"build/curl-8.24.0/COPYING\"\n"
     ".incbin \"build/tls/LICENSE\"\n.byte 0\n.popsection");
-static volatile Config settings = {STAMP};
+static volatile Config settings = {.stamp = STAMP};
 #endif
 extern char licenses[];
 static Release r;
@@ -123,7 +123,7 @@ static bool avx2(void) {
 #endif
   return false;
 }
-static void verify(Asset *a, unsigned char *buf) {
+static void verify(Asset *a, const unsigned char *data) {
   unsigned char hash[32];
   char hex[65];
   ui_phase(VERIFY, a->size);
@@ -136,7 +136,7 @@ static void verify(Asset *a, unsigned char *buf) {
     size_t n = a->size - i;
     if (n > 1 << 20)
       n = 1 << 20;
-    if (mbedtls_sha256_update(&ctx, buf + i, n))
+    if (mbedtls_sha256_update(&ctx, data + i, n))
       failure("SHA-256 failed");
     i += n;
     ui_update(i);
@@ -145,7 +145,7 @@ static void verify(Asset *a, unsigned char *buf) {
     failure("SHA-256 failed");
   mbedtls_sha256_free(&ctx);
   for (int i = 0; i < 32; i++)
-    sprintf(hex + i * 2, "%02x", hash[i]);
+    snprintf(hex + i * 2, 3, "%02x", hash[i]);
   if (strcmp(hex, a->sha))
     failure("SHA-256 mismatch");
 }
@@ -493,7 +493,8 @@ int main(int argc, char **argv) {
     if (!base || !*base)
       base = IsWindows() ? getenv("TEMP") : "/tmp";
     if (!base || !*base || (native && !absolute_temp(base)) ||
-        snprintf(tmp, sizeof tmp, "%s/install-XXXXXX", base) >= sizeof tmp ||
+        (size_t)snprintf(tmp, sizeof tmp, "%s/install-XXXXXX", base) >=
+            sizeof tmp ||
         !mkdtemp(tmp))
       die("cannot create private verification directory");
     if (native)
@@ -508,8 +509,8 @@ int main(int argc, char **argv) {
       if (!plan.home || !*plan.home)
         plan.home = getenv("USERPROFILE");
       if (!plan.home || !*plan.home ||
-          snprintf(dest, sizeof dest, "%s/.%s-%s-%s", plan.home, r.name,
-                   r.version, variant) >= sizeof dest)
+          (size_t)snprintf(dest, sizeof dest, "%s/.%s-%s-%s", plan.home, r.name,
+                           r.version, variant) >= sizeof dest)
         die("specify --prefix");
       prefix = dest;
     }

@@ -235,7 +235,7 @@ static bool reporting(Release *r, const char *p) {
   return true;
 }
 
-static bool parse(char *data, Release *r) {
+static inline bool parse(char *data, Release *r) {
   char *save, *line = strtok_r(data, "\n", &save), extra;
   if (!line || !branding(line, r))
     return false;
@@ -310,7 +310,7 @@ static bool parse(char *data, Release *r) {
     return false;
   return r->count > 0;
 }
-static void die(const char *why) {
+static inline void die(const char *why) {
 #ifdef BUILDER
   fprintf(stderr, "rhun: %s\n", why);
 #else

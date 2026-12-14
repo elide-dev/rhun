@@ -1,6 +1,6 @@
 // Keep installation and verification in the signed CLI. A window only owns
 // the reviewed arguments, the current child and its presentation.
-#include "../release.h"
+#include "payload.h"
 #include "../skin.h"
 #import <AppKit/AppKit.h>
 
@@ -150,7 +150,7 @@ static NSAttributedString *review(NSDictionary *plan) {
   NSTextField *title = label(_window.title);
   title.font = [NSFont systemFontOfSize:23 weight:NSFontWeightSemibold];
   title.toolTip = _window.title;
-#if __arm64__
+#ifdef __arm64__
   const char *arch = "arm64";
   NSString *cpu = @"Apple silicon";
   bool avx2 = false;

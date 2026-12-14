@@ -107,7 +107,7 @@ void cdn_release(const char *base, const char *prefix, const Byte *data,
                      a->cpu, a->flavor, a->format, a->size, a->sha, root, name);
     } else
       len = snprintf(result + used, sizeof result - used, "%s\n", line);
-    if (len < 0 || len >= sizeof result - used)
+    if (len < 0 || (size_t)len >= sizeof result - used)
       die("CDN descriptor too long");
     used += len;
   }
@@ -146,7 +146,7 @@ void bootstrap(const char *base, const char *prefix, const Byte *data, size_t n,
   if (mbedtls_sha256(data, n, sha, 0))
     die("SHA-256 failed");
   for (int i = 0; i < 32; i++)
-    sprintf(hex + 2 * i, "%02x", sha[i]);
+    snprintf(hex + 2 * i, 3, "%02x", sha[i]);
   if (strlen(dir) > 1100 || mkdir(dir, 0700))
     die("choose a new launcher output directory");
   snprintf(path, sizeof path, "%s/installer.exe", dir);

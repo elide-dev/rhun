@@ -137,7 +137,7 @@ static void send_report(const Plan *p, Result final, long long elapsed) {
       (long long)time(NULL) / 60 * 60, ok ? 9 : 17, ok ? "INFO" : "ERROR",
       event, ok ? "success" : "failure", event, ok ? "true" : "false", event,
       bucket(elapsed), bucket(final.download_ms), error);
-  if (n > 0 && n < sizeof json)
+  if (n > 0 && (size_t)n < sizeof json)
     transport_post(r->endpoint, r->project, json);
 }
 

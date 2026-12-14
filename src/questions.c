@@ -87,8 +87,8 @@ static bool discover(const char *tool, bool show) {
     bool absolute = *path == '/' || (IsWindows() && n > 2 && path[1] == ':' &&
                                      (path[2] == '/' || path[2] == '\\'));
     if (absolute && n < sizeof file &&
-        snprintf(file, sizeof file, "%.*s/%s%s", (int)n, path, tool,
-                 IsWindows() ? ".exe" : "") < sizeof file &&
+        (size_t)snprintf(file, sizeof file, "%.*s/%s%s", (int)n, path, tool,
+                         IsWindows() ? ".exe" : "") < sizeof file &&
         !stat(file, &st) && S_ISREG(st.st_mode) && !access(file, X_OK)) {
       if (!show)
         return true;
@@ -167,7 +167,8 @@ bool record_install(const Plan *p, const char *root) {
   if (!enabled(p))
     return true;
   char file[1200];
-  if (snprintf(file, sizeof file, "%s/.install-receipt", root) >= sizeof file)
+  if ((size_t)snprintf(file, sizeof file, "%s/.install-receipt", root) >=
+      sizeof file)
     return false;
   int fd = open(file, O_WRONLY | O_CREAT | O_EXCL, 0600);
   if (fd < 0)
@@ -175,7 +176,7 @@ bool record_install(const Plan *p, const char *root) {
   char data[256];
   int n = snprintf(data, sizeof data, "Receipt 1\n%s\n%s\n",
                    p->app.release->name, base(p->prefix));
-  bool ok = n > 0 && n < sizeof data && write(fd, data, n) == n;
+  bool ok = n > 0 && (size_t)n < sizeof data && write(fd, data, n) == n;
   return !close(fd) && ok;
 }
 
@@ -185,11 +186,12 @@ static bool receipt(const Plan *p, const char *path, struct stat *st) {
   char file[1200], data[256], expected[256];
   int len = snprintf(expected, sizeof expected, "Receipt 1\n%s\n%s\n",
                      p->app.release->name, base(path));
-  if (len < 1 || len >= sizeof expected)
+  if (len < 1 || (size_t)len >= sizeof expected)
     return false;
   struct stat marker;
   if (lstat(path, st) || !S_ISDIR(st->st_mode) || st->st_uid != geteuid() ||
-      snprintf(file, sizeof file, "%s/.install-receipt", path) >= sizeof file ||
+      (size_t)snprintf(file, sizeof file, "%s/.install-receipt", path) >=
+          sizeof file ||
       lstat(file, &marker) || !S_ISREG(marker.st_mode) ||
       marker.st_uid != geteuid() || marker.st_nlink != 1 ||
       marker.st_size != len)
@@ -257,8 +259,8 @@ bool archive_previous(const Plan *p) {
   struct stat st;
   if (receipt(p, p->previous, &st) && st.st_dev == p->device &&
       st.st_ino == p->inode &&
-      snprintf(backup, sizeof backup, "%s/.%s-backup-XXXXXX", p->home,
-               p->app.release->name) < sizeof backup &&
+      (size_t)snprintf(backup, sizeof backup, "%s/.%s-backup-XXXXXX", p->home,
+                       p->app.release->name) < sizeof backup &&
       mkdtemp(backup)) {
     snprintf(to, sizeof to, "%s/%s", backup, base(p->previous));
     if (!rename(p->previous, to)) {
@@ -276,7 +278,7 @@ bool archive_previous(const Plan *p) {
 static void detail(const char *key, const char *value) {
   accent(stderr, term, skin.color[2]);
   fprintf(stderr, "  %-12s\033[0m", key);
-  if (14 + strlen(value) > term.width)
+  if (14 + (int)strlen(value) > term.width)
     fputs("\n    ", stderr);
   fprintf(stderr, "%s\n", value);
 }

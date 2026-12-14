@@ -20,7 +20,7 @@ static void header(Byte *dst, const Byte *stage, const Config *cfg) {
   check(!mbedtls_sha256(stage, cfg->length, hash, 0));
   memcpy(dst, PREFIX, sizeof(PREFIX) - 1);
   for (int i = 0; i < 32; i++)
-    sprintf((char *)dst + sizeof(PREFIX) - 1 + 2 * i, "%02x", hash[i]);
+    snprintf((char *)dst + sizeof(PREFIX) - 1 + 2 * i, 3, "%02x", hash[i]);
   dst[HEADER - 1] = '\n';
 }
 void prepare(const Byte *stage, const Config *cfg, Envelope *e, const Byte *raw,
