@@ -1,14 +1,19 @@
-"""Offline native smoke test for one shared pair of Rhun artifacts."""
+"""Offline native smoke test for standalone Rhun artifacts."""
 import argparse
 import hashlib
+from io import BytesIO
 import json
 import os
 from pathlib import Path
 import platform
 import shutil
 import subprocess
+import tarfile
 from tempfile import TemporaryDirectory
 import zipfile
+
+from native_descriptor import signing_key
+from standalone import loader_path
 
 
 def smoke(root, builder, installer):
@@ -29,7 +34,8 @@ def smoke(root, builder, installer):
     home, scratch = root / "home", root / "tmp"
     home.mkdir()
     scratch.mkdir()
-    env = dict(os.environ, HOME=str(home), USERPROFILE=str(home), TMPDIR=str(scratch),
+    env = dict(os.environ, PATH=loader_path(root),
+               HOME=str(home), USERPROFILE=str(home), TMPDIR=str(scratch),
                TMP=str(scratch), TEMP=str(scratch), CI="true", DO_NOT_TRACK="1")
 
     def run(exe, *args, error=None):
@@ -78,18 +84,29 @@ def smoke(root, builder, installer):
     assert (root / "rebuilt.exe").read_bytes() == elide.read_bytes()
 
     files = {"bin/hello.txt": b"hello\n" * 4096, "README.txt": b"native smoke test\n"}
+    expanded = sum(map(len, files.values()))
+
+    def release(path, fmt, payload):
+        digest = hashlib.sha256(payload).hexdigest()
+        path.write_bytes((
+            "Smoke 1.0 39\n"
+            f"{system} {arch} base default {fmt} {len(payload)} {digest} https://example.invalid/app.{fmt}\n"
+            f"contents {len(files)} {expanded} bin,README.txt\n"
+        ).encode())
+        return digest
+
+    def check_tree(before, dest):
+        for name, data in files.items():
+            assert (dest / name).read_bytes() == data
+        expected = before | {dest, dest / "bin"} | {dest / name for name in files}
+        assert set(root.rglob("*")) == expected, set(root.rglob("*")) ^ expected
+
     archive = root / "local package.zip"
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
         for path, data in files.items():
             z.writestr(path, data)
     payload = archive.read_bytes()
-    digest = hashlib.sha256(payload).hexdigest()
-    expanded = sum(map(len, files.values()))
-    (root / "release.rhun").write_bytes((
-        "Smoke 1.0 39\n"
-        f"{system} {arch} base default zip {len(payload)} {digest} https://example.invalid/app.zip\n"
-        f"contents {len(files)} {expanded} bin,README.txt\n"
-    ).encode())
+    digest = release(root / "release.rhun", "zip", payload)
     app = root / "setup.exe"
     run(tool, "release.rhun", app.name)
     dest = root / "installed app"
@@ -108,14 +125,33 @@ def smoke(root, builder, installer):
     archive.write_bytes(payload)
     run(app, *options)
     run(app, *options, error="destination must be new")
-    for name, data in files.items():
-        assert (dest / name).read_bytes() == data
     with app.open("ab") as modified:
         modified.write(b"unexpected trailing bytes")
     run(app, "--plan", "--json", error="installer integrity check failed")
-    expected = before | {dest, dest / "bin"} | {dest / name for name in files}
-    assert set(root.rglob("*")) == expected, set(root.rglob("*")) ^ expected
-    print(f"{target} passed Elide {version}, reproducible packaging, local install and tamper checks")
+    check_tree(before, dest)
+
+    # Exercise the separate signed stage and the XZ reader. Only the test
+    # harness uses host GnuPG, outside the builder and installer environment.
+    txz = root / "package.txz"
+    with tarfile.open(txz, "w:xz") as tar:
+        for name, data in files.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, BytesIO(data))
+    release(root / "signed.rhun", "txz", txz.read_bytes())
+    signed = root / "signed.exe"
+    prepared = root / "elide.run"
+    with signing_key(root) as (key, sign):
+        run(tool, "--prepare", key, "signed.rhun", prepared)
+        run(tool, "--seal", key, prepared, sign(prepared), signed)
+        run(tool, "--verify", key, signed)
+    assert json.loads(run(signed, "--plan", "--json"))["signed"]
+    before = set(root.rglob("*"))
+    dest = root / "signed app"
+    run(signed, "--archive", txz.name, "--prefix", dest.name)
+    check_tree(before, dest)
+    print(f"{target} passed standalone Elide {version}, reproducible packaging, "
+          "ZIP and signed TXZ installs and tamper checks")
 
 
 if __name__ == "__main__":

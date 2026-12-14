@@ -28,8 +28,15 @@ HEADERS = $(wildcard src/*.h)
 ABI = src/runtime_abi.c src/os_abi.c src/crypto_abi.c
 STAGE = $(ABI) src/stage_abi.c src/archive_abi.c src/ui_abi.c src/curl_abi.c
 CRYPTO = $(TLS)/library/libmbedcrypto.a
-COMMON = $(HEADERS) scripts/ephemeral.py build/deps
+APE_SOURCE = $(COSMO)/bin/ape-m1.c
+APE_LOADER = $(PROJECT)build/ape-m1
+COMMON = $(HEADERS) scripts/ephemeral.py $(APE_LOADER) build/deps
 NATIVE = scripts/native/macos.sh scripts/native/windows.ps1
+
+# Cross-compile the pinned Apple silicon loader once, including on Linux.
+# This is independent of the optional Universal 2 installer template.
+$(APE_LOADER): $(APE_SOURCE) $(PROJECT)scripts/loader.py $(TOOLCHAIN)
+	python3 $(PROJECT)scripts/loader.py $< $@
 
 # Generate once per feature set. Only the target ABI adapters receive the
 # SDK headers and the strict hand-written C warning policy.
@@ -47,11 +54,11 @@ build/zig/%.o: $(ZIG) build/zig/tui-config $(TUI)
 
 build/stage.exe: build/zig/stage.o $(STAGE) $(COMMON) $(XZ)/.ready
 	$(COSMO)/bin/cosmocc $(FLAGS) $(XZFLAGS) -o $@ $< $(STAGE) $(LIBS)
-	python3 scripts/ephemeral.py $@
+	python3 scripts/ephemeral.py $@ $(APE_SOURCE) $(APE_LOADER)
 
 build/signed-stage.exe: build/zig/signed.o $(NATIVE) $(STAGE) $(COMMON) $(XZ)/.ready
 	$(COSMO)/bin/cosmocc $(FLAGS) $(XZFLAGS) -DREQUIRE_SIGNATURE -o $@ $< $(STAGE) $(LIBS)
-	python3 scripts/ephemeral.py $@
+	python3 scripts/ephemeral.py $@ $(APE_SOURCE) $(APE_LOADER)
 
 # A Mac can compile the Apple SDK template locally. Linux CI takes the
 # digest-checked result from the same checkout and assembles the final APE.
@@ -85,7 +92,7 @@ build/mode-$(MACOS):
 
 build/rhun.exe: build/zig/builder$(APPLE).o build/mode-$(MACOS) $(APPLE_DEPS) $(ABI) src/builder_abi.c scripts/bootstrap/install.sh scripts/bootstrap/install.ps1 $(COMMON) build/stage.exe build/signed-stage.exe
 	$(COSMO)/bin/cosmocc $(FLAGS) -DBUILDER $(APPLE_FLAGS) -o $@ $< $(ABI) src/builder_abi.c $(CRYPTO)
-	python3 scripts/ephemeral.py $@
+	python3 scripts/ephemeral.py $@ $(APE_SOURCE) $(APE_LOADER)
 
 build/elide-install.exe: build/rhun.exe examples/elide.rhun
 	rm -f $@.tmp

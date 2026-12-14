@@ -70,7 +70,7 @@ rhun_verify(
 2. [Sign the prepared bytes](../docs/guide.md#sign-a-release) outside Bazel. Place the detached OpenPGP signature in the package as `release.run.sig`.
 3. Run `bazel build //:setup //:check`. Sealing checks the signature and verifies the resulting `bazel-bin/setup.exe`. The separate check target also accepts an existing installer and writes `bazel-bin/check.verified` on success. Consume the stamp as a build dependency when gating another target.
 
-Bazel can cache successful actions. Use trusted caches or independently verify the downloaded installer with a trusted builder before publishing. The execution environment needs Bash, standard POSIX tools, `mktemp`, and temporary storage that permits executing the Cosmopolitan loader. On Apple Silicon the loader may require the Xcode command line tools.
+Bazel can cache successful actions. Use trusted caches or independently verify the downloaded installer with a trusted builder before publishing. The execution environment needs Bash, [basic shell utilities](../docs/guide.md#running-the-portable-executable) and temporary storage that permits executing the bundled Cosmopolitan loader.
 
 ## Test
 
