@@ -14,7 +14,40 @@ permissions:
   actions: read
 
 jobs:
+  macos:
+    name: Compile Universal 2 template
+    runs-on: macos-15
+    timeout-minutes: 15
+    outputs:
+      artifact: ${{ steps.template.outputs.artifact }}
+      digest: ${{ steps.template.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+        with:
+          version: 2026.11.1
+          install_args: github:jart/cosmopolitan
+          cache: false
+      - name: Compile the unsigned template with the Apple SDK
+        id: template
+        run: |
+          make build/macos-stage.z
+          echo "artifact=macos-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+          echo "digest=$(shasum -a 256 build/macos-stage.z | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.template.outputs.artifact }}
+          path: build/macos-stage.z
+          if-no-files-found: error
+          retention-days: 7
+
   build:
+    needs: macos
     name: Build on Linux x86-64
     # Default to the hosted eight-core pool. Never schedule PRs on a private pool.
     runs-on: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && (vars.RHUN_BUILD_RUNNER || 'ubuntu-latest-8-cores') || 'ubuntu-24.04' }}
@@ -23,6 +56,7 @@ jobs:
       artifact: ${{ steps.manifest.outputs.artifact }}
       digest: ${{ steps.manifest.outputs.digest }}
     env:
+      MACOS: '1'
       MISE_AUTO_INSTALL: 'false'
       MISE_TASK_RUN_AUTO_INSTALL: 'false'
     steps:
@@ -40,8 +74,15 @@ jobs:
           version: 2026.11.1
           install_args: github:jart/cosmopolitan
           cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.macos.outputs.artifact }}
+          path: build
       - name: Build the portable builder and example
+        env:
+          TEMPLATE_DIGEST: ${{ needs.macos.outputs.digest }}
         run: |
+          printf '%s  build/macos-stage.z\n' "$TEMPLATE_DIGEST" | sha256sum --check --strict
           test "$(uname -sm)" = 'Linux x86_64'
           mise run build
       - name: Record the exact build under test
@@ -107,12 +148,17 @@ jobs:
           EXPECTED_TARGET: ${{ matrix.target }}
           EXPECTED_BUILDER: ${{ needs.build.outputs.digest }}
         run: python tests/ci.py build/rhun.exe build/elide-install.exe
+      - name: Verify Universal 2 assembly and signed release binding
+        run: python tests/macos_stage.py
       - name: Check signed native plans, approval and rejection before launch
         if: runner.os != 'Linux'
         run: python tests/native_stage.py
       - name: Exercise macOS publisher checks and disk image cleanup
         if: runner.os == 'macOS'
-        run: python tests/native_macos.py
+        run: |
+          python tests/native_macos.py
+          python tests/macos_sign.py
+          python tests/macos_gui.py
       - name: Exercise Windows Authenticode, elevation and process exit handling
         if: ${{ !cancelled() && runner.os == 'Windows' && steps.binaries.outcome == 'success' }}
         run: python tests/native_windows.py build/rhun.exe

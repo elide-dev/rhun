@@ -4,7 +4,7 @@
 
 This guide takes you from an offline test with a tiny ZIP to a signed, multi-platform release. Run the commands from the repository root unless a step specifies another directory.
 
-**Rhun is a release tool.** Run it in a temporary workspace, publish your product installer and discard the builder. Your users see your product name and version. They never install Rhun. The same executable runs on Linux, macOS and Windows, either directly or through [generated curl and PowerShell launchers](distribution.md).
+**Rhun is a release tool.** Run it in a temporary workspace, publish your product installer and discard the builder. Your users see your product name and version. They never install Rhun. The same portable executable runs on Linux, macOS and Windows, either directly or through [generated curl and PowerShell launchers](distribution.md).
 
 HTTPS, ZIP extraction and signature checks are built in. A ZIP install leaves only the software tree by default. Signed releases can also open a [native graphical installer](#native-installers). PATH integration, Windows registration, guided setup and [installation reports](reporting.md) are optional. No background service, post-install script or updater runs.
 
@@ -29,6 +29,8 @@ mise run build
 ```
 
 The source build needs Python 3.11+, mise, make, curl, tar with xz and bzip2 support, and shasum. It downloads Cosmocc 5.0.0 and the pinned Elide development CLI. The [bootstrap script](../scripts/deps.sh) verifies the Mbed TLS, curl and CA bundle downloads before building. Once you have `build/rhun.exe`, you can package new releases without recompiling C.
+
+On macOS the source build also uses the Apple SDK to compile a Universal 2 template. Release builders include it. See [Mac packaging](macos.md#build-from-source) for portable-only builds.
 
 ### Build your first installer
 
@@ -134,6 +136,17 @@ linux arm64 base default zip 627381691 6914f1433bad00fea5b4b36c78f63d831bbe3a740
 Fields are whitespace-delimited. Use letters, digits, dots, underscores and hyphens in the name, version and variant. Variant names cannot collide with installer options. Keep the descriptor under 32 KiB including its generated header and terminating NUL. Up to 64 distributions are supported. Each combination of OS, architecture, CPU, variant and format must be unique.
 
 An optional `contents` line directly after a ZIP records the number of central directory entries, total expanded bytes and comma-separated top-level names. For the Linux arm64 row above, the line is `contents 1882 1713889874 LICENSE.txt,README.txt,bin,conf,doc,include,lib,release`. Rhun compares all three fields with the verified ZIP before extracting it.
+
+## Mac packaging
+
+To distribute the installer itself through Finder, [sign your release](#sign-a-release) and build a [native Mac installer](macos.md). Choose a command-line executable, an app or a disk image. For a local test on macOS, use the following command.
+
+```sh
+sh build/rhun.exe --macos release.gpg install.exe "Install Elide.app" \
+  --id dev.elide.installer --ad-hoc
+```
+
+[Preview the review window](elide-macos.png). Use Developer ID and [notarize before distributing](macos.md#sign-and-notarize). The Mac app can install a ZIP directly or open a verified second installer.
 
 ## Native installers
 
@@ -452,6 +465,7 @@ For a new version, independently review the runtime commit and update `VERSION` 
 | `--verify-only` | Verify a ZIP or native installer and its publisher without installing |
 | `--list-files` | Verify a ZIP and emit its file list |
 | `--allow-native` | Authorize a [native graphical installer](#native-installers) after verification |
+| `--gui` | Open the [native Mac review window](macos.md) from a Mach-O installer. Use this option alone |
 | `--interactive` | Ask the questions enabled by the release in a supported human terminal |
 | `--require-attestation` | Reject unsigned installers and missing upstream proof |
 | `--add-path` · `--shell NAME` | Append the installed bin directory to user PATH. Select the Unix profile explicitly if needed |

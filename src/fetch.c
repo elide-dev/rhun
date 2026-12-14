@@ -2,8 +2,10 @@
 #include "work.h"
 #include <curl/curl.h>
 #include <time.h>
+#ifndef RHUN_MACOS
 asm(".pushsection .rodata\nroots:\n.incbin \"build/ca.pem\"\n.byte "
     "0\nroots_end:\n.popsection");
+#endif
 extern char roots[], roots_end[];
 typedef struct {
   const Asset *a;

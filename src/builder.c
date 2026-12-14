@@ -1,5 +1,5 @@
 #include "cdn.h"
-#include "seal.h"
+#include "builder.h"
 #include <spawn.h>
 #include <sys/wait.h>
 asm(".pushsection .rodata\n"
@@ -21,15 +21,20 @@ static size_t readfile(const char *name, Byte *data, size_t cap) {
     fclose(f);
   return n;
 }
-static void save(const char *name, const Byte *data, size_t len, int mode) {
+bool write_new(const char *name, const Byte *data, size_t len, int mode) {
   int fd = open(name, O_CREAT | O_EXCL | O_WRONLY, mode);
   if (fd < 0)
-    die("cannot create output (already exists?)");
+    return false;
   bool ok = write(fd, data, len) == len;
   if (close(fd) || !ok) {
     unlink(name);
-    die("cannot write output");
+    return false;
   }
+  return true;
+}
+static void save(const char *name, const Byte *data, size_t len, int mode) {
+  if (!write_new(name, data, len, mode))
+    die("cannot create output (already exists?)");
 }
 static Byte *personalize(Config *cfg, bool sign) {
   const Byte *base = sign ? sealed : stage;
@@ -131,6 +136,12 @@ int main(int argc, char **argv) {
          "  rhun.exe --prepare PUBLIC.gpg RELEASE.rhun elide.run\n"
          "  rhun.exe --seal PUBLIC.gpg elide.run elide.run.sig OUTPUT.exe\n"
          "  rhun.exe --verify PUBLIC.gpg INSTALLER.exe\n"
+#ifdef WITH_MACOS
+         "  rhun.exe --macos PUBLIC.gpg INSTALLER.exe OUTPUT --id BUNDLE_ID\n"
+         "    --identity NAME --notary-profile PROFILE   Sign and notarize a CLI, .app or .dmg\n"
+         "    --ad-hoc                                  Local tests only\n"
+         "  rhun.exe --macos PUBLIC.gpg INSTALLER.exe FILE --unsigned   For later signing\n"
+#endif
          "  rhun.exe --run-stdin PUBLIC.gpg -- [OPTIONS] < INSTALLER.exe\n"
          "  rhun.exe --cdn BASE_URL PREFIX RELEASE.rhun NEW.rhun\n"
          "  rhun.exe --bootstrap BASE_URL PREFIX INSTALLER.exe NEW_DIR\n"
@@ -161,7 +172,12 @@ int main(int argc, char **argv) {
   bool verify = argc == 4 && !strcmp(argv[1], "--verify");
   bool stream =
       argc >= 4 && !strcmp(argv[1], "--run-stdin") && !strcmp(argv[3], "--");
-  bool sign = prep || seal || verify || stream;
+  bool mac = argc >= 6 && !strcmp(argv[1], "--macos");
+#ifndef WITH_MACOS
+  if (mac)
+    die("this builder lacks the macOS template (use the release builder)");
+#endif
+  bool sign = prep || seal || verify || stream || mac;
   if (!sign && (argc != 3 || argv[1][0] == '-'))
     die("usage: rhun.exe RELEASE OUTPUT.exe\n"
         "  --prepare PUBLIC.gpg RELEASE elide.run\n"
@@ -180,7 +196,7 @@ int main(int argc, char **argv) {
   }
   Byte *image = personalize(&cfg, sign);
   const char *output = argv[argc - 1];
-  if (verify || stream) {
+  if (verify || stream || mac) {
     Byte *candidate = malloc(MAX_IMAGE);
     if (!candidate)
       die("out of memory");
@@ -188,6 +204,10 @@ int main(int argc, char **argv) {
     if (n < cfg.length || memcmp(candidate, image, cfg.length))
       die("installer differs from trusted stage or key");
     inspect(candidate, n, &cfg, &release);
+#ifdef WITH_MACOS
+    if (mac)
+      return build_macos(argc, argv, &cfg, candidate, n, &release);
+#endif
     if (stream)
       return run_verified(candidate, n, argv + 4);
     puts("Verified stage and OpenPGP signature");

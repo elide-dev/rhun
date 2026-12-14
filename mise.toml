@@ -15,6 +15,11 @@ done
 if [ "$(uname)" = Darwin ]; then
   python3 tests/native_stage.py
   python3 tests/native_macos.py
+  if [ "${MACOS:-1}" = 1 ]; then
+    python3 tests/macos_stage.py
+    python3 tests/macos_sign.py
+    python3 tests/macos_gui.py
+  fi
 fi
 """
 

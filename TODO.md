@@ -1,5 +1,12 @@
 # Rhun work list
 
+## Signable macOS installers · 0.3
+
+- [x] Build a Universal 2 installer from a verified portable release. Run the shared verifier and installation code natively on Intel and Apple silicon.
+- [x] Offer a branded Finder app with plan review, consent, installation and cancellation.
+- [x] Package a CLI, app or disk image with Developer ID, hardened runtime, notarization and stapling where supported.
+- [x] Test signing, tampering, extraction and handoff on both Mac architectures. Document [the publisher workflow](docs/macos.md) and gate the release on CI. Apple service responses are simulated in CI.
+
 ## Native installers · 0.2
 
 - [x] Add a final install step that downloads and launches a native second-stage installer. Support Windows MSI and EXE installers and macOS PKG and DMG distributions with graphical handoff.
@@ -25,6 +32,8 @@
 - [x] Check cleanup after an interrupted download, a stalled local archive and a complete piped installation.
 
 ## Reproduce the checks
+
+- Run `python3 tests/macos_stage.py` with a template-enabled builder. On a Mac, also run `python3 tests/macos_sign.py` and `python3 tests/macos_gui.py`.
 
 - On macOS or Windows, run `python3 tests/native_stage.py` after building. It needs GnuPG. Run `python3 tests/native_macos.py` or `python tests/native_windows.py build/rhun.exe` on the corresponding OS. The [native guide](docs/guide.md#native-installers) covers product-specific desktop tests.
 
