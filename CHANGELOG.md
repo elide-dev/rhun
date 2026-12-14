@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.0](https://github.com/elide-dev/rhun/compare/release-please-0.7.0...release-please-0.8.0) (2026-12-14)
+
+
+### Features
+
+* pipeline verified components and accelerate standalone installers ([#21](https://github.com/elide-dev/rhun/issues/21)) ([ff89e64](https://github.com/elide-dev/rhun/commit/ff89e6458505b9ca790c615a2e1156d34df154e3)), refs [#18](https://github.com/elide-dev/rhun/issues/18) [#19](https://github.com/elide-dev/rhun/issues/19) [#20](https://github.com/elide-dev/rhun/issues/20)
+
 ## 0.7 (2026-12-14)
 
 **Rhun and the installers it builds now run on Apple silicon without Xcode Command Line Tools.** The builder, signed installers and unsigned installers carry a precompiled Cosmopolitan loader. It fits in the space previously used for the C source.
