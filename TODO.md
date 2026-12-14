@@ -3,9 +3,9 @@
 ## C quality and performance
 
 - [x] Treat compiler warnings as errors on both the portable and Apple builds.
-- [ ] Exercise shared code under address, leak and undefined behavior sanitizers. Add reproducible randomized tests.
-- [ ] Compare a Zig ReleaseSafe implementation of a real policy function with C using Cosmopolitan.
-- [ ] Measure end-to-end latency and peak RSS. Check the workloads with nextest and report CI benchmarks to CodSpeed.
+- [x] Exercise shared code under address, leak and undefined behavior sanitizers. Add reproducible randomized tests.
+- [x] Compare a Zig ReleaseSafe implementation of a real policy function with C using Cosmopolitan.
+- [x] [Measure end-to-end latency and peak RSS](docs/quality.md). Check the workloads with nextest and report CI benchmarks to CodSpeed.
 
 ## Signable macOS installers · 0.3
 
