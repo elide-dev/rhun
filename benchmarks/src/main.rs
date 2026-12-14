@@ -17,6 +17,11 @@ fn repo() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap()
 }
 
+fn binary(name: &str) -> std::path::PathBuf {
+    let dir = env::var_os("RHUN_BENCH_BIN_DIR").unwrap_or_else(|| "build".into());
+    repo().join(dir).join(name)
+}
+
 fn shell(binary: &Path, work: &Path) -> Command {
     let mut cmd = Command::new("/bin/sh");
     cmd.arg(binary)
@@ -39,7 +44,7 @@ fn prepare(fixture: &Path) -> io::Result<()> {
     if !status.success() {
         return Err(Error::other("cannot build ZIP fixture"));
     }
-    let status = shell(&repo().join("build/rhun.exe"), fixture)
+    let status = shell(&binary("rhun.exe"), fixture)
         .args(["release.rhun", "install.exe"])
         .stdout(Stdio::null())
         .status()?;
@@ -51,8 +56,8 @@ fn prepare(fixture: &Path) -> io::Result<()> {
 
 fn command(case: &str, fixture: &Path, work: &Path) -> io::Result<Command> {
     let mut cmd = match case {
-        "build" => shell(&repo().join("build/rhun.exe"), work),
-        "help" => shell(&repo().join("build/elide-install.exe"), work),
+        "build" => shell(&binary("rhun.exe"), work),
+        "help" => shell(&binary("elide-install.exe"), work),
         _ => shell(&fixture.join("install.exe"), work),
     };
     match case {

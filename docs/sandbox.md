@@ -19,7 +19,7 @@ Use `--require-sandbox` in automation that depends on kernel enforcement. It req
 
 The [plan sandbox](../src/sandbox.zig) runs on the single installer thread after installer verification and argument parsing. It closes stdin and extra inherited descriptors, sets `PR_SET_NO_NEW_PRIVS`, and installs an empty allowlist for file mutation and execution. It adds kernel access rights according to the [Landlock ABI](https://docs.kernel.org/userspace-api/landlock.html), including TCP bind and connect from ABI 4.
 
-[Cosmopolitan 5.0.0 pledge](https://github.com/jart/cosmopolitan/blob/5.0.0/libc/calls/pledge.c) adds a seccomp filter allowing only `stdio rpath flock`. This blocks new network connections, socket creation and metadata changes such as chmod even where Landlock lacks the relevant checks. Read-only opens and shared locking allow the profile preflight to inspect the existing shell configuration.
+[Cosmopolitan 5.1.0 pledge](https://github.com/jart/cosmopolitan/blob/5.1.0/libc/calls/pledge.c) adds a seccomp filter allowing only `stdio rpath flock`. This blocks new network connections, socket creation and metadata changes such as chmod even where Landlock lacks the relevant checks. Read-only opens and shared locking allow the profile preflight to inspect the existing shell configuration.
 
 ## Limits
 

@@ -1,6 +1,6 @@
 # ![Rhun](docs/rhun.webp)
 
-[![Latest release][release-badge]][release] [![GitHub Actions][ci-badge]][ci] [![Zig unit coverage][coverage-badge]][coverage] [![Zig 0.16.0][zig-badge]][zig] [![Cosmopolitan 5.0.0][cosmo-badge]][cosmo]
+[![Latest release][release-badge]][release] [![GitHub Actions][ci-badge]][ci] [![Zig unit coverage][coverage-badge]][coverage] [![Zig 0.16.0][zig-badge]][zig] [![Cosmopolitan 5.1.0][cosmo-badge]][cosmo]
 
 **Rhun builds one installer for Linux, macOS and Windows.** It takes the place of the `install.sh` and `install.ps1` scripts you’d otherwise maintain for each release.
 
@@ -116,5 +116,5 @@ For the [full build](docs/guide.md#try-it-locally), run `mise install` and `mise
 [coverage]: https://app.codecov.io/gh/elide-dev/rhun
 [zig-badge]: https://img.shields.io/badge/Zig-0.16.0-8F4F02?style=flat&labelColor=202C40&logo=zig&logoColor=F7A41D
 [zig]: docs/quality.md
-[cosmo-badge]: https://img.shields.io/badge/Cosmopolitan-5.0.0-7357D9?style=flat&labelColor=202C40&logo=c&logoColor=white
-[cosmo]: https://github.com/jart/cosmopolitan/releases/tag/5.0.0
+[cosmo-badge]: https://img.shields.io/badge/Cosmopolitan-5.1.0-7357D9?style=flat&labelColor=202C40&logo=c&logoColor=white
+[cosmo]: https://github.com/jart/cosmopolitan/releases/tag/5.1.0

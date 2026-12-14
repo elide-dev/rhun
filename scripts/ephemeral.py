@@ -22,7 +22,7 @@ image = path.read_bytes()
 end = image.index(b'exit 127\n', 0, 4096)
 stub = image[:end]
 if stub.count(cache) != 1 or stub.count(launch) != 5 or len(private) > len(cache):
-    raise SystemExit("Unexpected Cosmo 5.0.0 shell loader")
+    raise SystemExit("Unexpected APE 1.10 shell loader")
 stub = stub.replace(cache, private.ljust(len(cache))).replace(launch, wait)
 if len(stub) != end:
     raise SystemExit("Invalid shell loader layout")

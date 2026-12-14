@@ -4,7 +4,7 @@ const linux = @import("std").os.linux;
 const c = @import("libc.zig");
 const options = @import("options");
 
-// Cosmo 5.0 exposes the initial filesystem field. Linux ABI 4 extends that
+// Cosmo exposes the initial filesystem field. Linux ABI 4 extends that
 // prefix with network rights. Only pass fields understood by the kernel.
 const Rules = extern struct {
     handled_access_fs: u64,
