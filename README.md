@@ -69,7 +69,7 @@ On Intel Macs, stop at `--list` because this Elide release has no Intel Mac ZIP.
 
 ## Publish your own release
 
-1. **Describe your packages.** Write a [release descriptor](docs/guide.md#read-a-descriptor) like `elide.rhun`. Start with your product name, version and colors. Add one row per package with the OS, architecture, CPU requirements, variant, format, size, SHA-256 and HTTPS URL. A variant named `musl` gives users the `--musl` flag.
+1. **Describe your packages.** Write a [release descriptor](docs/guide.md#read-a-descriptor) like `elide.rhun`. Start with your product name, version and colors. Add one row per package with the OS, architecture, CPU requirements, variant, format, size, SHA-256 and HTTPS URL. A variant named `musl` gives users the `--musl` flag. A [`libc` line](docs/guide.md#select-by-host-c-library) lets the installer pick it on musl or old glibc hosts.
 2. **Sign the installer.** The [signing workflow](docs/guide.md#sign-a-release) uses `--prepare` to bind the descriptor to the executable. Sign it with GnuPG, then use `--seal` to embed `elide.run` and `elide.run.sig` as readable ZIP entries. The installer checks both the signature and executable digest at startup, even for `--plan`.
 3. **Publish one download.** Host the installer alongside your packages. For a one-line install command, use `--bootstrap` to generate [shell and PowerShell launchers](docs/distribution.md) for your CDN. Each launcher checks the installer’s digest and removes its temporary copy on exit. You can discard the builder.
 
@@ -82,8 +82,8 @@ For [Elide’s upstream provenance](docs/guide.md#verify-upstream-provenance), t
 | Goal | How it works |
 | --- | --- |
 | Review the install | [`--plan --json`](docs/guide.md#inspect-an-install) works offline. Linux users can [require a sandbox](docs/sandbox.md). `--list-files` fetches and verifies the archive for a full inventory. |
-| Install a large ZIP | The installer downloads parallel byte ranges over [TLS 1.3 with proxy support](docs/guide.md#https-and-proxies), verifies the file and extracts entries concurrently into a new directory. It refuses to overwrite an existing installation. |
-| Choose settings | Publishers can define [guided questions](docs/guide.md#guided-installation) for `--interactive`. [PATH and Windows registry changes](docs/guide.md#user-path-and-windows-registration) are opt-in. |
+| Install a large ZIP | The installer downloads parallel byte ranges over [TLS 1.3 with proxy support](docs/guide.md#https-and-proxies), verifies the file and extracts entries concurrently into a new directory. It refuses to overwrite an existing installation unless the release [opts in to upgrades](docs/guide.md#upgrade-in-place), which replace only the files a previous installation recorded. |
+| Choose settings | Publishers can define [guided questions](docs/guide.md#guided-installation) for `--interactive`. [PATH and Windows registry changes](docs/guide.md#user-path-and-windows-registration) are opt-in unless a release [enables PATH by default](docs/guide.md#path-by-default). |
 | Use a graphical installer | Ship a [Developer ID signed and notarized Mac app](docs/macos.md) or hand off to a verified [MSI, EXE, PKG or DMG](docs/guide.md#native-installers) with user approval. |
 | Use a terminal or CI | [Skins](docs/guide.md#style-the-installer) adapt to 24-bit color and [Tern surfaces](docs/tern-help.png). Agents, CI and redirected output get plain text. |
 

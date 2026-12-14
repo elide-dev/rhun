@@ -11,6 +11,13 @@ typedef struct {
   char previous[1024];
   uint64_t device;
   uint64_t inode;
+  const char *origin;
+  bool parents, replaces;
+  uint32_t owned;
+  bool path_implied, path_declined;
+  const char *host_libc;
+  uint32_t host_glibc;
+  bool auto_variant;
 } Plan;
 
 void help(Presentation);

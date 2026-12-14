@@ -8,6 +8,7 @@ const options = @import("options");
 const Str = [*c]const u8;
 const format = std.fmt.bufPrintZ;
 const max_profile = 1 << 20;
+const places = @import("places.zig");
 
 fn fail(reason: Str) bool {
     _ = c.fprintf(c.stderr(), "installer: %s\n", reason);
@@ -19,7 +20,21 @@ fn valid(text: []const u8, excluded: []const u8) bool {
     return std.mem.findAny(u8, text, excluded) == null;
 }
 
-fn profilePlan(o: *a.Integration, prefix: []const u8) bool {
+fn binPlan(o: *a.Integration, prefix: []const u8) bool {
+    var cwd: [1024]u8 = undefined;
+    const base = if (std.mem.startsWith(u8, prefix, "/"))
+        ""
+    else if (c.getcwd(&cwd, cwd.len) != null)
+        c.span(&cwd)
+    else
+        return fail("cannot resolve working directory");
+    const unsafe = "unsafe PATH entry (control character, colon or excessive length)";
+    const bin = format(&o.bin, "{s}{s}{s}/bin", .{ base, if (base.len > 0) "/" else "", prefix }) catch return fail(unsafe);
+    if (!valid(bin, ":")) return fail(unsafe);
+    return true;
+}
+
+fn profilePlan(o: *a.Integration) bool {
     if (o.shell == null) {
         const shell = c.span(c.getenv("SHELL"));
         const start = if (std.mem.findScalarLast(u8, shell, '/')) |i| i + 1 else 0;
@@ -47,17 +62,7 @@ fn profilePlan(o: *a.Integration, prefix: []const u8) bool {
     while (dir.len > 1 and dir[dir.len - 1] == '/') dir = dir[0 .. dir.len - 1];
     o.home_len = dir.len;
     const path = format(&o.profile, "{s}/{s}", .{ dir, file }) catch return fail(invalid_dir);
-    var cwd: [1024]u8 = undefined;
-    const base = if (std.mem.startsWith(u8, prefix, "/"))
-        ""
-    else if (c.getcwd(&cwd, cwd.len) != null)
-        c.span(&cwd)
-    else
-        return fail("cannot resolve working directory");
-    const unsafe = "unsafe PATH entry (control character, colon or excessive length)";
-    const bin = format(&o.bin, "{s}{s}{s}/bin", .{ base, if (base.len > 0) "/" else "", prefix }) catch return fail(unsafe);
-    if (!valid(bin, ":")) return fail(unsafe);
-    _ = format(&o.summary, "Append {s} to PATH in {s}", .{ bin, path }) catch return fail(unsafe);
+    _ = format(&o.summary, "Append {s} to PATH in {s}", .{ c.span(&o.bin), path }) catch return fail("unsafe PATH entry (control character, colon or excessive length)");
     return true;
 }
 
@@ -162,6 +167,104 @@ fn profile(o: *const a.Integration, apply: bool) bool {
     const ok = appendProfile(o, apply, fd, info.size);
     if (c.close(fd) != 0 or !ok) return fail("could not safely update shell profile");
     if (apply) _ = c.printf("PATH configured in %s. Start a new shell.\n", &o.profile);
+    return true;
+}
+
+// Prefer a link in ~/.local/bin when that directory is already on PATH, so
+// the launcher works without a new shell. Open HOME, then each component
+// without following symlinks, and require private, owned directories.
+fn linkDir() ?c_int {
+    const home = c.span(c.getenv("HOME"));
+    if (home.len == 0 or home[0] != '/' or !valid(home, "")) return null;
+    var buf: [1100]u8 = undefined;
+    const path = format(&buf, "{s}", .{home}) catch return null;
+    var dir = os.os_open_dir(-1, path.ptr);
+    if (dir < 0) return null;
+    var info: os.Stat = undefined;
+    if (!os.os_fstat(dir, &info) or !owned(info)) {
+        _ = c.close(dir);
+        return null;
+    }
+    for ([_]Str{ ".local", "bin" }) |part| {
+        const next = os.os_open_dir(dir, part);
+        _ = c.close(dir);
+        if (next < 0) return null;
+        dir = next;
+        if (!os.os_fstat(dir, &info) or !owned(info)) {
+            _ = c.close(dir);
+            return null;
+        }
+    }
+    return dir;
+}
+
+const Link = enum { create, keep, replace, conflict };
+
+fn linkState(dir: c_int, o: *const a.Integration, target: []const u8, previous: *[1024]u8) Link {
+    var info: os.Stat = undefined;
+    if (!os.os_lstatat(dir, &o.launcher, &info)) return if (os.os_errno() == os.ENOENT) .create else .conflict;
+    const n = os.os_readlinkat(dir, &o.launcher, previous, previous.len - 1);
+    if (n < 0 or info.directory or info.regular or !info.owner) return .conflict;
+    previous[@intCast(n)] = 0;
+    const old = previous[0..@intCast(n)];
+    if (std.mem.eql(u8, old, target)) return .keep;
+    // Replace only a link to the same launcher name inside some bin directory.
+    var suffix: [64]u8 = undefined;
+    const tail = format(&suffix, "/bin/{s}", .{c.span(&o.launcher)}) catch return .conflict;
+    return if (old.len > 0 and old[0] == '/' and std.mem.endsWith(u8, old, tail)) .replace else .conflict;
+}
+
+fn linkPlan(o: *a.Integration, product: []const u8) error{Conflict}!bool {
+    const launcher = format(&o.launcher, "{s}", .{product}) catch return false;
+    for (launcher) |*ch| ch.* = std.ascii.toLower(ch.*);
+    const home = std.mem.trimEnd(u8, c.span(c.getenv("HOME")), "/");
+    var want: [1100]u8 = undefined;
+    const dir_path = format(&want, "{s}/.local/bin", .{home}) catch return false;
+    if (!places.onPath(c.span(c.getenv("PATH")), dir_path)) return false;
+    const dir = linkDir() orelse return false;
+    defer _ = c.close(dir);
+    var target: [2100]u8 = undefined;
+    const to = format(&target, "{s}/{s}", .{ c.span(&o.bin), launcher }) catch return false;
+    var previous: [1024]u8 = undefined;
+    const state = linkState(dir, o, to, &previous);
+    if (state == .conflict) {
+        _ = c.fprintf(c.stderr(), "installer: refusing to replace %s/%s. Remove it or pass --no-path\n", dir_path.ptr, launcher.ptr);
+        return error.Conflict;
+    }
+    _ = format(&o.link, "{s}/{s}", .{ dir_path, launcher }) catch return false;
+    _ = switch (state) {
+        .create => format(&o.summary, "Link {s} to {s}", .{ c.span(&o.link), to }),
+        .keep => format(&o.summary, "Keep the existing link {s} to {s}", .{ c.span(&o.link), to }),
+        else => format(&o.summary, "Replace the link {s} to {s} with one to {s}", .{ c.span(&o.link), c.span(&previous), to }),
+    } catch return false;
+    return true;
+}
+
+fn linkApply(o: *const a.Integration) bool {
+    var target: [2100]u8 = undefined;
+    const to = format(&target, "{s}/{s}", .{ c.span(&o.bin), c.span(&o.launcher) }) catch return false;
+    var info: os.Stat = undefined;
+    if (!os.os_lstat(to.ptr, &info) or info.directory)
+        return fail("PATH link requires the launcher in the package bin directory");
+    const dir = linkDir() orelse return fail("~/.local/bin changed or became unsafe");
+    defer _ = c.close(dir);
+    var previous: [1024]u8 = undefined;
+    switch (linkState(dir, o, to, &previous)) {
+        .keep => {},
+        .create => if (os.os_symlinkat(to.ptr, dir, &o.launcher) != 0) return fail("cannot create the PATH link"),
+        .replace => {
+            // Swap the link in one rename so the command never disappears.
+            var temp: [64]u8 = undefined;
+            const name = format(&temp, ".{s}.install-link", .{c.span(&o.launcher)}) catch return false;
+            if (os.os_symlinkat(to.ptr, dir, name.ptr) != 0) return fail("cannot create the PATH link");
+            if (os.os_renameat(dir, name.ptr, dir, &o.launcher) != 0) {
+                _ = os.os_unlinkat(dir, name.ptr, false);
+                return fail("cannot replace the PATH link");
+            }
+        },
+        .conflict => return fail("~/.local/bin gained a conflicting launcher"),
+    }
+    _ = c.printf("Linked %s to %s.\n", &o.link, to.ptr);
     return true;
 }
 
@@ -325,7 +428,12 @@ pub export fn integration_plan(raw: [*c]a.Integration, prefix: Str, product: Str
     if (!options.macos and c.isWindows())
         return windowsPlan(o, c.span(prefix), c.span(product)) and registry(o, false);
     if (o.reg) return fail("--register requires Windows");
-    return profilePlan(o, c.span(prefix)) and profile(o, false);
+    o.link[0] = 0;
+    if (!binPlan(o, c.span(prefix))) return false;
+    if (o.prefer_link and o.shell == null) {
+        if (linkPlan(o, c.span(product)) catch return false) return true;
+    }
+    return profilePlan(o) and profile(o, false);
 }
 
 pub export fn integration_apply(raw: [*c]const a.Integration) bool {
@@ -335,5 +443,6 @@ pub export fn integration_apply(raw: [*c]const a.Integration) bool {
     if (!os.os_lstat(&o.bin, &info) or !info.directory)
         return fail("integration requires a real bin directory in the package");
     if (!options.macos and c.isWindows()) return registry(o, true);
+    if (o.link[0] != 0) return linkApply(o);
     return profile(o, true);
 }

@@ -19,6 +19,8 @@ typedef struct {
   unsigned entries;
   unsigned long long expanded;
   char roots[512];
+  char libc[8];
+  unsigned glibc;
 } Asset;
 enum Question { METHOD, PATH_CHANGE, CLEANUP, CONFIRM, REPORT, QUESTION_COUNT };
 typedef struct {
@@ -32,6 +34,10 @@ typedef struct {
   char skin[12];
   unsigned rgb[3];
   bool palette;
+  unsigned char dest_scope;
+  char dest_name[64], dest_env[64];
+  bool upgrade, path_default;
+  char manifest[64];
   Asset assets[64];
 } Release;
 

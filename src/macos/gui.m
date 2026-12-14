@@ -81,7 +81,8 @@ static NSAttributedString *review(NSDictionary *plan) {
     if ([native[@"member"] isKindOfClass:NSString.class])
       section(@"Installer inside the disk image", native[@"member"]);
   } else {
-    section(@"Install in a new folder", plan[@"destination"]);
+    section([plan[@"replaces"] boolValue] ? @"Replace the installation in" : @"Install in a new folder",
+            plan[@"destination"]);
     if ([plan[@"add_path"] boolValue])
       section(@"Shell profile", plan[@"integration"]);
     NSDictionary *inventory = plan[@"inventory"];
@@ -202,6 +203,7 @@ static NSAttributedString *review(NSDictionary *plan) {
                                 target:self
                                 action:@selector(refresh:)];
   _share.hidden = !*release->endpoint;
+  _path.state = release->path_default ? NSControlStateValueOn : NSControlStateValueOff;
   _status = label(@"");
   _status.font = [NSFont systemFontOfSize:12];
   _indicator = [[NSProgressIndicator alloc] init];
@@ -294,8 +296,7 @@ static NSAttributedString *review(NSDictionary *plan) {
     // Pin the plan's offline bandwidth estimate. Sampling during the install
     // could otherwise select a different ZIP, URL and digest after consent.
     [args addObjectsFromArray:@[ @"--mbps", @"100" ]];
-    if (_path.state == NSControlStateValueOn)
-      [args addObject:@"--add-path"];
+    [args addObject:_path.state == NSControlStateValueOn ? @"--add-path" : @"--no-path"];
   }
   [self statusMessage:@"Preparing plan…"];
   [self run:args];

@@ -6,7 +6,7 @@ This guide takes you from an offline test with a tiny ZIP to a signed, multi-pla
 
 **Rhun is a release tool.** Run it in a temporary workspace, publish your product installer and discard the builder. Your users see your product name and version. They never install Rhun. The same portable executable runs on Linux, macOS and Windows, either directly or through [generated curl and PowerShell launchers](distribution.md).
 
-HTTPS, ZIP extraction and signature checks are built in. A ZIP install leaves only the software tree by default. Signed releases can also open a [native graphical installer](#native-installers). PATH integration, Windows registration, guided setup and [installation reports](reporting.md) are optional. No background service, post-install script or updater runs.
+HTTPS, ZIP extraction and signature checks are built in. A ZIP install leaves only the software tree by default. Signed releases can also open a [native graphical installer](#native-installers). PATH integration, Windows registration, guided setup and [installation reports](reporting.md) are optional, and a release can [make PATH integration its default](#path-by-default). No background service, post-install script or updater runs.
 
 The launchers clean up their temporary executable on exit. A copy you download yourself stays where you saved it. Neither route creates a Rhun directory, a loader cache or a settings file in your home directory.
 
@@ -129,7 +129,7 @@ linux arm64 base default zip 627381691 6914f1433bad00fea5b4b36c78f63d831bbe3a740
 | OS | `linux`, `macos` or `windows` |
 | Architecture | `amd64` or `arm64` |
 | CPU | `base` for compatibility or `avx2` for an optimized amd64 build |
-| Variant | `default` needs no flag. A row named `musl` becomes `--musl` |
+| Variant | `default` needs no flag. A row named `musl` becomes `--musl`. A [`libc` line](#select-by-host-c-library) can select it automatically |
 | Format | `zip` allows Deflate and stored entries. `store` requires stored entries. Signed [native installers](#native-installers) accept `msi`, `exe`, `pkg` or `dmg` |
 | Bytes | Exact file length in decimal |
 | SHA-256 | 64 lowercase hexadecimal digits |
@@ -138,6 +138,58 @@ linux arm64 base default zip 627381691 6914f1433bad00fea5b4b36c78f63d831bbe3a740
 Fields are whitespace-delimited. Use letters, digits, dots, underscores and hyphens in the name, version and variant. Variant names cannot collide with installer options. Keep the descriptor under 32 KiB including its generated header and terminating NUL. Up to 64 distributions are supported. Each combination of OS, architecture, CPU, variant and format must be unique.
 
 An optional `contents` line directly after a ZIP records the number of central directory entries, total expanded bytes and comma-separated top-level names. For the Linux arm64 row above, the line is `contents 1882 1713889874 LICENSE.txt,README.txt,bin,conf,doc,include,lib,release`. Rhun compares all three fields with the verified ZIP before extracting it.
+
+### Select by host C library
+
+An optional `libc` line directly after a Linux ZIP row, before or after its `contents` line, states which C library the build needs.
+
+```text
+linux amd64 base default zip … https://…/elide.linux-amd64.zip
+libc glibc 2.17
+linux amd64 base musl zip … https://…/elide.linux-amd64-musl.zip
+libc musl
+```
+
+`libc glibc MAJOR.MINOR` names the oldest glibc release the build runs on. `libc musl` marks a build that needs no glibc, such as a static musl build. When the user names no variant and the host cannot run the selected variant's glibc build, the installer picks the first `libc musl` row for the same OS and architecture instead: on musl hosts and on glibc older than the stated release. An explicit variant flag such as `--default` or `--musl` always wins.
+
+The installer never runs a host program to decide. It reads the ELF interpreter of `/bin/sh`, falling back to the presence of `/lib/ld-musl-*.so.1`, and for glibc maps the `libc.so.6` beside that interpreter or in the usual library directories to read the release it reports, the same string `gnu_get_libc_version` returns. An unidentified host or an unreadable version keeps the default. Detection runs only for releases with a `libc` line. Plans show a `C library` line, and JSON plans a `libc` object with `requires`, `host`, `host_version` and `auto_selected`.
+
+### Choose the default destination
+
+Without further settings, the installer proposes a new versioned directory, `$HOME/.NAME-VERSION-VARIANT`. A `destination` line between the header and the first distribution fixes an unversioned default instead.
+
+```text
+destination data elide ELIDE_HOME
+```
+
+| Field, in order | What to put there |
+| --- | --- |
+| Scope | `data` places the directory in the user data directory: `${XDG_DATA_HOME:-$HOME/.local/share}/NAME` on Linux and macOS, `%LOCALAPPDATA%\NAME` on Windows, falling back to `%USERPROFILE%\.local\share\NAME`. `home` uses `$HOME/NAME` |
+| Name | One path component using the descriptor token characters, such as `elide` or `.elide`. No separators, `..`, trailing dot or Windows device names |
+| Variable | Optional. An uppercase environment variable that overrides the default with an absolute path, like `--prefix` |
+
+`--prefix` wins over the variable, and the variable wins over the scope. A relative `XDG_DATA_HOME` is ignored, as the XDG specification requires. For the release default only, the installer creates missing parent directories such as `~/.local/share` with mode 0700. An override or `--prefix` needs an existing parent. The plan reports the destination, where it came from (`destination_source`: `prefix`, `default`, `release` or the variable name) and whether parents will be created (`create_parents`).
+
+### Upgrade in place
+
+By default a destination must be new. An `upgrade` line between the header and the first distribution lets the installer replace a previous installation of the same product.
+
+```text
+upgrade .elide-manifest
+```
+
+The optional name is the owned-file manifest at the installation root. It defaults to `.install-manifest`. The manifest holds one `/`-separated relative path per line, sorted in byte order, for every file and symbolic link the installation owns. Directories are not listed. This is the format Elide's own installer and `elide upgrade` read and write.
+
+| Destination | Result |
+| --- | --- |
+| Absent | Install as usual and write the manifest |
+| Empty directory | Replace it |
+| Directory with a valid manifest | Upgrade, as below |
+| Anything else, including a symlink, a file, a directory owned by another user, a non-empty directory without a manifest or a manifest with unsafe paths | Refuse with exit status 1. Nothing changes |
+
+An upgrade extracts and verifies the new tree beside the destination and records its manifest there. It then moves every file the previous manifest does not list into the new tree, keeping user-added files and directories. If the new release ships a path the user created, it refuses before changing anything. On Linux the two trees switch with one atomic rename. Elsewhere, or when the filesystem refuses, two renames switch them and any failure restores the previous tree and moves the files back. Finally only the paths the previous manifest lists, and the old manifest, are deleted from the switched-out tree. No walk follows a symbolic link, so a link into another directory is moved or removed as a link. Anything unexpected that appears in the old tree is kept and reported. A crash or power loss during the switch can leave files in the `NAME.install-*` staging directory beside the destination.
+
+The plan reports `replaces`, the `manifest` name and the number of `owned_files`. Descriptors without `upgrade` keep the "destination must be new" rule. Interactive installs show the same decision in their review.
 
 ## Mac packaging
 
@@ -219,7 +271,7 @@ sh build/elide-install.exe --plan --add-path --shell zsh
 sh build/elide-install.exe --plan --json
 ```
 
-**No download is needed for these commands.** The plan includes the selected build, SHA-256, transfer policy, signature status, source commit, destination and any requested profile or registry changes. It shows the inventory when the publisher supplied one. A JSON plan goes to stdout and diagnostics go to stderr. The default installation makes no changes to PATH or the registry.
+**No download is needed for these commands.** The plan includes the selected build, SHA-256, transfer policy, signature status, source commit, destination and any requested profile or registry changes. It shows the inventory when the publisher supplied one. A JSON plan goes to stdout and diagnostics go to stderr. The default installation makes no changes to PATH or the registry unless the release [enables PATH by default](#path-by-default).
 
 On Linux, `--plan` and `--dry-run` apply Landlock and a seccomp filter through Cosmo pledge where available. Check the `sandbox` field for the active protection, or use `--plan --require-sandbox` to fail unless both are enforced. The [sandbox guide](sandbox.md) covers fallback behavior and limitations. Inspection and preview commands never send reports.
 
@@ -249,7 +301,7 @@ question confirm Install Elide with these settings?
 
 *Captured on macOS with a disposable signing key and temporary home shown as `~`. Declining at the final prompt left the destination and shell profile untouched.*
 
-The user starts it with `sh ./elide-install.exe --interactive`. Omitting the flag skips installation questions. A separately configured failure report can still ask for consent in a supported terminal. Omitting `interactive on` disables the feature even if the questions are present. A guided build must include a final `confirm` question. Each question has a fixed purpose and a printable ASCII label of at most 127 characters. Descriptors cannot supply executable commands.
+The user starts it with `sh ./elide-install.exe --interactive`. Omitting the flag skips installation questions. A separately configured failure report can still ask for consent in a supported terminal unless the user passes `-y`, `--yes` or `--noninteractive`. Omitting `interactive on` disables the feature even if the questions are present. A guided build must include a final `confirm` question. Each question has a fixed purpose and a printable ASCII label of at most 127 characters. Descriptors cannot supply executable commands.
 
 Guided setup requires a shared, foreground terminal with line input, color support and at least 40 columns by 8 rows. Redirects, recognized agents and CI, plain mode and unsupported terminals make an explicit interactive request fail before any payload transfer or changes. The installer shows its plan and requires a final **yes**. Press Enter at confirmation, type `q` or send EOF to leave without installing. When a system APE loader is unavailable, the executable uses a private temporary loader and cleans it up on exit. On Apple Silicon the bundled loader requires the Xcode command line tools.
 
@@ -355,7 +407,7 @@ sh ./elide-install.exe --prefix "$HOME/elide-1.7.0-rc.1"
 & "$HOME\elide-1.7.0-rc.1\bin\elide.exe" --version
 ```
 
-This release flow covers initial installation. An existing destination is always refused.
+Unless the release [enables upgrades](#upgrade-in-place), an existing destination is refused: the installer names the path, changes nothing and exits with status 1, including through the generated launchers.
 
 ### User PATH and Windows registration
 
@@ -381,6 +433,16 @@ On Unix, `--add-path` appends a quoted, repeat-safe entry for the installed `bin
 ```
 
 On Windows, `--add-path` updates the current user's `HKCU\Environment\Path`. Separately, `--register` creates a per-user [App Paths](https://learn.microsoft.com/en-us/windows/win32/shell/app-registration) entry for `bin\elide.exe` using the lowercase product name. Existing conflicting registrations are refused. Sign out and back in to refresh the Windows environment.
+
+### PATH by default
+
+A `path on` line between the header and the first distribution makes PATH integration the default for ZIP installs. Users opt out with `--no-path`, and a guided install asks the `path` question with yes as the default.
+
+```text
+path on
+```
+
+On Unix such a release first tries a symbolic link named after the lowercase product, `~/.local/bin/elide` for Elide, pointing to the same name in the installed `bin` directory. That needs `~/.local/bin` to exist, to appear literally on `PATH`, and to be owned by the user and not writable by group or others, like `HOME` and `~/.local`. The installer then needs no new shell. An existing link is kept when it already points there and replaced in one rename when it points to a launcher of the same name in another `bin` directory. Anything else at that name is refused before installation, leaving the destination untouched. Otherwise, or with an explicit `--shell`, the installer appends the profile entry described above. Windows keeps updating `HKCU\Environment\Path`. The plan reports `add_path`, the `integration` summary and the planned link as `path_link`. Releases without `path on` keep PATH integration opt-in and never create links.
 
 Existing PATH entries stay first, so check which executable your shell resolves after installation. Integration runs after the verified tree is in place. If it fails, Rhun returns an error and leaves the installed files and any completed integration steps in place.
 
@@ -469,18 +531,20 @@ For a new version, independently review the runtime commit and update `VERSION` 
 | `--allow-native` | Authorize a [native graphical installer](#native-installers) after verification |
 | `--gui` | Open the [native Mac review window](macos.md) from a Mach-O installer. Use this option alone |
 | `--interactive` | Ask the questions enabled by the release in a supported human terminal |
+| `-y` · `--yes` · `--noninteractive` | Accepted for compatibility with shell installers. Installation is already unattended without `--interactive`. These flags conflict with `--interactive` and also suppress the failure-report question |
 | `--require-attestation` | Reject unsigned installers and missing upstream proof |
 | `--add-path` · `--shell NAME` | Append the installed bin directory to user PATH. Select the Unix profile explicitly if needed |
+| `--no-path` | Skip PATH integration that the release [enables by default](#path-by-default) |
 | `--register` | Register the launcher in Windows App Paths for the current user |
 | `--proxy URL` · `--no-proxy` | Override proxy routing or connect directly |
-| `--prefix DIR` | Choose a new directory. The default is `$HOME/.NAME-VERSION-VARIANT` |
+| `--prefix DIR` | Choose a new directory, or a previous installation when the release [enables upgrades](#upgrade-in-place). The default is `$HOME/.NAME-VERSION-VARIANT` unless the descriptor [sets a destination](#choose-the-default-destination) |
 | `--archive FILE` | Use a local copy of the selected file with the same length and digest checks |
 | `--jobs N` | Use 1–16 workers. Defaults to at most eight. Use 1 to disable parallel transfers |
 | `--mbps N` | Override the throughput estimate when both ZIP formats are offered |
 | `--help` · `--licenses` | List available variant flags or print embedded dependency notices |
 | `NO_COLOR=1` | Disable the terminal progress bar. Redirected output also omits it |
 
-**Selection.** Rhun checks the host OS, architecture and usable AVX2 support. An eligible AVX2 row wins over the baseline for the chosen variant. If both formats are available, Rhun samples up to 1 MiB to estimate transfer and decode time. Local archives, guided installation, previews and `--plan` assume 100 Mbps unless overridden, so their selection can differ from a live run.
+**Selection.** Rhun checks the host OS, architecture and usable AVX2 support, and on Linux the [host C library](#select-by-host-c-library) when rows state one. An eligible AVX2 row wins over the baseline for the chosen variant. If both formats are available, Rhun samples up to 1 MiB to estimate transfer and decode time. Local archives, guided installation, previews and `--plan` assume 100 Mbps unless overridden, so their selection can differ from a live run.
 
 **Transfer and extraction.** Large downloads use HTTPS byte ranges. A failed range batch retries as one GET. Rhun verifies the full SHA-256 before extracting, inflates independent ZIP entries concurrently, checks CRCs, creates relative links last and renames the staged tree into place. A single Deflate stream uses one worker. Reserve space for the archive and expanded tree. On macOS and Linux, Ctrl-C during transfer, verification or extraction stops the workers and removes staging files. A forced kill, crash or power loss can leave temporary files behind.
 

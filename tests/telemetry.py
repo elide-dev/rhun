@@ -283,6 +283,9 @@ class Reporting(unittest.TestCase):
                 self.assertIn(PROMPT, refused)
                 self.assertNotIn(PROMPT, self.stage("--no-telemetry", ok=False, answers=b"y\n"))
                 self.assertNotIn(PROMPT, self.stage(ok=False, answers=b"y\n", DO_NOT_TRACK="1"))
+                for flag in ("-y", "--yes", "--noninteractive"):
+                    self.assertNotIn(PROMPT, self.stage(flag, ok=False, answers=b"y\n"))
+                self.assertFalse(self.collector.posts)
 
     def test_prompt_gates(self):
         self.origin.payload = b"short"

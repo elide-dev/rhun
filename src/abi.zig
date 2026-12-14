@@ -22,6 +22,8 @@ pub const Asset = extern struct {
     entries: c_uint,
     expanded: u64,
     roots: [512]u8,
+    libc: [8]u8,
+    glibc: c_uint,
 };
 pub const Question = c_uint;
 pub const METHOD = 0;
@@ -47,6 +49,12 @@ pub const Release = extern struct {
     skin: [12]u8,
     rgb: [3]c_uint,
     palette: bool,
+    dest_scope: u8,
+    dest_name: [64]u8,
+    dest_env: [64]u8,
+    upgrade: bool,
+    path_default: bool,
+    manifest: [64]u8,
     assets: [64]Asset,
 };
 pub const Terminal = extern struct {
@@ -100,6 +108,8 @@ pub const Integration = extern struct {
     profile: [1536]u8,
     launcher: [48]u8,
     home_len: usize,
+    prefer_link: bool,
+    link: [1024]u8,
 };
 pub const Plan = extern struct {
     app: Presentation,
@@ -116,6 +126,15 @@ pub const Plan = extern struct {
     previous: [1024]u8,
     device: u64,
     inode: u64,
+    origin: [*c]const u8,
+    parents: bool,
+    replaces: bool,
+    owned: u32,
+    path_implied: bool,
+    path_declined: bool,
+    host_libc: [*c]const u8,
+    host_glibc: u32,
+    auto_variant: bool,
 };
 pub const Outcome = c_uint;
 pub const SETUP_ERROR = 0;

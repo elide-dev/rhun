@@ -44,6 +44,7 @@ pub extern fn setenv(Str, Str, c_int) c_int;
 pub extern fn unsetenv(Str) c_int;
 pub extern fn malloc(usize) ?*anyopaque;
 pub extern fn calloc(usize, usize) ?*anyopaque;
+pub extern fn realloc(?*anyopaque, usize) ?*anyopaque;
 pub extern fn free(?*anyopaque) void;
 pub extern fn printf(Str, ...) c_int;
 pub extern fn fprintf(File, Str, ...) c_int;

@@ -23,6 +23,15 @@ int os_mkdirat(int, const char *, unsigned);
 int os_open_profile(int, const char *, bool, unsigned);
 int os_lock(int, bool);
 int os_create_exclusive(const char *, unsigned);
+int os_create_at(int, const char *, unsigned);
+void *os_dir_open(int);
+const char *os_dir_next(void *);
+void os_dir_close(void *);
+int os_renameat(int, const char *, int, const char *);
+int os_unlinkat(int, const char *, bool);
+int os_symlinkat(const char *, int, const char *);
+long os_readlinkat(int, const char *, char *, size_t);
+int os_exchange(const char *, const char *);
 
 struct os_signals {
   int hup, interrupt, term, segv, abrt, ill, fpe, bus;

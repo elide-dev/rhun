@@ -2,6 +2,10 @@
 // before conversion. A value too long for the ABI may never become two fields.
 const std = @import("std");
 const a = @import("abi.zig");
+const places = @import("places.zig");
+const archivePath = @import("path.zig").archivePath;
+const manifest = @import("manifest.zig");
+const hostlibc = @import("hostlibc.zig");
 const mem = std.mem;
 const Bytes = []const u8;
 
@@ -139,6 +143,17 @@ fn contents(asset: *a.Asset, line: Bytes) bool {
     return true;
 }
 
+// libc glibc MAJOR.MINOR | libc musl, directly after a Linux ZIP row.
+fn libc(asset: *a.Asset, line: Bytes) bool {
+    if (asset.libc[0] != 0 or native(asset) or !eq(mem.sliceTo(&asset.os, 0), "linux")) return false;
+    var fields = mem.tokenizeAny(u8, line, " \t");
+    const kind = fields.next() orelse return false;
+    if (eq(kind, "glibc")) {
+        asset.glibc = hostlibc.parseVersion(fields.next() orelse return false) orelse return false;
+    } else if (!eq(kind, "musl")) return false;
+    return copy(&asset.libc, kind) and fields.next() == null;
+}
+
 // Only a public project token or unauthenticated collector can be embedded.
 // No arbitrary headers, query, fragment or userinfo.
 fn collector(endpoint: Bytes) bool {
@@ -172,6 +187,19 @@ fn reporting(r: *a.Release, line: Bytes) bool {
     if (fields.next()) |project| {
         if (project.len <= 4 or !mem.startsWith(u8, project, "phc_") or
             !identifier(project) or !copy(&r.project, project)) return false;
+    }
+    return fields.next() == null;
+}
+
+// destination home|data NAME [ENVIRONMENT_VARIABLE]
+fn destination(r: *a.Release, line: Bytes) bool {
+    var fields = mem.tokenizeAny(u8, line, " \t");
+    const scope = fields.next() orelse return false;
+    const name = fields.next() orelse return false;
+    r.dest_scope = @intFromEnum(if (eq(scope, "home")) places.Scope.home else if (eq(scope, "data")) places.Scope.data else return false);
+    if (!identifier(name) or !archivePath(name) or !copy(&r.dest_name, name)) return false;
+    if (fields.next()) |env| {
+        if (!places.envName(env) or !copy(&r.dest_env, env)) return false;
     }
     return fields.next() == null;
 }
@@ -213,6 +241,10 @@ fn distribution(r: *a.Release, line: Bytes) bool {
     return true;
 }
 
+/// Named after the guided-install receipt so a product-neutral install has
+/// no product-specific files.
+pub const default_manifest = ".install-manifest";
+
 const Lines = struct {
     rest: []u8,
 
@@ -246,8 +278,20 @@ fn descriptor(data: []u8, r: *a.Release) bool {
             r.interactive = true;
         } else if (mem.startsWith(u8, line, "telemetry ")) {
             if (r.count != 0 or r.endpoint[0] != 0 or !reporting(r, line["telemetry ".len..])) return false;
+        } else if (mem.startsWith(u8, line, "destination ")) {
+            if (r.count != 0 or r.dest_scope != 0 or !destination(r, line["destination ".len..])) return false;
+        } else if (eq(line, "path on")) {
+            if (r.count != 0 or r.path_default) return false;
+            r.path_default = true;
+        } else if (eq(line, "upgrade") or mem.startsWith(u8, line, "upgrade ")) {
+            const name = mem.trim(u8, line["upgrade".len..], " \t");
+            if (r.count != 0 or r.upgrade or !manifest.validName(if (name.len == 0) default_manifest else name) or
+                !copy(&r.manifest, if (name.len == 0) default_manifest else name)) return false;
+            r.upgrade = true;
         } else if (mem.startsWith(u8, line, "question ")) {
             if (!question(r, line["question ".len..])) return false;
+        } else if (mem.startsWith(u8, line, "libc ")) {
+            if (r.count == 0 or !libc(&r.assets[r.count - 1], line["libc ".len..])) return false;
         } else if (mem.startsWith(u8, line, "contents ")) {
             if (r.count == 0 or !contents(&r.assets[r.count - 1], line["contents ".len..])) return false;
         } else if (mem.startsWith(u8, line, "@github-v1 ")) {
@@ -308,6 +352,78 @@ test "policy cannot be changed by a variant, late directive or duplicate" {
     try expect(!accepts(app ++ row ++ "telemetry opt-out https://e/v1/logs\n"));
     try expect(!accepts(app ++ "interactive on\n" ++ row));
     try expect(!accepts(app ++ "question confirm Install?\x1b[K\n" ++ row));
+}
+
+test "a default destination is one portable component with an optional override" {
+    const expect = std.testing.expect;
+    var text = ("App 1 1\ndestination data elide ELIDE_HOME\n" ++ row ++ "\x00").*;
+    var r: a.Release = undefined;
+    try expect(parse(&text, &r));
+    try expect(r.dest_scope == @intFromEnum(places.Scope.data));
+    try expect(eq(mem.sliceTo(&r.dest_name, 0), "elide") and eq(mem.sliceTo(&r.dest_env, 0), "ELIDE_HOME"));
+    try expect(accepts("App 1 1\ndestination home .elide\n" ++ row));
+    try expect(accepts("App 1 1\r\ndestination  data\tel-ide_1.x\r\n" ++ row));
+    inline for ([_]Bytes{
+        "destination data\n",                     "destination prefix elide\n",
+        "destination data ../elide\n",            "destination data a/b\n",
+        "destination data ..\n",                  "destination data con\n",
+        "destination data elide.\n",              "destination data elide elide_home\n",
+        "destination data elide HOME X\n",        "destination data elide\ndestination home x\n",
+        "destination data " ++ "x" ** 64 ++ "\n", "destination data e\x1bl\n",
+    }) |bad| try expect(!accepts("App 1 1\n" ++ bad ++ row));
+    try expect(!accepts("App 1 1\n" ++ row ++ "destination data elide\n"));
+    // Existing descriptors keep a zero scope and the versioned home default.
+    var plain = ("App 1 1\n" ++ row ++ "\x00").*;
+    try expect(parse(&plain, &r) and r.dest_scope == 0 and r.dest_env[0] == 0);
+}
+
+test "default PATH integration is a single signed switch" {
+    const expect = std.testing.expect;
+    var text = ("App 1 1\npath on\n" ++ row ++ "\x00").*;
+    var r: a.Release = undefined;
+    try expect(parse(&text, &r) and r.path_default);
+    var plain = ("App 1 1\n" ++ row ++ "\x00").*;
+    try expect(parse(&plain, &r) and !r.path_default);
+    for ([_]Bytes{ "path on\npath on\n", "path off\n", "path\n", "path on x\n" }) |bad| {
+        var buf: [512]u8 = undefined;
+        try expect(!accepts(try std.fmt.bufPrint(&buf, "App 1 1\n{s}" ++ row, .{bad})));
+    }
+    try expect(!accepts("App 1 1\n" ++ row ++ "path on\n"));
+}
+
+test "libc requirements follow a Linux ZIP row once" {
+    const expect = std.testing.expect;
+    const musl = "linux amd64 base musl zip 1 " ++ sample_sha ++ " https://example.org/musl.zip\n";
+    var text = ("App 1 1\n" ++ row ++ "libc glibc 2.17\ncontents 1 1 bin\n" ++ musl ++ "libc musl\n\x00").*;
+    var r: a.Release = undefined;
+    try expect(parse(&text, &r));
+    try expect(eq(mem.sliceTo(&r.assets[0].libc, 0), "glibc") and r.assets[0].glibc == 2 << 16 | 17);
+    try expect(eq(mem.sliceTo(&r.assets[1].libc, 0), "musl") and r.assets[1].glibc == 0);
+    var plain = ("App 1 1\n" ++ row ++ "\x00").*;
+    try expect(parse(&plain, &r) and r.assets[0].libc[0] == 0);
+    const mac = "macos arm64 base default zip 1 " ++ sample_sha ++ " https://e/m.zip\n";
+    inline for ([_]Bytes{
+        row ++ "libc glibc\n",  row ++ "libc glibc 2\n",         row ++ "libc musl 1.2\n",
+        row ++ "libc uclibc\n", row ++ "libc musl\nlibc musl\n", mac ++ "libc musl\n",
+        "libc musl\n" ++ row,   row ++ "libc glibc 2.17 x\n",
+    }) |bad| try expect(!accepts("App 1 1\n" ++ bad));
+}
+
+test "upgrades are opt-in and name one manifest file" {
+    const expect = std.testing.expect;
+    var text = ("App 1 1\nupgrade\n" ++ row ++ "\x00").*;
+    var r: a.Release = undefined;
+    try expect(parse(&text, &r) and r.upgrade and eq(mem.sliceTo(&r.manifest, 0), ".install-manifest"));
+    var elide = ("App 1 1\nupgrade .elide-manifest\n" ++ row ++ "\x00").*;
+    try expect(parse(&elide, &r) and r.upgrade and eq(mem.sliceTo(&r.manifest, 0), ".elide-manifest"));
+    var plain = ("App 1 1\n" ++ row ++ "\x00").*;
+    try expect(parse(&plain, &r) and !r.upgrade and r.manifest[0] == 0);
+    inline for ([_]Bytes{
+        "upgrade ../m\n",                "upgrade a/b\n",      "upgrade .install-receipt\n",
+        "upgrade a b\n",                 "upgrade\nupgrade\n", "upgrades\n",
+        "upgrade " ++ "m" ** 64 ++ "\n",
+    }) |bad| try expect(!accepts("App 1 1\n" ++ bad ++ row));
+    try expect(!accepts("App 1 1\n" ++ row ++ "upgrade\n"));
 }
 
 test "reporting destinations forbid credentials and malformed ports" {

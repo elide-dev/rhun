@@ -4,7 +4,11 @@ const a = @import("abi.zig");
 const c = @import("libc.zig");
 const os = @import("os.zig");
 const options = @import("options");
-const Candidates = @import("selection.zig").Candidates;
+const selection = @import("selection.zig");
+const Candidates = selection.Candidates;
+const hostlibc = @import("hostlibc.zig");
+const places = @import("places.zig");
+const upgrade = @import("upgrade.zig");
 const Payload = @import("apple.zig").Payload;
 const Str = [*c]const u8;
 const eq = c.eq;
@@ -213,9 +217,7 @@ fn handoff(asset: *a.Asset, readonly: bool) c_int {
     return 0;
 }
 fn absoluteTemp(s: []const u8) bool {
-    if (!c.isWindows()) return mem.startsWith(u8, s, "/");
-    return s.len >= 3 and ((s[0] == '/' and std.ascii.isAlphabetic(s[1]) and s[2] == '/') or
-        (std.ascii.isAlphabetic(s[0]) and s[1] == ':' and (s[2] == '/' or s[2] == '\\')));
+    return places.absolute(s, c.isWindows());
 }
 
 const cli = @import("cli.zig");
@@ -226,6 +228,9 @@ const Flags = struct {
     require_sandbox: bool = false,
     allow_native: bool = false,
     json: bool = false,
+    yes: bool = false,
+    no_path: bool = false,
+    explicit_variant: bool = false,
     no_proxy: bool = false,
     variant: Str = "default",
     proxy: Str = null,
@@ -241,13 +246,14 @@ fn arguments(args: []const [*c]u8, plan: *a.Plan) Flags {
     var i: usize = 1;
     while (i < args.len) : (i += 1) {
         const arg = args[i];
-        const option: cli.Option = if (eq(arg, "-h")) .help else if (c.strncmp(arg, "--", 2) == 0) cli.lookup(c.span(arg + 2)) orelse {
+        const option: cli.Option = if (eq(arg, "-h")) .help else if (eq(arg, "-y")) .yes else if (c.strncmp(arg, "--", 2) == 0) cli.lookup(c.span(arg + 2)) orelse {
             if (selected) die("unknown option or conflicting variants (see --help)");
             for (r.assets[0..r.count]) |*asset| {
                 if (eq(arg + 2, &asset.flavor)) break;
             } else die("unknown option or variant (see --help)");
             f.variant = arg + 2;
             selected = true;
+            f.explicit_variant = true;
             continue;
         } else die("unknown option or conflicting variants (see --help)");
         if (option.action()) |mode| {
@@ -259,12 +265,14 @@ fn arguments(args: []const [*c]u8, plan: *a.Plan) Flags {
             .telemetry => f.allow_reports = true,
             .@"no-telemetry" => f.no_reports = true,
             .interactive => plan.interactive = true,
+            .yes, .noninteractive => f.yes = true,
             .@"allow-native" => f.allow_native = true,
             .@"require-sandbox" => f.require_sandbox = true,
             .@"require-attestation" => plan.require_attestation = true,
             .plain => app.plain = true,
             .json => f.json = true,
             .@"add-path" => plan.integration.add_path = true,
+            .@"no-path" => f.no_path = true,
             .register => plan.integration.reg = true,
             .@"no-proxy" => f.no_proxy = true,
             .skin, .shell, .proxy, .prefix, .archive, .jobs, .mbps => {
@@ -293,15 +301,98 @@ fn arguments(args: []const [*c]u8, plan: *a.Plan) Flags {
     if (jobs < 1 or jobs > a.MAX_JOBS) die("invalid job count (1 to 16)");
     if (f.json and f.mode != .plan) die("--json requires --plan");
     if (plan.interactive and f.mode != .install) die("--interactive is only for installation");
+    if (plan.interactive and f.yes) die("--interactive conflicts with -y, --yes and --noninteractive");
+    if (plan.integration.add_path and f.no_path) die("--add-path conflicts with --no-path");
     if (plan.require_attestation and (!app.signed_stage or !r.attested)) die("--require-attestation needs a signed installer and verified upstream provenance");
     // Record terminal eligibility before a sandbox closes stdin.
     if (f.mode == .install or f.mode == .plan) a.report_policy(plan, f.allow_reports, f.no_reports);
+    // Unattended runs never stop to ask about a failure report either.
+    if (f.yes) plan.ask_failure = false;
     if (f.require_sandbox and f.mode != .plan) die("--require-sandbox requires --plan or --dry-run");
     if (f.mode == .plan) {
         plan.sandbox = a.sandbox_plan(f.require_sandbox);
         if (plan.sandbox == null) die("cannot enforce the requested plan sandbox");
     }
     return f;
+}
+
+fn anyLibc() bool {
+    for (r.assets[0..r.count]) |*asset| if (asset.libc[0] != 0) return true;
+    return false;
+}
+
+extern fn realpath(Str, [*]u8) ?[*:0]u8;
+
+// Map a system file read-only. Callers unmap with the returned length.
+fn mapFile(path: Str, limit: u64) ?[]const u8 {
+    const file = stage_open_input(path);
+    if (file < 0) return null;
+    defer _ = c.close(file);
+    var info: os.Stat = undefined;
+    if (!os.os_fstat(file, &info) or !info.regular or info.size < 64 or info.size > limit) return null;
+    const bytes = stage_map(file, info.size, false);
+    return if (bytes == null) null else bytes[0..info.size];
+}
+
+// Read the interpreter of /bin/sh, then the version nodes of the libc.so.6
+// beside it or in the usual library directories. Never run a host program.
+fn detectLibc(plan: *a.Plan) selection.Host {
+    var host = selection.Host{};
+    var interp: [512]u8 = @splat(0);
+    if (mapFile("/bin/sh", 64 << 20)) |sh| {
+        defer _ = munmap(@constCast(sh.ptr), sh.len);
+        if (hostlibc.interpreter(sh)) |path| {
+            if (path.len < interp.len) @memcpy(interp[0..path.len], path);
+            host.family = hostlibc.family(path);
+        }
+    }
+    if (host.family == .unknown) {
+        const loader: Str = if (c.isAmd64()) "/lib/ld-musl-x86_64.so.1" else "/lib/ld-musl-aarch64.so.1";
+        if (c.access(loader, 0) == 0) host.family = .musl;
+    }
+    if (host.family == .glibc) {
+        var real: [4096]u8 = undefined;
+        var dirs: [8][]const u8 = undefined;
+        var n: usize = 0;
+        if (realpath(&interp, &real)) |resolved| {
+            const full = mem.span(resolved);
+            if (mem.findScalarLast(u8, full, '/')) |i| {
+                dirs[n] = full[0..i];
+                n += 1;
+            }
+        }
+        const plain = mem.sliceTo(&interp, 0);
+        if (mem.findScalarLast(u8, plain, '/')) |i| {
+            dirs[n] = plain[0..i];
+            n += 1;
+        }
+        const fixed: []const []const u8 = if (c.isAmd64())
+            &.{ "/lib/x86_64-linux-gnu", "/usr/lib/x86_64-linux-gnu", "/lib64", "/usr/lib64", "/usr/lib", "/lib" }
+        else
+            &.{ "/lib/aarch64-linux-gnu", "/usr/lib/aarch64-linux-gnu", "/lib64", "/usr/lib64", "/usr/lib", "/lib" };
+        for (fixed) |dir| {
+            if (n == dirs.len) break;
+            dirs[n] = dir;
+            n += 1;
+        }
+        for (dirs[0..n]) |dir| {
+            var path: [4200]u8 = undefined;
+            const file = std.fmt.bufPrintZ(&path, "{s}/libc.so.6", .{dir}) catch continue;
+            const bytes = mapFile(file.ptr, 256 << 20) orelse continue;
+            defer _ = munmap(@constCast(bytes.ptr), bytes.len);
+            if (hostlibc.glibcRelease(bytes)) |v| {
+                host.glibc = v;
+                break;
+            }
+        }
+    }
+    plan.host_libc = switch (host.family) {
+        .glibc => "glibc",
+        .musl => "musl",
+        .unknown => null,
+    };
+    plan.host_glibc = host.glibc orelse 0;
+    return host;
 }
 
 fn verificationDirectory(native: bool, best: *a.Asset) void {
@@ -313,18 +404,99 @@ fn verificationDirectory(native: bool, best: *a.Asset) void {
     if (n < 0 or n >= tmp.len or c.mkdtemp(&tmp) == null) die("cannot create private verification directory");
     if (native) _ = c.snprintf(&native_path, native_path.len, "%s/payload.%s", &tmp, &best.format);
 }
+fn separator(ch: u8) bool {
+    return ch == '/' or (c.isWindows() and ch == '\\');
+}
+fn missing(path: Str) bool {
+    return c.access(path, 0) != 0 and os.os_errno() == os.ENOENT;
+}
+// The environment override behaves like --prefix. The signed descriptor
+// alone decides the default and whether missing parents may be created.
 fn destination(plan: *a.Plan, dest: *[901]u8, variant: Str) void {
+    plan.origin = "prefix";
     if (plan.prefix == null) {
-        plan.home = c.getenv("HOME");
-        if (c.span(plan.home).len == 0) plan.home = c.getenv("USERPROFILE");
-        if (c.span(plan.home).len == 0) die("specify --prefix");
-        const n = c.snprintf(dest, dest.len, "%s/.%s-%s-%s", plan.home, &r.name, &r.version, variant);
-        if (n < 0 or n >= dest.len) die("specify --prefix");
-        plan.prefix = dest;
+        var home: Str = c.getenv("HOME");
+        if (c.span(home).len == 0) home = c.getenv("USERPROFILE");
+        const env: Str = if (r.dest_env[0] != 0) c.getenv(&r.dest_env) else null;
+        if (c.span(env).len != 0) {
+            if (!places.absolute(c.span(env), c.isWindows())) {
+                _ = c.fprintf(c.stderr(), "installer: %s must be an absolute path\n", &r.dest_env);
+                c.exit(1);
+            }
+            plan.prefix = env;
+            plan.origin = &r.dest_env;
+        } else if (r.dest_scope != 0) {
+            const path = places.defaultDestination(dest[0 .. dest.len - 1], @enumFromInt(r.dest_scope), c.span(&r.dest_name), .{
+                .home = c.span(home),
+                .xdg_data_home = c.span(c.getenv("XDG_DATA_HOME")),
+                .local_app_data = c.span(c.getenv("LOCALAPPDATA")),
+            }, c.isWindows()) orelse die("specify --prefix");
+            plan.home = home;
+            plan.prefix = path.ptr;
+            plan.origin = "release";
+            const end = mem.findLastAny(u8, path, if (c.isWindows()) "/\\" else "/") orelse 0;
+            if (end > 0) {
+                const saved = dest[end];
+                dest[end] = 0;
+                plan.parents = missing(dest);
+                dest[end] = saved;
+            }
+        } else {
+            plan.home = home;
+            if (c.span(plan.home).len == 0) die("specify --prefix");
+            const n = c.snprintf(dest, dest.len, "%s/.%s-%s-%s", plan.home, &r.name, &r.version, variant);
+            if (n < 0 or n >= dest.len) die("specify --prefix");
+            plan.prefix = dest;
+            plan.origin = "default";
+        }
     }
     const prefix = c.span(plan.prefix);
     if (prefix.len == 0 or prefix.len > 900) die("invalid prefix");
     for (prefix) |ch| if (std.ascii.isControl(ch)) die("control character in prefix");
+}
+// Create the release default's missing ancestors as private directories,
+// as XDG asks for its base directories. Existing components are left alone.
+fn makeParents(prefix: Str) void {
+    var path: [901]u8 = undefined;
+    const full = c.span(prefix);
+    @memcpy(path[0..full.len], full);
+    path[full.len] = 0;
+    for (full, 0..) |ch, i| {
+        if (i == 0 or !separator(ch) or separator(full[i - 1]) or (i == 2 and full[1] == ':')) continue;
+        path[i] = 0;
+        if (missing(&path) and mkdir(&path, 0o700) != 0 and !isDirectory(&path)) failure("cannot create the destination's parent directory");
+        path[i] = ch;
+    }
+}
+fn isDirectory(path: Str) bool {
+    var st: os.Stat = undefined;
+    return os.os_lstat(path, &st) and st.directory;
+}
+// Exit 1 without touching the existing path or leaving a staging directory.
+fn refuseExisting(prefix: Str) noreturn {
+    checkInterrupt();
+    a.ui_finish(false);
+    _ = c.fprintf(c.stderr(), "installer: destination must be new: %s already exists. Choose another --prefix.\n", prefix);
+    c.exit(1);
+}
+// Classify the destination of an upgrade-enabled release. Refuse, unchanged,
+// anything that is not absent, empty or a previous installation of this product.
+fn previousInstall(plan: *a.Plan) void {
+    var owned: u32 = 0;
+    const state = upgrade.inspect(plan.prefix, &r.manifest, &owned);
+    plan.replaces = state == .previous or state == .empty;
+    plan.owned = owned;
+    const why: Str = switch (state) {
+        .absent, .empty, .previous => return,
+        .not_directory => "it is not a directory",
+        .not_owned => "it is not owned by the current user",
+        .invalid => "its owned-file manifest is unsafe or invalid",
+        .foreign => "it is not empty and has no owned-file manifest from a previous installation",
+    };
+    checkInterrupt();
+    a.ui_finish(false);
+    _ = c.fprintf(c.stderr(), "installer: cannot install over %s: %s (%s). Choose another --prefix.\n", plan.prefix, why, &r.manifest);
+    c.exit(1);
 }
 fn absent(path: Str) bool {
     var st: os.Stat = undefined;
@@ -364,12 +536,34 @@ fn install(plan: *a.Plan, best: *a.Asset, animated: bool) c_int {
     if (mkdir(&root, 0o700) != 0 or !a.unpack(buf, best.size, &root, best, false)) failure("invalid archive or extraction error");
     a.report_phase(a.INSTALL_ERROR);
     if (!a.record_install(plan, &root)) failure("cannot record installation");
+    if (r.upgrade and !upgrade.record(&root, &r.manifest)) failure("cannot record the installed files");
     a.ui_phase(a.INSTALL, 1);
     // Finish requested integration steps once publication has begun.
     checkInterrupt();
-    if (!absent(plan.prefix) or c.rename(&root, plan.prefix) != 0) failure("cannot publish installation");
+    var summary: ?upgrade.Summary = null;
+    if (r.upgrade and !absent(plan.prefix)) {
+        summary = .{};
+        switch (upgrade.replace(&root, plan.prefix, &tmp, &r.manifest, &summary.?)) {
+            .replaced => {},
+            .refused => failure("the destination changed or conflicts with the new release. Nothing was replaced"),
+            .failed => failure("cannot replace the previous installation. It was left in place"),
+            .stranded => {
+                // Never delete staged files that may now belong to the user.
+                tmp[0] = 0;
+                failure("replacement interrupted. Recover the files named above from the staging directory");
+            },
+        }
+        if (summary.?.leftover != 0) {
+            var payload: [1100]u8 = undefined;
+            _ = c.snprintf(&payload, payload.len, "%s/payload", &tmp);
+            _ = removeFile(&payload);
+            _ = c.fprintf(c.stderr(), "Kept %zu unexpected files from the previous installation in %s\n", summary.?.leftover, &tmp);
+            tmp[0] = 0;
+        }
+    } else if (!absent(plan.prefix) or c.rename(&root, plan.prefix) != 0) failure("cannot publish installation");
     a.ui_finish(true);
     if (animated) _ = c.puts("SHA-256 verified");
+    if (summary) |s| _ = c.printf("Replaced the previous installation. Kept %zu files it did not own and removed %zu it no longer ships.\n", s.kept, s.removed);
     _ = c.printf("Installed %s in %s\n", &r.name, plan.prefix);
     a.report_phase(a.INTEGRATION_ERROR);
     if (!a.integration_apply(&plan.integration) or !a.archive_previous(plan)) {
@@ -414,7 +608,17 @@ fn execute(plan: *a.Plan, f: Flags) c_int {
     if (plan.interactive) a.check_terminal(plan);
     if (!a.transport_configure(f.proxy, f.no_proxy)) die("invalid proxy options (use --proxy http[s]://host[:port] or --no-proxy)");
     const readonly = mode == .files or mode == .verify_only;
-    const choices = Candidates.match(r.assets[0..r.count], c.span(system), c.span(arch), c.span(f.variant), stage_avx2());
+    var variant = f.variant;
+    if (!options.macos and c.isLinux() and anyLibc()) {
+        const host = detectLibc(plan);
+        if (!f.explicit_variant) {
+            if (selection.libcFallback(r.assets[0..r.count], c.span(system), c.span(arch), c.span(variant), host)) |row| {
+                variant = &row.flavor;
+                plan.auto_variant = true;
+            }
+        }
+    }
+    const choices = Candidates.match(r.assets[0..r.count], c.span(system), c.span(arch), c.span(variant), stage_avx2());
     var mbps = f.mbps;
     if (choices.compressed != null and choices.stored != null and mbps == 0) {
         os_ignore_pipe();
@@ -427,6 +631,15 @@ fn execute(plan: *a.Plan, f: Flags) c_int {
         if (!options.signed_stage) die("native installers require a signed descriptor");
         if (plan.prefix != null or plan.integration.add_path or plan.integration.reg or plan.integration.shell != null or mode == .files or f.mbps != 0) die("ZIP options do not apply to native installers (see --help)");
         if (mode == .install and !f.allow_native) die("review --plan first, then use --allow-native to open the graphical installer");
+    }
+    // A release can make PATH integration the ZIP default. Users opt out.
+    plan.path_declined = f.no_path;
+    if (!native and r.path_default) {
+        plan.integration.prefer_link = true;
+        if (!f.no_path and !plan.integration.add_path) {
+            plan.integration.add_path = true;
+            plan.path_implied = true;
+        }
     }
     app.asset = best;
     app.jobs = jobs;
@@ -455,7 +668,8 @@ fn execute(plan: *a.Plan, f: Flags) c_int {
         if (readonly) app.plain = true;
         _ = a.ui_start(app.*);
     } else {
-        destination(plan, &dest, f.variant);
+        destination(plan, &dest, variant);
+        if (r.upgrade) previousInstall(plan);
         if (plan.interactive) {
             if (!a.questions(plan)) return 0;
             a.report_begin(plan);
@@ -470,7 +684,10 @@ fn execute(plan: *a.Plan, f: Flags) c_int {
         if (!plan.interactive and (plan.integration.reg or plan.integration.add_path)) _ = c.fprintf(c.stderr(), "%s\n", &plan.integration.summary);
         animated = a.ui_start(app.*);
         if (!animated and !plan.interactive) a.describe(plan, false);
-        if (!absent(plan.prefix)) failure("destination must be new");
+        if (r.upgrade) {
+            previousInstall(plan);
+        } else if (!absent(plan.prefix)) refuseExisting(plan.prefix);
+        if (plan.parents) makeParents(plan.prefix);
         watchInterrupts();
         _ = c.snprintf(&tmp, tmp.len, "%s.install-XXXXXX", plan.prefix);
         if (c.mkdtemp(&tmp) == null) failure("cannot stage beside destination");

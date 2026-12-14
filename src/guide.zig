@@ -59,7 +59,7 @@ export fn help(app: a.Presentation) void {
     }
 
     p.row("Usage", "installer [variant] [options]");
-    if (zip) p.row("ZIP default", "Install into a new directory under your home.");
+    if (zip) p.row("ZIP default", if (r.dest_scope == 0) "Install into a new directory under your home." else if (r.dest_scope == 1) "Install into a fixed directory under your home." else "Install into your user data directory.");
     if (native) p.row("Native installers", "Require explicit approval. Review --plan first.");
     p.row("Inspect", "");
     p.row("-h, --help", "Show this guide.");
@@ -73,11 +73,17 @@ export fn help(app: a.Presentation) void {
     if (zip) p.row("--list-files", "Verify the ZIP and list type, bytes and path.");
     p.row("--licenses", "Print embedded dependency licenses.");
     p.row("Release variants", "");
+    const glibc = for (assets) |*row| {
+        if (c.eq(&row.libc, "glibc")) break true;
+    } else false;
     variants: for (assets, 0..) |*asset, i| {
         for (assets[0..i]) |*previous| if (c.eq(&asset.flavor, &previous.flavor)) continue :variants;
         var flag: [40]u8 = undefined;
         _ = c.snprintf(&flag, flag.len, "--%s", &asset.flavor);
-        p.row(&flag, if (c.eq(&asset.flavor, "default")) "Selected unless overridden." else "Select this distribution.");
+        const auto = glibc and for (assets) |*row| {
+            if (c.eq(&row.flavor, &asset.flavor) and c.eq(&row.libc, "musl")) break true;
+        } else false;
+        p.row(&flag, if (c.eq(&asset.flavor, "default")) "Selected unless overridden." else if (auto) "Select this distribution. Automatic on musl or old glibc." else "Select this distribution.");
     }
 
     p.row("Install", "");
@@ -85,10 +91,19 @@ export fn help(app: a.Presentation) void {
     p.row("--archive FILE", "Use a local copy with the expected SHA-256.");
     p.row("--require-attestation", "Require signed stage and upstream proof.");
     if (r.interactive) p.row("--interactive", "Review choices and confirm in a human terminal.");
+    p.row("-y, --yes", "Never ask. Also --noninteractive. This is the default.");
     if (zip) {
         if (native) p.row("ZIP installs", "");
-        p.row("--prefix DIR", "Use a new directory. Existing paths are refused.");
-        p.row("--add-path", "Append bin to your user PATH.");
+        p.row("--prefix DIR", if (r.upgrade) "Use a new directory or replace a previous installation." else "Use a new directory. Existing paths are refused.");
+        if (r.dest_env[0] != 0) {
+            var env: [72]u8 = undefined;
+            _ = c.snprintf(&env, env.len, "%s=DIR", &r.dest_env);
+            p.row(&env, "Default destination unless --prefix is given.");
+        }
+        if (r.path_default) {
+            p.row("--no-path", "Skip the default PATH link or entry.");
+            p.row("--add-path", "Add to PATH (the default for this release).");
+        } else p.row("--add-path", "Append bin to your user PATH.");
         p.row("--shell SHELL", "With --add-path on Unix: bash, zsh, fish or sh.");
         p.row("--register", "Register App Paths for this Windows user.");
     }
@@ -178,11 +193,17 @@ fn writePlan(plan: *const a.Plan, route: Str, native: bool) !void {
         .url = c.span(&asset.url),
         .archive = optional(plan.archive),
         .destination = optional(plan.prefix),
+        .destination_source = optional(plan.origin),
+        .create_parents = plan.parents,
+        .replaces = !native and plan.replaces,
+        .manifest = if (!native and r.upgrade) c.span(&r.manifest) else null,
+        .owned_files = if (!native and plan.replaces) plan.owned else null,
         .sandbox = optional(plan.sandbox),
         .transport = c.span(route),
         .add_path = integration.add_path,
         .register = integration.reg,
         .integration = if (native) null else c.span(&integration.summary),
+        .path_link = if (native or integration.link[0] == 0) null else c.span(&integration.link),
     });
     if (native) {
         try json.objectField("native");
@@ -193,6 +214,19 @@ fn writePlan(plan: *const a.Plan, route: Str, native: bool) !void {
             .member = if (asset.member[0] != 0) c.span(&asset.member) else null,
             .requires_flag = "--allow-native",
             .may_request_elevation = true,
+        });
+    }
+    try json.objectField("libc");
+    if (!questions.libcRelease(r)) {
+        try json.write(null);
+    } else {
+        var need: [32]u8 = undefined;
+        var have: [16]u8 = undefined;
+        try json.write(.{
+            .requires = questions.requirement(asset, &need),
+            .host = optional(plan.host_libc),
+            .host_version = questions.hostVersion(plan, &have),
+            .auto_selected = plan.auto_variant,
         });
     }
     try json.objectField("telemetry");
@@ -258,6 +292,18 @@ export fn describe(plan: *const a.Plan, json: bool) void {
         const success: Str = if (plan.report_success) "send" else "off";
         _ = c.printf("Reporting: %s | success %s | failure %s | %s\n", mode, success, a.failure_policy(plan), &r.endpoint);
     }
-    if (!native) _ = c.printf("Destination: %s\n%s\n", plan.prefix, &plan.integration.summary);
+    if (questions.libcRelease(r)) {
+        var text: [256]u8 = undefined;
+        _ = c.printf("C library: %s\n", questions.libcText(plan, &text));
+    }
+    if (!native) {
+        const parents: Str = if (plan.parents) " | creates missing parents" else "";
+        _ = c.printf("Destination: %s%s%s\n", plan.prefix, questions.origin(plan), parents);
+        if (r.upgrade) {
+            var text: [1024]u8 = undefined;
+            _ = c.printf("Upgrade: %s\n", questions.upgradeText(plan, &text));
+        }
+        _ = c.printf("%s\n", &plan.integration.summary);
+    }
     _ = c.fflush(c.stdout());
 }

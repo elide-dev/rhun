@@ -12,6 +12,81 @@ pub fn nativeAction(asset: *const a.Asset) Str {
     return "Mount read-only, verify and open the named installer, then eject";
 }
 
+const selection = @import("selection.zig");
+const hostlibc = @import("hostlibc.zig");
+
+/// Whether any row states a libc requirement, which enables host detection.
+pub fn libcRelease(r: *const a.Release) bool {
+    for (r.assets[0..r.count]) |*asset| if (asset.libc[0] != 0) return true;
+    return false;
+}
+
+pub fn requirement(asset: *const a.Asset, buf: *[32]u8) ?[]const u8 {
+    if (asset.libc[0] == 0) return null;
+    if (asset.glibc == 0) return c.span(&asset.libc);
+    var version: [16]u8 = undefined;
+    return std.fmt.bufPrint(buf, "glibc {s}", .{hostlibc.format(&version, asset.glibc)}) catch null;
+}
+
+pub fn hostVersion(plan: *const a.Plan, buf: *[16]u8) ?[]const u8 {
+    return if (plan.host_glibc == 0) null else hostlibc.format(buf, plan.host_glibc);
+}
+
+/// One line for plans and review: the selected row's requirement, the host
+/// libc and whether the variant was chosen for it.
+pub fn libcText(plan: *const a.Plan, buf: *[256]u8) Str {
+    const asset: *const a.Asset = plan.app.asset;
+    var need: [32]u8 = undefined;
+    var have: [16]u8 = undefined;
+    var host: [48]u8 = undefined;
+    const family = if (plan.host_libc == null) "unidentified" else c.span(plan.host_libc);
+    const version = hostVersion(plan, &have) orelse "";
+    const h = std.fmt.bufPrint(&host, "{s}{s}{s}", .{ family, if (version.len == 0) "" else " ", version }) catch "";
+    const fits = selection.libcFits(asset, .{
+        .family = if (plan.host_libc == null) .unknown else if (c.eq(plan.host_libc, "musl")) .musl else .glibc,
+        .glibc = if (plan.host_glibc == 0) null else plan.host_glibc,
+    });
+    _ = std.fmt.bufPrintZ(buf, "{s} | host {s}{s}{s}", .{
+        requirement(asset, &need) orelse "no requirement", h,
+        if (plan.auto_variant) " | selected --" else "",   if (plan.auto_variant) c.span(&asset.flavor) else if (fits) "" else " | this build may not run here",
+    }) catch return "";
+    if (plan.auto_variant) {
+        const n = c.strlen(buf);
+        _ = c.snprintf(buf[n..].ptr, buf.len - n, " automatically");
+    }
+    return buf;
+}
+
+var origin_text: [96]u8 = undefined;
+/// Where a destination came from when the user did not pass --prefix.
+pub fn origin(plan: *const a.Plan) Str {
+    if (plan.origin == null or c.eq(plan.origin, "prefix") or c.eq(plan.origin, "default")) return "";
+    if (c.eq(plan.origin, "release")) return " (release default)";
+    _ = c.snprintf(&origin_text, origin_text.len, " (from %s)", plan.origin);
+    return &origin_text;
+}
+
+/// How an upgrade-enabled install treats the destination, for plans and review.
+pub fn upgradeText(plan: *const a.Plan, buf: *[1024]u8) Str {
+    const r: *const a.Release = plan.app.release;
+    if (!plan.replaces) {
+        _ = c.snprintf(buf, buf.len, "New installation. Records owned files in %s", &r.manifest);
+    } else if (plan.owned == 0 and !hasManifest(plan)) {
+        _ = c.snprintf(buf, buf.len, "Replaces an empty directory. Records owned files in %s", &r.manifest);
+    } else {
+        _ = c.snprintf(buf, buf.len, "Replaces the previous installation. Only the %u files listed in %s are replaced or removed. Other files are kept", plan.owned, &r.manifest);
+    }
+    return buf;
+}
+
+fn hasManifest(plan: *const a.Plan) bool {
+    const r: *const a.Release = plan.app.release;
+    var path: [1100]u8 = undefined;
+    _ = c.snprintf(&path, path.len, "%s/%s", plan.prefix, &r.manifest);
+    var st: os.Stat = undefined;
+    return os.os_lstat(&path, &st);
+}
+
 pub fn publisherType(asset: *const a.Asset) Str {
     return if (c.eq(&asset.os, "windows")) "Authenticode certificate SHA-256" else "Apple Team ID";
 }
@@ -46,7 +121,7 @@ fn heading(message: Str) void {
 
 // Only accept an entire canonical line. An overlong or truncated answer
 // must never commit an installation or opt into error reporting.
-fn choice(label: Str, max: usize) ?usize {
+fn choice(label: Str, max: usize, default: usize) ?usize {
     const eq = std.ascii.eqlIgnoreCase;
     while (true) {
         _ = c.fprintf(c.stderr(), "  %s ", label);
@@ -62,7 +137,7 @@ fn choice(label: Str, max: usize) ?usize {
         }
         const answer = std.mem.trimEnd(u8, line[0..used], "\r");
         if (eq(answer, "q") or eq(answer, "quit")) return null;
-        if (answer.len == 0) return 0;
+        if (answer.len == 0) return default;
         if (max == 0) {
             if (eq(answer, "y") or eq(answer, "yes")) return 1;
             if (eq(answer, "n") or eq(answer, "no")) return 0;
@@ -79,7 +154,7 @@ export fn report_consent(plan: *const a.Plan, category: Str) bool {
     heading(&r.questions[a.REPORT]);
     _ = c.fprintf(c.stderr(), "  Send error category '%s', version %s, OS and coarse timings to\n  " ++
         "%s? The server can see your IP address.\n", category, &r.version, &r.endpoint);
-    return choice("Send [y/N]", 0) == 1;
+    return choice("Send [y/N]", 0, 0) == 1;
 }
 
 fn absolute(path: []const u8, windows: bool) bool {
@@ -143,7 +218,7 @@ fn method(plan: *const a.Plan) bool {
             _ = c.fprintf(c.stderr(), "  %zu  Show apt-get instructions and exit\n", count);
         }
     }
-    const selected = choice("Choose [1] or q to cancel", count) orelse return cancel();
+    const selected = choice("Choose [1] or q to cancel", count, 0) orelse return cancel();
     if (selected == mise) {
         _ = c.printf("mise use -g github:elide-dev/elide@%s\n", &r.version);
     } else if (selected == apt) {
@@ -247,7 +322,7 @@ fn previous(plan: *a.Plan) bool {
         _ = c.fprintf(c.stderr(), "  %zu  %s\n", index, path);
     }
     _ = c.fputs("  Move one directory to a private backup in your home after installation.\n", c.stderr());
-    const index = choice("Archive [0 to keep all]", count) orelse return false;
+    const index = choice("Archive [0 to keep all]", count, 0) orelse return false;
     if (index == 0) return true;
     const selected = c.span(&paths[index - 1]);
     @memcpy(plan.previous[0..selected.len], selected);
@@ -334,7 +409,15 @@ fn review(plan: *const a.Plan) void {
         detail("Handoff", nativeAction(asset));
         detail("Approval", "The graphical installer may request administrator approval.");
     } else {
-        detail("Destination", plan.prefix);
+        var place: [1024]u8 = undefined;
+        const parents: Str = if (plan.parents) " | creates missing parents" else "";
+        _ = c.snprintf(&place, place.len, "%s%s%s", plan.prefix, origin(plan), parents);
+        detail("Destination", &place);
+        if (r.upgrade) detail("Upgrade", upgradeText(plan, &place));
+        if (libcRelease(r)) {
+            var line_text: [256]u8 = undefined;
+            detail("C library", libcText(plan, &line_text));
+        }
         detail("Integration", &plan.integration.summary);
     }
     if (r.endpoint[0] != 0) {
@@ -353,10 +436,15 @@ export fn questions(plan: *a.Plan) bool {
         if (r.questions[a.CLEANUP][0] != 0 and c.eq(&r.name, "Elide")) _ = discover("elide", true);
         if (!method(plan)) return false;
         var target: os.Stat = undefined;
-        if (os.os_lstat(plan.prefix, &target) or os.os_errno() != os.ENOENT) a.die("destination must be new");
-        if (r.questions[a.PATH_CHANGE][0] != 0 and !plan.integration.add_path) {
+        if (!r.upgrade and (os.os_lstat(plan.prefix, &target) or os.os_errno() != os.ENOENT)) {
+            _ = c.fprintf(c.stderr(), "installer: destination must be new: %s already exists. Choose another --prefix.\n", plan.prefix);
+            c.exit(1);
+        }
+        // An explicit --add-path or --no-path is final. A release default can be declined.
+        if (r.questions[a.PATH_CHANGE][0] != 0 and !plan.path_declined and (!plan.integration.add_path or plan.path_implied)) {
             heading(&r.questions[a.PATH_CHANGE]);
-            const selected = choice("[y/N]", 0) orelse return cancel();
+            const implied = plan.path_implied;
+            const selected = choice(if (implied) "[Y/n]" else "[y/N]", 0, @intFromBool(implied)) orelse return cancel();
             plan.integration.add_path = selected == 1;
         }
         if (!a.integration_plan(&plan.integration, plan.prefix, &r.name)) c.exit(1);
@@ -364,5 +452,5 @@ export fn questions(plan: *a.Plan) bool {
     }
     review(plan);
     heading(&r.questions[a.CONFIRM]);
-    return choice("[y/N]", 0) == 1 or cancel();
+    return choice("[y/N]", 0, 0) == 1 or cancel();
 }
