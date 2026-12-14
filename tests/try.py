@@ -61,7 +61,7 @@ class Trial(unittest.TestCase):
             bundle.writestr(entry, PROBE)
         payload = cls.archive.read_bytes()
         descriptor = root / "release.rhun"
-        descriptor.write_text("Trial 1.0 39\n" + "".join(
+        descriptor.write_text("Trial 1.0 39\nlauncher probe\n" + "".join(
             f"linux {arch} base default zip {len(payload)} "
             f"{hashlib.sha256(payload).hexdigest()} https://example.invalid/test.zip\n"
             for arch in ("amd64", "arm64")))

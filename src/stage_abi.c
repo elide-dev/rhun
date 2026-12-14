@@ -11,7 +11,8 @@
 #include <libc/x/x.h>
 asm(".pushsection .rodata\n.globl licenses\n"
     "licenses:\n.incbin \"build/curl-8.24.0/COPYING\"\n"
-    ".incbin \"build/tls/LICENSE\"\n.byte 0\n.popsection");
+    ".incbin \"build/tls/LICENSE\"\n"
+    ".incbin \"build/xz/COPYING\"\n.byte 0\n.popsection");
 static volatile Config settings = {.stamp = STAMP};
 void stage_config(Config *);
 void stage_config(Config *out) { *out = settings; }

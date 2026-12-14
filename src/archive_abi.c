@@ -12,12 +12,32 @@
 #include <third_party/zlib/zlib.h>
 #endif
 
+// XZ Embedded's standalone userspace build, with bounded multi-call
+// decompression, integrity checks and no optional executable filters.
+#define XZ_DEC_DYNALLOC
+#define XZ_USE_CRC64
+#define XZ_USE_SHA256
+#include <xz_crc32.c>
+#include <xz_crc64.c>
+#include <xz_sha256.c>
+#include <xz_dec_stream.c>
+#include <xz_dec_lzma2.c>
+
+enum Codec { RAW_DEFLATE, GZIP, XZ };
+typedef struct {
+  struct xz_dec *xz;
+  union {
+    struct xz_buf buf;
+    z_stream z;
+  };
+} Decoder;
+
 void archive_lock(void);
 void archive_unlock(void);
 bool archive_makedirs(const char *);
-z_stream *archive_inflate_open(unsigned char *, unsigned);
-int archive_inflate(z_stream *, unsigned char *, unsigned *, unsigned *);
-void archive_inflate_close(z_stream *);
+Decoder *archive_open(unsigned char *, unsigned, int);
+int archive_read(Decoder *, unsigned char *, unsigned *, unsigned *);
+void archive_close(Decoder *);
 uint32_t archive_crc(uint32_t, const unsigned char *, unsigned);
 
 static pthread_mutex_t handles = PTHREAD_MUTEX_INITIALIZER;
@@ -31,30 +51,54 @@ bool archive_makedirs(const char *path) {
   return !makedirs(path, 0700) || errno == EEXIST;
 #endif
 }
-z_stream *archive_inflate_open(unsigned char *data, unsigned size) {
-  z_stream *z = calloc(1, sizeof *z);
-  if (!z)
+
+Decoder *archive_open(unsigned char *data, unsigned size, int format) {
+  Decoder *d = calloc(1, sizeof *d);
+  if (!d)
     return NULL;
-  z->next_in = data;
-  z->avail_in = size;
-  if (inflateInit2(z, -15) != Z_OK) {
-    free(z);
-    return NULL;
+  if (format == XZ) {
+    // The stage decodes compressed tar streams sequentially.
+    xz_crc32_init();
+    xz_crc64_init();
+    d->buf.in = data;
+    d->buf.in_size = size;
+    d->xz = xz_dec_init(XZ_DYNALLOC, 64 << 20);
+    if (d->xz)
+      return d;
+  } else {
+    d->z.next_in = data;
+    d->z.avail_in = size;
+    if (inflateInit2(&d->z, format == GZIP ? 15 + 16 : -15) == Z_OK)
+      return d;
   }
-  return z;
+  free(d);
+  return NULL;
 }
-int archive_inflate(z_stream *z, unsigned char *out, unsigned *length,
-                    unsigned *remaining) {
-  z->next_out = out;
-  z->avail_out = *length;
-  int result = inflate(z, Z_NO_FLUSH);
-  *length -= z->avail_out;
-  *remaining = z->avail_in;
+
+int archive_read(Decoder *d, unsigned char *out, unsigned *length,
+                 unsigned *remaining) {
+  if (d->xz) {
+    d->buf.out = out;
+    d->buf.out_pos = 0;
+    d->buf.out_size = *length;
+    enum xz_ret result = xz_dec_run(d->xz, &d->buf);
+    *length = d->buf.out_pos;
+    *remaining = d->buf.in_size - d->buf.in_pos;
+    return result == XZ_OK ? 0 : result == XZ_STREAM_END ? 1 : -1;
+  }
+  d->z.next_out = out;
+  d->z.avail_out = *length;
+  int result = inflate(&d->z, Z_NO_FLUSH);
+  *length -= d->z.avail_out;
+  *remaining = d->z.avail_in;
   return result;
 }
-void archive_inflate_close(z_stream *z) {
-  inflateEnd(z);
-  free(z);
+void archive_close(Decoder *d) {
+  if (d->xz)
+    xz_dec_end(d->xz);
+  else
+    inflateEnd(&d->z);
+  free(d);
 }
 uint32_t archive_crc(uint32_t crc, const unsigned char *data, unsigned size) {
   return crc32(crc, data, size);

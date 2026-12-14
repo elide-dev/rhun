@@ -4,7 +4,9 @@ const a = @import("abi.zig");
 const c = @import("libc.zig");
 const os = @import("os.zig");
 const options = @import("options");
-const Candidates = @import("selection.zig").Candidates;
+const selection = @import("selection.zig");
+const upgrade = @import("upgrade.zig");
+extern fn archive_makedirs(Str) bool;
 const Payload = @import("apple.zig").Payload;
 const Str = [*c]const u8;
 const eq = c.eq;
@@ -103,7 +105,7 @@ fn removeNative() bool {
 fn cleanup() callconv(.c) void {
     if (buf != null) _ = munmap(buf, mapped);
     if (fd >= 0) _ = c.close(fd);
-    if (tmp[0] != 0) {
+    if (tmp[0] != 0 and !upgrade.keep_backup) {
         if (native_path[0] != 0) {
             _ = removeNative();
         } else stage_remove_tree(&tmp);
@@ -228,6 +230,12 @@ const Flags = struct {
     json: bool = false,
     no_proxy: bool = false,
     variant: Str = "default",
+    request: selection.Request = .{},
+    components: [64][]const u8 = @splat(""),
+    noninteractive: bool = false,
+    debug: bool = false,
+    trace: bool = false,
+    no_banner: bool = false,
     proxy: Str = null,
     mbps: f64 = 0,
 };
@@ -241,20 +249,41 @@ fn arguments(args: []const [*c]u8, plan: *a.Plan) Flags {
     var i: usize = 1;
     while (i < args.len) : (i += 1) {
         const arg = args[i];
-        const option: cli.Option = if (eq(arg, "-h")) .help else if (c.strncmp(arg, "--", 2) == 0) cli.lookup(c.span(arg + 2)) orelse {
-            if (selected) die("unknown option or conflicting variants (see --help)");
-            for (r.assets[0..r.count]) |*asset| {
-                if (eq(arg + 2, &asset.flavor)) break;
-            } else die("unknown option or variant (see --help)");
-            f.variant = arg + 2;
-            selected = true;
-            continue;
-        } else die("unknown option or conflicting variants (see --help)");
-        if (option.action()) |mode| {
-            if (f.mode != .install) die("choose a single action (see --help)");
-            f.mode = mode;
+        const raw = c.span(arg);
+        const name = if (eq(arg, "-h")) "help" else if (eq(arg, "-y")) "yes" else if (mem.startsWith(u8, raw, "--"))
+            mem.sliceTo(raw[2..], '=')
+        else
+            die("unknown option or conflicting variants (see --help)");
+        const value: Str = if (raw.len > name.len + 2) arg + 3 + name.len else null;
+        if (value != null) {
+            if (value[0] == 0) die("empty option value");
+            for (c.span(value)) |ch| if (std.ascii.isControl(ch)) die("control character in option value");
+        }
+        if (mem.startsWith(u8, name, "with-")) {
+            const component = name[5..];
+            if (component.len == 0 or plan.component_count >= r.count) die("unknown or duplicate component");
+            for (f.components[0..plan.component_count]) |previous| {
+                if (mem.eql(u8, previous, component)) die("duplicate component");
+            }
+            f.components[plan.component_count] = component;
+            plan.component_archives[plan.component_count] = value;
+            plan.component_count += 1;
             continue;
         }
+        const option = cli.lookup(name) orelse {
+            if (selected or value != null) die("unknown option or conflicting variants (see --help)");
+            for (r.assets[0..r.count]) |*asset| {
+                if (asset.component[0] == 0 and eq(arg + 2, &asset.flavor)) {
+                    f.variant = arg + 2;
+                    selected = true;
+                    break;
+                }
+            } else {
+                if (!eq(arg, "--musl") or f.request.libc.len != 0) die("unknown option or variant (see --help)");
+                f.request.libc = "musl";
+            }
+            continue;
+        };
         switch (option) {
             .telemetry => f.allow_reports = true,
             .@"no-telemetry" => f.no_reports = true,
@@ -262,40 +291,77 @@ fn arguments(args: []const [*c]u8, plan: *a.Plan) Flags {
             .@"allow-native" => f.allow_native = true,
             .@"require-sandbox" => f.require_sandbox = true,
             .@"require-attestation" => plan.require_attestation = true,
-            .plain => app.plain = true,
+            .yes, .noninteractive => f.noninteractive = true,
+            .plain, .@"no-color" => app.plain = true,
+            .@"no-banner" => f.no_banner = true,
+            .debug => f.debug = true,
+            .trace => f.trace = true,
+            .@"preserve-installer" => plan.preserve = true,
             .json => f.json = true,
-            .@"add-path" => plan.integration.add_path = true,
+            .@"add-path", .@"no-path" => {
+                const enabled = option == .@"add-path";
+                if (plan.integration.path_explicit and plan.integration.add_path != enabled) die("conflicting PATH options");
+                plan.integration.add_path = enabled;
+                plan.integration.path_explicit = true;
+            },
             .register => plan.integration.reg = true,
             .@"no-proxy" => f.no_proxy = true,
-            .skin, .shell, .proxy, .prefix, .archive, .jobs, .mbps => {
-                i += 1;
-                if (i >= args.len or args[i][0] == 0 or c.strncmp(args[i], "--", 2) == 0 or eq(args[i], "-h"))
-                    die("expected a value after option (see --help)");
-                const value = args[i];
-                for (c.span(value)) |ch| if (std.ascii.isControl(ch)) die("control character in option value");
+            .skin, .shell, .proxy, .prefix, .archive, .jobs, .mbps, .libc, .@"install-dir", .@"install-digest", .@"installer-format" => {
+                const v = value orelse blk: {
+                    i += 1;
+                    if (i >= args.len or args[i][0] == 0 or c.strncmp(args[i], "--", 2) == 0 or eq(args[i], "-h") or eq(args[i], "-y"))
+                        die("expected a value after option (see --help)");
+                    break :blk args[i];
+                };
+                for (c.span(v)) |ch| if (std.ascii.isControl(ch)) die("control character in option value");
                 switch (option) {
                     .skin => {
-                        if (!a.valid_skin(value)) die("expected --skin aurora, ember or tide");
-                        app.skin = value;
+                        if (!a.valid_skin(v)) die("expected --skin aurora, ember or tide");
+                        app.skin = v;
                     },
-                    .shell => plan.integration.shell = value,
-                    .proxy => f.proxy = value,
-                    .prefix => plan.prefix = value,
-                    .archive => plan.archive = value,
-                    .jobs => jobs = cli.number(c.span(value)) orelse die("invalid positive number"),
-                    .mbps => f.mbps = @floatFromInt(cli.number(c.span(value)) orelse die("invalid positive number")),
+                    .shell => plan.integration.shell = v,
+                    .proxy => f.proxy = v,
+                    .prefix, .@"install-dir" => {
+                        if (plan.prefix != null) die("duplicate install directory");
+                        plan.prefix = v;
+                    },
+                    .archive => plan.archive = v,
+                    .libc => {
+                        if (f.request.libc.len != 0 or (!eq(v, "glibc") and !eq(v, "musl"))) die("choose one --libc=glibc or --libc=musl");
+                        f.request.libc = c.span(v);
+                    },
+                    .@"installer-format" => {
+                        if (f.request.format.len != 0 or (!eq(v, "tgz") and !eq(v, "txz") and !eq(v, "zip") and !eq(v, "store"))) die("choose one archive format");
+                        f.request.format = c.span(v);
+                    },
+                    .@"install-digest" => {
+                        if (f.request.digest.len != 0 or c.strlen(v) != 64 or c.strspn(v, "0123456789abcdef") != 64) die("expected a single lowercase SHA-256 digest");
+                        f.request.digest = c.span(v);
+                    },
+                    .jobs => jobs = cli.number(c.span(v)) orelse die("invalid positive number"),
+                    .mbps => f.mbps = @floatFromInt(cli.number(c.span(v)) orelse die("invalid positive number")),
                     else => unreachable,
                 }
+                continue;
             },
-            else => die("unknown option or variant (see --help)"),
+            else => {
+                const mode = option.action() orelse die("unknown option or variant (see --help)");
+                if (f.mode != .install) die("choose a single action (see --help)");
+                f.mode = mode;
+            },
         }
+        if (value != null) die("unexpected option value");
     }
+    if (f.trace) app.plain = true;
+    if (f.noninteractive and plan.interactive) die("conflicting interactive and noninteractive options");
+    if (plan.preserve and (plan.archive != null or f.mode == .files or f.mode == .preview)) die("--preserve-installer requires a download");
     if (jobs < 1 or jobs > a.MAX_JOBS) die("invalid job count (1 to 16)");
     if (f.json and f.mode != .plan) die("--json requires --plan");
     if (plan.interactive and f.mode != .install) die("--interactive is only for installation");
     if (plan.require_attestation and (!app.signed_stage or !r.attested)) die("--require-attestation needs a signed installer and verified upstream provenance");
     // Record terminal eligibility before a sandbox closes stdin.
     if (f.mode == .install or f.mode == .plan) a.report_policy(plan, f.allow_reports, f.no_reports);
+    if (f.noninteractive) plan.ask_failure = false;
     if (f.require_sandbox and f.mode != .plan) die("--require-sandbox requires --plan or --dry-run");
     if (f.mode == .plan) {
         plan.sandbox = a.sandbox_plan(f.require_sandbox);
@@ -317,24 +383,40 @@ fn destination(plan: *a.Plan, dest: *[901]u8, variant: Str) void {
     if (plan.prefix == null) {
         plan.home = c.getenv("HOME");
         if (c.span(plan.home).len == 0) plan.home = c.getenv("USERPROFILE");
-        if (c.span(plan.home).len == 0) die("specify --prefix");
-        const n = c.snprintf(dest, dest.len, "%s/.%s-%s-%s", plan.home, &r.name, &r.version, variant);
-        if (n < 0 or n >= dest.len) die("specify --prefix");
-        plan.prefix = dest;
+        const override = if (r.home_env[0] != 0) c.getenv(&r.home_env) else null;
+        const xdg = c.getenv("XDG_DATA_HOME");
+        if (c.span(override).len != 0) {
+            if (!absoluteTemp(c.span(override))) die("install home override must be absolute");
+            plan.prefix = override;
+        } else {
+            const use_xdg = r.directory[0] != 0 and absoluteTemp(c.span(xdg));
+            if (!use_xdg and c.span(plan.home).len == 0) die("specify --prefix");
+            const n = if (use_xdg) c.snprintf(dest, dest.len, "%s/%s", xdg, &r.directory) else if (r.directory[0] != 0) c.snprintf(dest, dest.len, "%s/.local/share/%s", plan.home, &r.directory) else c.snprintf(dest, dest.len, "%s/.%s-%s-%s", plan.home, &r.name, &r.version, variant);
+            if (n < 0 or n >= dest.len) die("specify --prefix");
+            plan.prefix = dest;
+        }
     }
-    const prefix = c.span(plan.prefix);
-    if (prefix.len == 0 or prefix.len > 900) die("invalid prefix");
+    const prefix = mem.trimEnd(u8, c.span(plan.prefix), if (c.isWindows()) "/\\" else "/");
+    if (prefix.len == 0 or prefix.len > 900 or (c.isWindows() and prefix[prefix.len - 1] == ':')) die("invalid prefix");
     for (prefix) |ch| if (std.ascii.isControl(ch)) die("control character in prefix");
+    if (plan.prefix != dest.ptr) @memcpy(dest[0..prefix.len], prefix);
+    dest[prefix.len] = 0;
+    plan.prefix = dest;
+}
+fn ensureParent(prefix: Str) void {
+    var path: [901]u8 = undefined;
+    const parent = mem.findLastAny(u8, c.span(prefix), if (c.isWindows()) "/\\" else "/") orelse return;
+    if (parent == 0) return;
+    @memcpy(path[0..parent], prefix[0..parent]);
+    if (c.isWindows()) mem.replaceScalar(u8, path[0..parent], '\\', '/');
+    path[parent] = 0;
+    if (!archive_makedirs(&path)) failure("cannot create install parent");
 }
 fn absent(path: Str) bool {
     var st: os.Stat = undefined;
     return !os.os_lstat(path, &st) and os.os_errno() == os.ENOENT;
 }
-fn acquire(archive: Str, best: *a.Asset, native: bool) void {
-    if (atexit(cleanup) != 0) {
-        cleanup();
-        failure("cannot register staging cleanup");
-    }
+fn acquire(archive: Str, best: *const a.Asset, native: bool) void {
     checkInterrupt();
     var path: [1100]u8 = undefined;
     _ = c.snprintf(&path, path.len, "%s/payload", &tmp);
@@ -353,28 +435,56 @@ fn acquire(archive: Str, best: *a.Asset, native: bool) void {
     a.report_phase(a.VERIFY_ERROR);
     verify(best, buf[0..mapped]);
 }
-fn install(plan: *a.Plan, best: *a.Asset, animated: bool) c_int {
-    if (!animated) {
-        _ = c.puts("SHA-256 verified");
-        _ = c.fflush(c.stdout());
+fn preserve(asset: *const a.Asset) void {
+    const url = c.span(&asset.url)["https://".len..];
+    const path = url[0 .. mem.findAny(u8, url, "?#") orelse url.len];
+    const basename = path[(mem.findScalarLast(u8, path, '/') orelse failure("no archive filename")) + 1 ..];
+    var filename: [256]u8 = undefined;
+    const name = std.fmt.bufPrintZ(&filename, "{s}", .{basename}) catch failure("archive filename too long");
+    if (!a.token(name.ptr) or !std.ascii.isAlphanumeric(name[0]) or !@import("path.zig").archivePath(name)) failure("unsafe archive filename");
+    const out = os.os_create_exclusive(name.ptr, 0o600);
+    if (out < 0) failure("cannot preserve download in current directory");
+    var offset: usize = 0;
+    while (offset < mapped and rhun_interrupted() == 0) {
+        const n = c.write(out, buf + offset, @min(mapped - offset, 1 << 20));
+        if (n < 0 and os.os_errno() == os.EINTR) continue;
+        if (n <= 0) break;
+        offset += @intCast(n);
     }
-    var root: [1100]u8 = undefined;
-    _ = c.snprintf(&root, root.len, "%s/tree", &tmp);
-    a.report_phase(a.EXTRACT_ERROR);
-    if (mkdir(&root, 0o700) != 0 or !a.unpack(buf, best.size, &root, best, false)) failure("invalid archive or extraction error");
+    if (c.close(out) != 0 or offset != mapped) {
+        _ = removeFile(name.ptr);
+        failure("cannot preserve download");
+    }
+}
+fn releasePayload() void {
+    if (munmap(buf, mapped) != 0) failure("cannot release archive");
+    buf = null;
+    const closed = c.close(fd);
+    fd = -1;
+    var path: [1100]u8 = undefined;
+    _ = c.snprintf(&path, path.len, "%s/payload", &tmp);
+    if (closed != 0 or !removeFile(&path)) failure("cannot remove staged archive");
+}
+fn install(plan: *a.Plan, animated: bool, root: Str) c_int {
     a.report_phase(a.INSTALL_ERROR);
-    if (!a.record_install(plan, &root)) failure("cannot record installation");
+    if (!@import("integration.zig").validateLauncher(&plan.integration, root)) failure("missing or invalid launcher executable");
+    if (!a.record_install(plan, root)) failure("cannot record installation");
     a.ui_phase(a.INSTALL, 1);
     // Finish requested integration steps once publication has begun.
     checkInterrupt();
-    if (!absent(plan.prefix) or c.rename(&root, plan.prefix) != 0) failure("cannot publish installation");
+    if (r.manifest[0] != 0) {
+        if (!upgrade.publish(root, plan.prefix, &r.manifest)) failure("cannot publish installation");
+    } else if (!absent(plan.prefix) or c.rename(root, plan.prefix) != 0) failure("cannot publish installation");
     a.ui_finish(true);
     if (animated) _ = c.puts("SHA-256 verified");
-    _ = c.printf("Installed %s in %s\n", &r.name, plan.prefix);
+    _ = c.printf("Installed %s %s in %s\n", &r.name, &r.version, plan.prefix);
     a.report_phase(a.INTEGRATION_ERROR);
     if (!a.integration_apply(&plan.integration) or !a.archive_previous(plan)) {
         _ = c.fprintf(c.stderr(), "The installed files were kept in %s.\n", plan.prefix);
         return 1;
+    }
+    if (r.launcher[0] != 0) {
+        if (plan.integration.add_path) _ = c.printf("Run %s --help to get started.\n", &r.launcher) else _ = c.printf("Run %s/bin/%s --help to get started.\n", plan.prefix, &r.launcher);
     }
     a.report_phase(a.SUCCESS);
     return 0;
@@ -382,16 +492,18 @@ fn install(plan: *a.Plan, best: *a.Asset, animated: bool) c_int {
 
 export fn main(argc: c_int, argv: [*c][*c]u8) c_int {
     inspectSelf();
-    if (options.signed_stage) {
-        _ = c.fputs("OpenPGP signature and stage SHA-256 verified\n", c.stderr());
-        if (r.attested) _ = c.fputs("Upstream build signatures and GitHub provenance verified against signed keys\n", c.stderr());
-    } else _ = c.fputs("Unsigned development installer\n", c.stderr());
     if (options.macos and ((argc == 2 and eq(argv[1], "--gui")) or ((argc == 1 or (argc == 2 and c.strncmp(argv[1], "-psn_", 5) == 0)) and bundle()))) return macos_gui(&r);
     var plan = mem.zeroes(a.Plan);
     const app = &plan.app;
     app.release = &r;
     app.signed_stage = options.signed_stage;
     const flags = arguments(argv[0..@intCast(argc)], &plan);
+    if (!flags.no_banner) {
+        if (options.signed_stage) {
+            _ = c.fputs("OpenPGP signature and stage SHA-256 verified\n", c.stderr());
+            if (r.attested) _ = c.fputs("Upstream build signatures and GitHub provenance verified against signed keys\n", c.stderr());
+        } else _ = c.fputs("Unsigned development installer\n", c.stderr());
+    }
     const mode = flags.mode;
     switch (mode) {
         .help => a.help(app.*),
@@ -406,6 +518,23 @@ export fn main(argc: c_int, argv: [*c][*c]u8) c_int {
     }
     return 0;
 }
+fn choicesFor(request: selection.Request, system: Str, arch: Str, variant: Str, archive: Str) selection.Candidates {
+    var query = request;
+    const match = selection.Candidates.match;
+    const assets = r.assets[0..r.count];
+    const avx2 = stage_avx2();
+    if (query.format.len == 0 and archive != null) {
+        for ([_][]const u8{ ".zip", ".tgz", ".txz" }) |ext| {
+            if (!mem.endsWith(u8, c.span(archive), ext)) continue;
+            query.format = ext[1..];
+            const by_suffix = match(assets, c.span(system), c.span(arch), c.span(variant), avx2, query);
+            if (by_suffix.compressed != null) return by_suffix;
+            query.format = "";
+        }
+    }
+    return match(assets, c.span(system), c.span(arch), c.span(variant), avx2, query);
+}
+
 fn execute(plan: *a.Plan, f: Flags) c_int {
     const app = &plan.app;
     const mode = f.mode;
@@ -414,17 +543,37 @@ fn execute(plan: *a.Plan, f: Flags) c_int {
     if (plan.interactive) a.check_terminal(plan);
     if (!a.transport_configure(f.proxy, f.no_proxy)) die("invalid proxy options (use --proxy http[s]://host[:port] or --no-proxy)");
     const readonly = mode == .files or mode == .verify_only;
-    const choices = Candidates.match(r.assets[0..r.count], c.span(system), c.span(arch), c.span(f.variant), stage_avx2());
+    var request = f.request;
+    if (c.isLinux() and request.libc.len == 0) {
+        for (r.assets[0..r.count]) |*asset| {
+            if (asset.libc[0] != 0 and eq(&asset.arch, arch) and eq(&asset.flavor, f.variant)) {
+                request.glibc = selection.hostGlibc();
+                break;
+            }
+        }
+    }
+    const choices = choicesFor(request, system, arch, f.variant, plan.archive);
     var mbps = f.mbps;
     if (choices.compressed != null and choices.stored != null and mbps == 0) {
         os_ignore_pipe();
         mbps = if (mode == .plan or mode == .preview or plan.archive != null or plan.interactive) 100 else a.sample_mbps(choices.compressed.?);
     }
-    const best = choices.pick(mbps, jobs) orelse die("unsupported host or variant (see --help)");
+    const best = choices.pick(mbps, jobs) orelse die(if (request.digest.len != 0) "pinned digest does not match a compatible distribution" else "unsupported host or variant, libc or format (see --help)");
+    if (f.debug or f.trace) _ = c.fprintf(c.stderr(), "Selected %s-%s %s %s %s (%llu bytes), %d workers\n", system, arch, &best.flavor, &best.libc, &best.format, best.size, jobs);
+    for (f.components[0..plan.component_count], 0..) |component, i| {
+        request.component = component;
+        request.digest = "";
+        request.libc = if (best.libc[0] == 'g') "glibc" else c.span(&best.libc);
+        const archive = plan.component_archives[i];
+        if ((plan.archive == null) != (archive == null)) die("supply --archive FILE and --with-NAME=FILE together for an offline installation");
+        const candidates = choicesFor(request, system, arch, f.variant, archive);
+        plan.components[i] = candidates.pick(if (mbps == 0) 100 else mbps, jobs) orelse die("unsupported component for selected distribution");
+    }
     const native = a.native_asset(best);
     if (f.allow_native and !native) die("--allow-native requires a native distribution");
     if (native) {
         if (!options.signed_stage) die("native installers require a signed descriptor");
+        if (plan.preserve) die("--preserve-installer requires a portable archive");
         if (plan.prefix != null or plan.integration.add_path or plan.integration.reg or plan.integration.shell != null or mode == .files or f.mbps != 0) die("ZIP options do not apply to native installers (see --help)");
         if (mode == .install and !f.allow_native) die("review --plan first, then use --allow-native to open the graphical installer");
     }
@@ -456,6 +605,8 @@ fn execute(plan: *a.Plan, f: Flags) c_int {
         _ = a.ui_start(app.*);
     } else {
         destination(plan, &dest, f.variant);
+        plan.integration.command = &r.launcher;
+        if (!plan.integration.path_explicit) plan.integration.add_path = r.launcher[0] != 0 and !c.isWindows();
         if (plan.interactive) {
             if (!a.questions(plan)) return 0;
             a.report_begin(plan);
@@ -468,20 +619,55 @@ fn execute(plan: *a.Plan, f: Flags) c_int {
             }
         }
         if (!plan.interactive and (plan.integration.reg or plan.integration.add_path)) _ = c.fprintf(c.stderr(), "%s\n", &plan.integration.summary);
+        if (!plan.interactive) @import("questions.zig").warnExisting(plan);
         animated = a.ui_start(app.*);
         if (!animated and !plan.interactive) a.describe(plan, false);
-        if (!absent(plan.prefix)) failure("destination must be new");
+        if (r.manifest[0] == 0) {
+            if (!absent(plan.prefix)) failure("destination must be new");
+        } else {
+            var info: os.Stat = undefined;
+            if (os.os_lstat(plan.prefix, &info)) {
+                if (!info.directory) failure("destination must be a directory");
+            } else if (os.os_errno() != os.ENOENT) failure("cannot inspect destination");
+        }
+        if (r.directory[0] != 0 or r.manifest[0] != 0) ensureParent(plan.prefix);
         watchInterrupts();
         _ = c.snprintf(&tmp, tmp.len, "%s.install-XXXXXX", plan.prefix);
         if (c.mkdtemp(&tmp) == null) failure("cannot stage beside destination");
     }
-    acquire(plan.archive, best, native);
-    if (options.signed_stage and native) return handoff(best, readonly);
-    if (readonly) {
-        if (!a.unpack(buf, best.size, null, best, mode == .files)) failure("invalid archive or inventory mismatch");
-        checkInterrupt();
-        _ = c.fputs("SHA-256 and ZIP inventory verified\n", c.stderr());
-        return @intFromBool(c.fflush(c.stdout()) != 0 or c.ferror(c.stdout()) != 0);
+    if (atexit(cleanup) != 0) {
+        cleanup();
+        failure("cannot register staging cleanup");
     }
-    return install(plan, best, animated);
+    var root: [1100]u8 = undefined;
+    _ = c.snprintf(&root, root.len, "%s/tree", &tmp);
+    for (0..plan.component_count + 1) |i| {
+        const asset: *const a.Asset = if (i == 0) best else plan.components[i - 1];
+        const archive = if (i == 0) plan.archive else plan.component_archives[i - 1];
+        if (i != 0) @import("ui.zig").component(asset);
+        if (f.trace) _ = c.fprintf(c.stderr(), "Archive %zu of %zu | SHA-256 %s\n", i + 1, plan.component_count + 1, &asset.sha);
+        acquire(archive, asset, native);
+        if (options.signed_stage and native) return handoff(best, readonly);
+        if (readonly) {
+            if (!a.unpack(buf, asset.size, null, asset, mode == .files)) failure("invalid archive or inventory mismatch");
+            checkInterrupt();
+            const codec: Str = if (eq(&asset.format, "tgz")) "TGZ" else if (eq(&asset.format, "txz")) "TXZ" else "ZIP";
+            _ = c.fprintf(c.stderr(), "SHA-256 and %s inventory verified\n", codec);
+        } else {
+            if (!animated) {
+                _ = c.puts("SHA-256 verified");
+                _ = c.fflush(c.stdout());
+            }
+            var tree: [1100]u8 = undefined;
+            _ = c.snprintf(&tree, tree.len, "%s/component-%zu", &tmp, i);
+            const target: Str = if (i == 0) &root else &tree;
+            a.report_phase(a.EXTRACT_ERROR);
+            if (mkdir(target, 0o700) != 0 or !a.unpack(buf, asset.size, target, asset, false)) failure("invalid archive or extraction error");
+            if (i != 0 and !upgrade.overlay(&root, target)) failure("component overlay conflict");
+        }
+        if (plan.preserve) preserve(asset);
+        releasePayload();
+    }
+    if (readonly) return @intFromBool(c.fflush(c.stdout()) != 0 or c.ferror(c.stdout()) != 0);
+    return install(plan, animated, &root);
 }

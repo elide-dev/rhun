@@ -21,7 +21,8 @@ for scheme in ("http", "https", "ftp", "all", "no"):
     OFFLINE.extend(["--env", scheme + "_proxy=", "--env", scheme.upper() + "_PROXY="])
 
 INSTALL = """
-mkdir /tmp/input
+export HOME=/tmp/home
+mkdir -m 700 /tmp/input "$HOME"
 tar -xf - -C /tmp/input
 /bin/sh /tmp/input/installer.exe --plain --prefix /tmp/app "$@"
 """
@@ -38,7 +39,7 @@ def parse(argv):
     parser = argparse.ArgumentParser(description=__doc__,
                                      epilog="Append -- COMMAND [ARGS ...] or use a terminal for a shell.")
     parser.add_argument("installer", type=local_file)
-    parser.add_argument("--archive", type=local_file, help="Linux ZIP for the Docker host, offline")
+    parser.add_argument("--archive", type=local_file, help="Linux ZIP, TGZ or TXZ for the Docker host, offline")
     parser.add_argument("--require-attestation", action="store_true", help="require signed upstream proof")
     split = argv.index("--") if "--" in argv else len(argv)
     args = parser.parse_args(argv[:split])
@@ -83,8 +84,10 @@ def install(args, mount, directory):
     files = [(args.installer, "installer.exe")]
     options = []
     if args.archive:
-        files.append((args.archive, "payload.zip"))
-        options += ["--archive", "/tmp/input/payload.zip"]
+        suffix = args.archive.suffix.lower()
+        name = "payload" + (suffix if suffix in (".txz", ".tgz") else ".zip")
+        files.append((args.archive, name))
+        options += ["--archive", f"/tmp/input/{name}"]
     if args.require_attestation:
         options.append("--require-attestation")
     command = [*RUN, "--cidfile", directory / "install.cid", "--interactive",

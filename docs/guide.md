@@ -6,7 +6,7 @@ This guide takes you from an offline test with a tiny ZIP to a signed, multi-pla
 
 **Rhun is a release tool.** Run it in a temporary workspace, publish your product installer and discard the builder. Your users see your product name and version. They never install Rhun. The same portable executable runs on Linux, macOS and Windows, either directly or through [generated curl and PowerShell launchers](distribution.md).
 
-HTTPS, ZIP extraction and signature checks are built in. A ZIP install leaves only the software tree by default. Signed releases can also open a [native graphical installer](#native-installers). PATH integration, Windows registration, guided setup and [installation reports](reporting.md) are optional. No background service, post-install script or updater runs.
+HTTPS, ZIP and compressed tar extraction and signature checks are built in. A ZIP install leaves only the software tree by default. Signed releases can also open a [native graphical installer](#native-installers). PATH integration, Windows registration, guided setup and [installation reports](reporting.md) are optional. No background service, post-install script or updater runs.
 
 The launchers clean up their temporary executable on exit. A copy you download yourself stays where you saved it. Neither route creates a Rhun directory, a loader cache or a settings file in your home directory.
 
@@ -69,8 +69,8 @@ You should see **Hello from Rhun!** Try the install command again. Rhun refuses 
 
 The **builder** belongs in your release pipeline. The **installer** is the only executable you hand to users. A descriptor connects them.
 
-1. **Package the installed tree.** Put `bin/mytool` at the ZIP root if you want `$prefix/bin/mytool`. Rhun keeps every directory level. Preserve Unix executable bits and keep the Windows ZIP free of symlinks.
-2. **Verify your release artifacts.** Enforce your signing and provenance policy before generating the descriptor. Compute the byte count and SHA-256 from each verified ZIP. Publish those exact bytes at stable HTTPS URLs with byte-range support.
+1. **Package the installed tree.** Put `bin/mytool` at the archive root if you want `$prefix/bin/mytool`. Rhun keeps every directory level. Preserve Unix executable bits and keep the Windows ZIP free of symlinks.
+2. **Verify your release artifacts.** Enforce your signing and provenance policy before generating the descriptor. Compute the byte count and SHA-256 from each verified archive. Publish those exact bytes at stable HTTPS URLs with byte-range support.
 3. **Write one row per distribution.** Start from [the Elide descriptor](../examples/elide.rhun). Use `default` for the usual download and name optional variants after the flags you want users to type.
 4. **Package and test.** Use the unsigned builder command below while iterating. For a release, follow [Sign a release](#sign-a-release) using the same reviewed input.
 
@@ -94,7 +94,7 @@ The developer can discard the builder and its checkout once the release has been
 
 ### Generate launch scripts
 
-The [distribution guide](distribution.md) walks through building and signing for S3 and a CDN. Here is a local example using the verified Elide ZIP names and an **unsigned development build**. Both commands accept the same CDN base and prefix. Replace the sample domain before publishing.
+The [distribution guide](distribution.md) walks through building and signing for S3 and a CDN. Here is a local example using the verified Elide archive names and an **unsigned development build**. Both commands accept the same CDN base and prefix. Replace the sample domain before publishing.
 
 ```sh
 base=https://downloads.example.org
@@ -105,12 +105,12 @@ sh build/rhun.exe "$stage/release.rhun" "$stage/elide-install.exe"
 sh build/rhun.exe --bootstrap "$base" "$prefix" "$stage/elide-install.exe" "$stage/dist"
 ```
 
-Under the versioned prefix, serve `install.sh`, `install.ps1`, `installer.exe` and `assets/<each original ZIP name>`. Omit the `--cdn` step and build from the original descriptor to keep downloading ZIPs from GitHub. The public launch scripts point to the final installer and check its digest before running it. Generate them **after** signing the production installer.
+Under the versioned prefix, serve `install.sh`, `install.ps1`, `installer.exe` and `assets/<each original archive name>`. Omit the `--cdn` step and build from the original descriptor to keep downloading archives from GitHub. The public launch scripts point to the final installer and check its digest before running it. Generate them **after** signing the production installer.
 
-A user who trusts the script source can request an offline plan from Bash or Zsh with a TLS 1.3 capable curl. The launcher downloads the installer. The plan itself fetches no software archive.
+A user who trusts the script source can request an offline plan from Bash or Zsh with curl supporting TLS 1.2 or newer. The launcher downloads the installer. The plan itself fetches no software archive.
 
 ```sh
-(set -o pipefail && curl -qfsSL --proto '=https' --tlsv1.3 https://downloads.example.org/products/elide/1.7.0-rc.1/install.sh | sh -s -- --plan)
+(set -o pipefail && curl -qfsSL --proto '=https' --tlsv1.2 --retry 3 https://downloads.example.org/products/elide/1.7.0-rc.1/install.sh | sh -s -- --plan)
 ```
 
 Remove `--plan` to install. For Windows, distribute the native executable directly or use the [PowerShell launcher](distribution.md#end-user-commands). The temporary scripts need no copy of the builder. An attacker who replaces the first script can replace its expected hash too. Authenticate your distribution channel, and provide an independent digest or authenticated executable to users with stronger trust requirements.
@@ -130,14 +130,38 @@ linux arm64 base default zip 627381691 6914f1433bad00fea5b4b36c78f63d831bbe3a740
 | Architecture | `amd64` or `arm64` |
 | CPU | `base` for compatibility or `avx2` for an optimized amd64 build |
 | Variant | `default` needs no flag. A row named `musl` becomes `--musl` |
-| Format | `zip` allows Deflate and stored entries. `store` requires stored entries. Signed [native installers](#native-installers) accept `msi`, `exe`, `pkg` or `dmg` |
+| Linux libc (optional) | `glibc>=2.17` or `musl` for a static fallback |
+| Format | [`tgz` and `txz`](tar.md) support gzip and XZ tar archives. `zip` allows Deflate and stored entries. `store` requires stored entries. Signed [native installers](#native-installers) accept `msi`, `exe`, `pkg` or `dmg` |
 | Bytes | Exact file length in decimal |
 | SHA-256 | 64 lowercase hexadecimal digits |
 | URL | Direct HTTPS URL without credentials or spaces |
 
-Fields are whitespace-delimited. Use letters, digits, dots, underscores and hyphens in the name, version and variant. Variant names cannot collide with installer options. Keep the descriptor under 32 KiB including its generated header and terminating NUL. Up to 64 distributions are supported. Each combination of OS, architecture, CPU, variant and format must be unique.
+Fields are whitespace-delimited. Use letters, digits, dots, underscores and hyphens in the name, version and variant. Variant names cannot collide with installer options. Keep the descriptor under 32 KiB including its generated header and terminating NUL. Up to 64 distributions are supported. Each combination of component, OS, architecture, CPU, variant, libc and format must be unique. The `with-` flag prefix is reserved for components.
 
 An optional `contents` line directly after a ZIP records the number of central directory entries, total expanded bytes and comma-separated top-level names. For the Linux arm64 row above, the line is `contents 1882 1713889874 LICENSE.txt,README.txt,bin,conf,doc,include,lib,release`. Rhun compares all three fields with the verified ZIP before extracting it.
+
+### Stable destinations and components
+
+Place these independent directives before the first distribution row to enable Elide's defaults.
+
+```text
+destination xdg elide ELIDE_HOME
+manifest .elide-manifest
+launcher elide
+```
+
+The destination order is `--prefix` or `--install-dir`, then the optional absolute `ELIDE_HOME`, then `$XDG_DATA_HOME/elide`, falling back to `$HOME/.local/share/elide`. Substitute your own directory name and optional uppercase variable ending in `_HOME`. Omit the directive to keep the versioned default. The [manifest](upgrade.md) enables upgrades and [launcher](#user-path-and-windows-registration) sets the Unix PATH default.
+
+For Linux, put `glibc>=MAJOR.MINOR` or `musl` between the variant and format. Use the same variant for both rows. Rhun reads the version from a system libc in common library directories without executing host tools. If no sufficiently new glibc is found it selects the static musl row or fails if unavailable. Use `--libc=musl` (also `--musl` in the Elide example) or `--libc=glibc` to override detection.
+
+Prefix an additional archive row with `component NAME ` to expose `--with-NAME`. Components match the base platform, variant and libc. Each has an independent length, digest, optional inventory and, when present, build proof. A component may replace regular files such as the base executable. The installer applies components in command-line order to private staging before publishing. A missing or incompatible component fails the request. The static Elide build has no Python component.
+
+```sh
+sh build/elide-install.exe --plan --with-python --installer-format=txz
+sh build/elide-install.exe --archive ./elide.macos-arm64.zip --with-python=./elide.python.macos-arm64.zip --no-path
+```
+
+Use either all local files or all downloads. For local archives, a matching filename suffix selects the format unless explicitly overridden. Online, the smallest compatible compressed archive wins. `--install-digest` additionally pins the base archive to a lowercase SHA-256 already in the descriptor. It cannot disable signature or digest checks. To offer other versions, channels or classic builds, serve the launcher for the requested release from a versioned URL. Each signed executable covers one release.
 
 ## Mac packaging
 
@@ -219,7 +243,7 @@ sh build/elide-install.exe --plan --add-path --shell zsh
 sh build/elide-install.exe --plan --json
 ```
 
-**No download is needed for these commands.** The plan includes the selected build, SHA-256, transfer policy, signature status, source commit, destination and any requested profile or registry changes. It shows the inventory when the publisher supplied one. A JSON plan goes to stdout and diagnostics go to stderr. The default installation makes no changes to PATH or the registry.
+**No download is needed for these commands.** The plan includes the selected build, SHA-256, transfer policy, signature status, source commit, destination and any requested launcher, profile or registry changes. It shows the inventory when the publisher supplied one. A JSON plan goes to stdout and diagnostics go to stderr. Check `add_path` and `integration` for the effective PATH settings.
 
 On Linux, `--plan` and `--dry-run` apply Landlock and a seccomp filter through Cosmo pledge where available. Check the `sandbox` field for the active protection, or use `--plan --require-sandbox` to fail unless both are enforced. The [sandbox guide](sandbox.md) covers fallback behavior and limitations. Inspection and preview commands never send reports.
 
@@ -231,7 +255,7 @@ sh build/elide-install.exe --verify-only --archive "$zip"
 sh build/elide-install.exe --list-files --archive "$zip" > inventory.tsv
 ```
 
-`--verify-only` checks the archive length, SHA-256 and ZIP inventory. `--list-files` does the same checks, then emits one tab-separated row per entry with type, expanded bytes and relative path. These checks skip decompression. Installation additionally checks the extracted data and CRCs.
+`--verify-only` checks the archive length, SHA-256 and ZIP inventory. `--list-files` does the same checks, then emits one tab-separated row per entry with type, expanded bytes and relative path. ZIP inspection skips decompression. Installation additionally checks the extracted data and CRCs. Tar inspection decodes the stream to read its inventory. With components, the listing shows each archive’s entries in order, including any replacements.
 
 ## Guided installation
 
@@ -255,13 +279,15 @@ Guided setup requires a shared, foreground terminal with line input, color suppo
 
 | Question | Behavior |
 | --- | --- |
-| `method` | Offer Rhun's ZIP. For Elide's default destination, detected mise or apt-get can also show instructions and exit. Rhun never launches those programs. Their version and trust policy may differ. A local ZIP or `--require-attestation` suppresses these alternatives. |
-| `path` | Offer user PATH integration, defaulting to no. An explicit `--add-path` already selects it. |
+| `method` | Offer the selected archive. For Elide's default destination, detected mise or apt-get can also show instructions and exit. Rhun never launches those programs. Their version and trust policy may differ. A local archive, optional components or `--require-attestation` suppress these alternatives. |
+| `path` | Offer user PATH integration using the descriptor's default. An explicit `--add-path` or `--no-path` skips this question. |
 | `cleanup` | Report Elide launchers on PATH. At the default destination, offer to move one earlier guided installation with a matching `.install-receipt` receipt to a private `$HOME/.Elide-backup-*` directory. The move happens only after the new installation and requested integration succeed. Keep all by default. |
 | `confirm` | Review the chosen settings and approve the installation. This question is required. |
 | `report` | Ask separately before sending a failure or crash report to a configured endpoint. The default answer is no. |
 
 Only a guided install with cleanup enabled at the default location writes the receipt. Rhun leaves unmanaged directories, package-manager installs and shell entries for earlier versions alone. To restore an archived install, move the original directory from its printed backup path back to its old location.
+
+Elide installers with a `launcher` directive also report other launchers on PATH, common system package locations, legacy `~/.elide/bin` and classic `~/elide/elide` or `/opt/elide/elide` layouts. These checks run at install time and never execute, migrate or remove the discovered programs.
 
 ## Style the installer
 
@@ -283,6 +309,22 @@ MyTool 2.0.0 39 tide #557DFF #26D7DF #B4F57F
 ```
 
 The original three-field header still works. Without a palette the ANSI index supplies the middle stop. Without a skin the artwork defaults to Aurora. Users can override both with a built-in preset via `--skin` or `RHUN_SKIN`. The command line wins. The descriptor cannot inject terminal commands or run custom code.
+
+### Custom terminal renderers
+
+Compile a trusted Zig module into your builder and its installer stages. For example,
+
+```sh
+make TUI=examples/pulse.zig
+sh build/elide-install.exe --preview
+```
+
+The [example](../examples/pulse.zig) defines two independent callbacks. Remove either to keep the corresponding default. Build again with plain `make` to restore both defaults. Rebuild the macOS template on a Mac with the same option if you also distribute a native Mac app.
+
+* `pub fn animation(canvas: anytype, frame: anytype, y: usize, width: usize) void` draws one row on the right of the header. Emit exactly `width` cells for each `y` from 0 through 2.
+* `pub fn layout(canvas: anytype, frame: anytype) void` draws the entire wide terminal frame. Call `canvas.header(frame)` to reuse the title, trust status and animation. The default header says **Attestation verified** only when a signed stage authenticates the upstream proof. A signed release without a proof shows **OpenPGP verified**.
+
+Read [Frame](../src/abi.zig) for elapsed seconds, phase, counters, terminal capabilities and palette. Use [Canvas](../src/skin.zig) methods `text` for printable ASCII, `glyph` for a one-cell Unicode symbol and ASCII fallback, `spaces`, `ink`, `reset` and `row`. The helpers `phase`, `progress` and `details` accept the frame. Stay within `canvas.width` columns and the terminal height, and keep drawing quick. Rhun handles cursor movement and flushing. Compact, plain and native Tern output keep their built-in behavior. Renderers run as part of the installer, so review the source before building and signing.
 
 ### How Rhun adapts
 
@@ -328,9 +370,9 @@ The signed stage checks the signature and stage digest before processing even `-
 
 ### Verify upstream provenance
 
-The [Elide release generator](../scripts/elide.py) verifies the Sigstore build bundle for every ZIP and the GitHub SLSA publication statement. It checks the workflow identities, source repository and commit, signed timestamps, and signed artifact names and digests. The generator emits a final `@github-v1` line with the publication payload, original ECDSA signatures and public keys. The release signer authenticates these pins when signing `elide.run`.
+The [Elide release generator](../scripts/elide.py) verifies the Sigstore build bundle for every archive and the GitHub SLSA publication statement. It checks the workflow identities, source repository and commit, signed timestamps, and signed artifact names and digests. The generator emits a final `@github-v1` line with the publication payload, original ECDSA signatures and public keys. The release signer authenticates these pins when signing `elide.run`.
 
-At launch, Rhun verifies the original signatures offline and matches every ZIP to the signed publication statement. This verifier supports the compact GitHub-hosted SLSA v1 profile used by Elide. Certificate identities, trust roots, timestamps and transparency evidence are checked during release generation. The installer relies on the release signer for those checks.
+At launch, Rhun verifies the original signatures offline and matches every archive to the signed publication statement. This verifier supports the compact GitHub-hosted SLSA v1 profile used by Elide. Certificate identities, trust roots, timestamps and transparency evidence are checked during release generation. The installer relies on the release signer for those checks.
 
 Use `--require-attestation` to require **both** a signed installer and valid upstream proof. The JSON plan distinguishes a valid embedded proof (`attested`) from a proof with signed key pins (`trusted_attestation`). Unsigned development builds fail this policy. A malformed proof fails even without the flag. Generic descriptors may omit upstream proof.
 
@@ -355,7 +397,7 @@ sh ./elide-install.exe --prefix "$HOME/elide-1.7.0-rc.1"
 & "$HOME\elide-1.7.0-rc.1\bin\elide.exe" --version
 ```
 
-This release flow covers initial installation. An existing destination is always refused.
+Elide uses [manifest-based upgrades](upgrade.md). An installer without a manifest requires a new destination.
 
 ### User PATH and Windows registration
 
@@ -366,7 +408,15 @@ sh ./elide-install.exe --plan --add-path --shell zsh
 sh ./elide-install.exe --add-path --shell zsh
 ```
 
-On Unix, `--add-path` appends a quoted, repeat-safe entry for the installed `bin` directory. The shell defaults to `$SHELL`, falling back to sh when unset. Rhun checks file ownership and refuses unsafe profiles. Start a new shell to pick up the change.
+On Unix, publishers can enable PATH integration by default. Put a single command name after `launcher` between the product header and the first distribution.
+
+```text
+launcher elide
+```
+
+This requires an executable file at `bin/elide` in the verified archive. Rhun links `~/.local/bin/elide` to that file and creates missing user directories. If `~/.local/bin` already appears on PATH, the launcher is available immediately and Rhun leaves the profile alone. Otherwise Rhun appends a quoted, repeat-safe PATH entry for `~/.local/bin`. It reuses an identical symlink on upgrades and refuses to replace any other launcher. Use `--no-path` to skip both the link and the profile edit.
+
+Without a `launcher` directive, PATH integration is off by default and `--add-path` appends the installed `bin` directory directly. The shell defaults to `$SHELL`, falling back to sh when unset. Rhun checks file ownership and refuses unsafe profiles. Start a new shell to pick up a profile change.
 
 | Shell | Profile |
 | --- | --- |
@@ -408,15 +458,15 @@ Use only a public project token or omit it for a compatible collector. For a hum
 
 ## Test Elide in Docker
 
-The [Elide 1.7.0-rc.1](https://github.com/elide-dev/elide/releases/tag/v1.7.0-rc.1) example has five ZIPs. It covers macOS arm64, Windows amd64, Linux arm64 and Linux amd64, plus a Linux amd64 `--musl` variant. The development CLI installed by mise is separately pinned to 1.6.4.
+The [Elide 1.7.0-rc.1](https://github.com/elide-dev/elide/releases/tag/v1.7.0-rc.1) example has 23 archives including optional Python components. It covers macOS arm64, Windows amd64, Linux arm64 and Linux amd64, plus a Linux amd64 `--musl` variant. The development CLI installed by mise is separately pinned to 1.6.4.
 
-For the full run, install Python 3.11+ with TLS 1.3, GnuPG, OpenSSL, Cosign with signed timestamp support, GitHub CLI with source and signer digest support, and Docker. Authenticate `gh` with read access to `elide-dev/runtime`. Allow about 2.8 GB for cached ZIPs, additional scratch space and 4 GiB of container memory.
+For the full run, install Python 3.11+ with TLS 1.3, GnuPG, OpenSSL, Cosign with signed timestamp support, GitHub CLI with source and signer digest support, and Docker. Authenticate `gh` with read access to `elide-dev/runtime`. Allow about 11 GB for cached archives, additional scratch space and 4 GiB of container memory.
 
 ```sh
 mise run container
 ```
 
-The host verifies the release and generates a disposable signing identity. The container requires attestation and checks the offline JSON plan against the ZIP. The container has no network, a read-only root filesystem and a writable temporary filesystem. It installs the matching Linux ZIP, checks the complete tree against the archive, retries to confirm overwrite protection, then runs the installed launcher.
+The host verifies the release and generates a disposable signing identity. The container requires attestation and checks the offline JSON plan against the ZIP. The container has no network, a read-only root filesystem and a writable temporary filesystem. It installs the matching Linux ZIP twice, checks that upgrades prune obsolete files and preserve user settings, compares the tree and manifest with the archive, then runs the launcher from PATH.
 
 To try the guided flow from the same test build, open a human terminal and run the following command. Decline at the last prompt for a preview. The disposable key is for testing only.
 
@@ -443,7 +493,7 @@ Installed Elide 1.7.0-rc.1+6468be8
 | --- | --- |
 | `mise run test` | Offline packaging, signature, PTY, integration and local TLS/proxy tests after the source build |
 | `mise run integrations` | Exercise Cargo, GitHub Action modes, a Bazel consumer and the TUF release gate. See each integration guide for tool and cache requirements. |
-| `mise run verify` | Verify all five upstream ZIPs and compare the generated descriptor with the checked-in example |
+| `mise run verify` | Verify all upstream archives and compare the generated descriptor with the checked-in example |
 | `mise run candidate` | Run tests and verification, then build an **unsigned** candidate |
 | `mise run container` | Build a test-only signed installer under `build/demo-signed/` and exercise it in Docker |
 | `mise run sign` | Use `RHUN_SIGNING_FINGERPRINT` to produce the signed Elide installer under `build/signed/` |
@@ -451,7 +501,7 @@ Installed Elide 1.7.0-rc.1+6468be8
 
 ### Update the Elide release
 
-[The verifier](../scripts/elide.py) fetches ZIPs and Sigstore bundles from `elide-dev/elide`. It pins the GitHub OIDC issuer, source commit and two workflow identities in `elide-dev/runtime`. Cosign checks `job.build-dist.yml`. [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify) checks a SLSA v1 statement from `job.publish-release.yml` and the verifier matches the signed filename and digest. See [Sigstore verification](https://docs.sigstore.dev/cosign/verifying/verify/) and [GitHub artifact attestations](https://docs.github.com/en/actions/concepts/security/artifact-attestations) for the upstream trust models.
+[The verifier](../scripts/elide.py) fetches archives and Sigstore bundles from `elide-dev/elide`. It pins the GitHub OIDC issuer, source commit and two workflow identities in `elide-dev/runtime`. Cosign checks `job.build-dist.yml`. [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify) checks a SLSA v1 statement from `job.publish-release.yml` and the verifier matches the signed filename and digest. See [Sigstore verification](https://docs.sigstore.dev/cosign/verifying/verify/) and [GitHub artifact attestations](https://docs.github.com/en/actions/concepts/security/artifact-attestations) for the upstream trust models.
 
 For a new version, independently review the runtime commit and update `VERSION` and `COMMIT` in the verifier. Generate the new descriptor into a temporary file, review the diff against [examples/elide.rhun](../examples/elide.rhun), then replace the example and rerun the container test. Publish only outputs from a successful run in a clean workspace. The generic builder trusts the supplied descriptor.
 
@@ -464,24 +514,32 @@ For a new version, independently review the runtime commit and update `VERSION` 
 | `--require-sandbox` | Require both Linux protections for `--plan` or `--dry-run` |
 | `--telemetry` · `--no-telemetry` | Enable reporting to the configured endpoint or veto all reports and reporting questions |
 | `--list` · `--version` | Show every target and variant or print product and release |
-| `--verify-only` | Verify a ZIP or native installer and its publisher without installing |
-| `--list-files` | Verify a ZIP and emit its file list |
+| `--verify-only` | Verify an archive or native installer and its publisher without installing |
+| `--list-files` | Verify an archive and emit its file list |
 | `--allow-native` | Authorize a [native graphical installer](#native-installers) after verification |
 | `--gui` | Open the [native Mac review window](macos.md) from a Mach-O installer. Use this option alone |
 | `--interactive` | Ask the questions enabled by the release in a supported human terminal |
 | `--require-attestation` | Reject unsigned installers and missing upstream proof |
-| `--add-path` · `--shell NAME` | Append the installed bin directory to user PATH. Select the Unix profile explicitly if needed |
+| `--add-path` · `--no-path` · `--shell NAME` | Enable or skip PATH integration. Select the Unix profile explicitly if needed |
 | `--register` | Register the launcher in Windows App Paths for the current user |
 | `--proxy URL` · `--no-proxy` | Override proxy routing or connect directly |
-| `--prefix DIR` | Choose a new directory. The default is `$HOME/.NAME-VERSION-VARIANT` |
+| `--prefix DIR` · `--install-dir=DIR` | Override the destination, normally `$HOME/.NAME-VERSION-VARIANT` unless the descriptor specifies a stable location |
+| `-y` · `--yes` · `--noninteractive` | Skip questions. Conflicts with `--interactive` |
+| `--libc=glibc\|musl` | Override detection for a Linux build with a declared libc |
+| `--with-NAME[=FILE]` | Add a component. Specify its local file when using `--archive` |
+| `--installer-format FMT` | Require a published `txz`, `tgz`, `zip` or `store` |
+| `--install-digest SHA256` | Pin the base download to a specific descriptor digest |
+| `--preserve-installer` | Keep verified downloads by original filename in the current directory. Refuse to overwrite files |
+| `--debug` · `--trace` | Print selection details or include per-archive digests on stderr |
+| `--no-color` · `--no-banner` | Use plain output or skip the startup banner |
 | `--archive FILE` | Use a local copy of the selected file with the same length and digest checks |
 | `--jobs N` | Use 1–16 workers. Defaults to at most eight. Use 1 to disable parallel transfers |
 | `--mbps N` | Override the throughput estimate when both ZIP formats are offered |
 | `--help` · `--licenses` | List available variant flags or print embedded dependency notices |
 | `NO_COLOR=1` | Disable the terminal progress bar. Redirected output also omits it |
 
-**Selection.** Rhun checks the host OS, architecture and usable AVX2 support. An eligible AVX2 row wins over the baseline for the chosen variant. If both formats are available, Rhun samples up to 1 MiB to estimate transfer and decode time. Local archives, guided installation, previews and `--plan` assume 100 Mbps unless overridden, so their selection can differ from a live run.
+**Selection.** Rhun checks the host OS, architecture and usable AVX2 support. An eligible AVX2 row wins over the baseline for the chosen variant. If both compressed and stored rows are available, Rhun samples up to 1 MiB to estimate transfer and decode time. Local archives, guided installation, previews and `--plan` assume 100 Mbps unless overridden, so their selection can differ from a live run.
 
-**Transfer and extraction.** Large downloads use HTTPS byte ranges. A failed range batch retries as one GET. Rhun verifies the full SHA-256 before extracting, inflates independent ZIP entries concurrently, checks CRCs, creates relative links last and renames the staged tree into place. A single Deflate stream uses one worker. Reserve space for the archive and expanded tree. On macOS and Linux, Ctrl-C during transfer, verification or extraction stops the workers and removes staging files. A forced kill, crash or power loss can leave temporary files behind.
+**Transfer and extraction.** Large downloads use HTTPS byte ranges. A failed range batch retries as one GET. Rhun verifies the full SHA-256 before extracting, inflates independent ZIP entries concurrently, checks CRCs, creates relative links last and publishes the staged tree. A single Deflate stream uses one worker. Reserve space for the archive and expanded tree. On macOS and Linux, Ctrl-C during transfer, verification or extraction stops the workers and removes staging files. A forced kill, crash or power loss can leave temporary files behind.
 
-**Archive limits.** Use classic ZIP below 4 GiB, at most 30,000 entries and at most 8 GiB expanded. Use simple ASCII paths without traversal components or Windows device names. Archive comments, Windows symlinks, ZIP64, xz and zstd are unsupported. See [the extractor](../src/unpack.zig) for the exact path and link checks.
+**Archive limits.** Use classic ZIP below 4 GiB, at most 30,000 entries and at most 8 GiB expanded. Use simple ASCII paths without traversal components or Windows device names. Archive comments, Windows symlinks, ZIP64 and zstd are unsupported. See [the extractor](../src/unpack.zig) for the exact path and link checks.

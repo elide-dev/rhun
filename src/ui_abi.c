@@ -19,6 +19,11 @@ const char *ui_readdir(void *dir) {
   struct dirent *entry = readdir(dir);
   return entry ? entry->d_name : NULL;
 }
+int ui_next_entry(void *dir, const char **out) {
+  errno = 0;
+  *out = ui_readdir(dir);
+  return *out ? 1 : (errno ? -1 : 0);
+}
 void ui_closedir(void *dir) { closedir(dir); }
 
 bool ui_winsize(int fd, int *width, int *height) {

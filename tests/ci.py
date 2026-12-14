@@ -64,11 +64,13 @@ def smoke(root, builder, installer):
     else:
         plan = json.loads(run(elide, "--plan", "--json", "--prefix", "Elide preview"))
         assert (plan["os"], plan["arch"], plan["variant"]) == (system, arch, "default"), plan
-        assert plan["url"].endswith(f"/elide.{target}.zip"), plan
+        fmt = "zip" if system == "windows" else "txz"
+        assert plan["url"].endswith(f"/elide.{target}.{fmt}"), plan
         assert plan["name"] == "Elide" and plan["version"] == version and plan["attested"]
         assert plan["inventory"]["entries"] > 0 and "bin" in plan["inventory"]["roots"]
         assert plan["destination"] == "Elide preview" and not (root / "Elide preview").exists()
-        assert not plan["add_path"] and not plan["register"] and plan["telemetry"] is None
+        assert plan["add_path"] == (system != "windows")
+        assert not plan["register"] and plan["telemetry"] is None
 
     # Reproduce the shared development installer from its embedded descriptor.
     (root / "elide.rhun").write_bytes(descriptor)

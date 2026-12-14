@@ -3,7 +3,7 @@
 This is an optional release-engineering check. Distribute the branded installer or its generated launch scripts to users. In the release job, use a trusted copy of the **matching Rhun builder** and the publisher's independently authenticated OpenPGP public key. The builder accepts a signed installer on stdin. Use the literal `--` separator before installer options.
 
 ```sh
-curl -q --fail --silent --show-error --location --proto '=https' --tlsv1.3 \
+curl -q --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 3 \
   https://downloads.example.org/install.exe |
   sh build/rhun.exe --run-stdin release.gpg -- --plan
 ```

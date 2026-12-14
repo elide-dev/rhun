@@ -10,7 +10,7 @@ Omit `-- COMMAND ...` in a terminal to get a disposable shell. Run `elide --vers
 
 ## Run offline
 
-Cache `python:3.13-slim-bookworm` on your Docker host ahead of time. With `--archive`, both containers have networking disabled and Docker image pulls are disabled. Use the Linux ZIP matching the Docker engine architecture, even if the host operating system is macOS or Windows.
+Cache `python:3.13-slim-bookworm` on your Docker host ahead of time. With `--archive`, both containers have networking disabled and Docker image pulls are disabled. Use the Linux ZIP, TGZ or TXZ matching the Docker engine architecture, even if the host operating system is macOS or Windows.
 
 For example, after `mise run container` on Linux arm64 or Apple Silicon, use the cached archive and disposable test signature.
 
@@ -29,6 +29,6 @@ On amd64, substitute `elide.linux-amd64.zip`. For a local unsigned development b
 3. Both containers use a read-only root filesystem, UID and GID 65532, dropped capabilities, no new privileges and `DO_NOT_TRACK=1`. Neither gets a host directory, Docker socket or persistent user profile. No host PATH, profile or registry changes are requested.
 4. Docker removes the containers on exit. The helper also removes its volume on command failure and normal interruption. A hard kill, host crash or unavailable daemon can leave a `trial-*` volume behind. Inspect it before removing anything.
 
-The Docker engine and the base image are part of the trust boundary. Use a trusted daemon. The helper transfers files to whichever context the Docker CLI selects. Allow room for the optional ZIP, a working copy and the expanded tree in Docker storage.
+The Docker engine and the base image are part of the trust boundary. Use a trusted daemon. The helper transfers files to whichever context the Docker CLI selects. Allow room for the optional archive, a working copy and the expanded tree in Docker storage.
 
 Run `python3 tests/try.py` after building the local installer and caching the image to exercise the isolated trial, terminal shell, status forwarding, attestation refusal and cleanup.

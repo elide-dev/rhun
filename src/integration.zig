@@ -1,4 +1,4 @@
-// Per-user integration is explicitly requested and planned before publishing.
+// Per-user integration is requested by a descriptor or flag and planned before publishing.
 // An archive cannot supply commands, registry keys or shell code.
 const std = @import("std");
 const a = @import("abi.zig");
@@ -19,7 +19,7 @@ fn valid(text: []const u8, excluded: []const u8) bool {
     return std.mem.findAny(u8, text, excluded) == null;
 }
 
-fn profilePlan(o: *a.Integration, prefix: []const u8) bool {
+fn profilePlan(o: *a.Integration) bool {
     if (o.shell == null) {
         const shell = c.span(c.getenv("SHELL"));
         const start = if (std.mem.findScalarLast(u8, shell, '/')) |i| i + 1 else 0;
@@ -46,7 +46,21 @@ fn profilePlan(o: *a.Integration, prefix: []const u8) bool {
     if (dir.len == 0 or dir[0] != '/' or !valid(dir, "")) return fail(invalid_dir);
     while (dir.len > 1 and dir[dir.len - 1] == '/') dir = dir[0 .. dir.len - 1];
     o.home_len = dir.len;
-    const path = format(&o.profile, "{s}/{s}", .{ dir, file }) catch return fail(invalid_dir);
+    _ = format(&o.profile, "{s}/{s}", .{ dir, file }) catch return fail(invalid_dir);
+    return true;
+}
+
+fn onPath(bin: []const u8) bool {
+    var dirs = std.mem.splitScalar(u8, c.span(c.getenv("PATH")), ':');
+    while (dirs.next()) |dir| {
+        if (std.mem.eql(u8, std.mem.trimEnd(u8, dir, "/"), bin)) return true;
+    }
+    return false;
+}
+
+const user_bin = ".local/bin";
+
+fn unixPlan(o: *a.Integration, prefix: []const u8) bool {
     var cwd: [1024]u8 = undefined;
     const base = if (std.mem.startsWith(u8, prefix, "/"))
         ""
@@ -55,10 +69,31 @@ fn profilePlan(o: *a.Integration, prefix: []const u8) bool {
     else
         return fail("cannot resolve working directory");
     const unsafe = "unsafe PATH entry (control character, colon or excessive length)";
-    const bin = format(&o.bin, "{s}{s}{s}/bin", .{ base, if (base.len > 0) "/" else "", prefix }) catch return fail(unsafe);
-    if (!valid(bin, ":")) return fail(unsafe);
-    _ = format(&o.summary, "Append {s} to PATH in {s}", .{ bin, path }) catch return fail(unsafe);
-    return true;
+    const installed = format(&o.bin, "{s}{s}{s}/bin", .{ base, if (base.len > 0) "/" else "", prefix }) catch return fail(unsafe);
+    if (!valid(installed, ":")) return fail(unsafe);
+    const command = c.span(o.command);
+    if (command.len != 0) {
+        const dir = std.mem.trimEnd(u8, c.span(c.getenv("HOME")), "/");
+        if (dir.len == 0 or dir[0] != '/' or !valid(dir, ":")) return fail("a valid absolute HOME is required for the user launcher");
+        const target = format(&o.target, "{s}/{s}", .{ installed, command }) catch return fail(unsafe);
+        const bin = format(&o.bin, "{s}/" ++ user_bin, .{dir}) catch return fail(unsafe);
+        const direct = !needsLink(o);
+        if (!direct and !userLink(o, false)) return false;
+        if (onPath(bin)) {
+            _ = if (direct)
+                format(&o.summary, "{s} already on PATH", .{bin}) catch return fail(unsafe)
+            else
+                format(&o.summary, "Link {s}/{s} to {s} (already on PATH)", .{ bin, command, target }) catch return fail(unsafe);
+            return true;
+        }
+    }
+    if (!profilePlan(o)) return false;
+    const bin = c.span(&o.bin);
+    _ = if (needsLink(o))
+        format(&o.summary, "Link {s}/{s} to {s} and append {s} to PATH in {s}", .{ bin, command, c.span(&o.target), bin, c.span(&o.profile) }) catch return fail(unsafe)
+    else
+        format(&o.summary, "Append {s} to PATH in {s}", .{ bin, c.span(&o.profile) }) catch return fail(unsafe);
+    return profile(o, false);
 }
 
 fn owned(info: os.Stat) bool {
@@ -72,29 +107,79 @@ fn safeFile(info: os.Stat) bool {
 // Follow system aliases like macOS /tmp in the parent of HOME. From the
 // configured directory onward, open one component at a time without following
 // symlinks. A null descriptor means a missing file during read-only planning.
-fn profileFd(o: *const a.Integration, apply: bool) error{Unsafe}!?c_int {
-    var full = o.profile;
-    full[o.home_len] = 0;
-    var dir = os.os_open_dir(-1, &full);
+fn checkedDir(root: Str, relative: []const u8, apply: bool) error{Unsafe}!?c_int {
+    var dir = os.os_open_dir(-1, root);
     if (dir < 0) return error.Unsafe;
-    defer _ = c.close(dir);
-    var part = full[o.home_len + 1 ..];
+    errdefer _ = c.close(dir);
+    var parts = std.mem.tokenizeScalar(u8, relative, '/');
     var info: os.Stat = undefined;
     while (true) {
         if (!os.os_fstat(dir, &info) or !owned(info)) return error.Unsafe;
-        const slash = std.mem.findScalar(u8, c.span(part.ptr), '/') orelse break;
-        part[slash] = 0;
+        const name = parts.next() orelse return dir;
+        var buf: [32]u8 = undefined;
+        const part = format(&buf, "{s}", .{name}) catch return error.Unsafe;
         var next = os.os_open_dir(dir, part.ptr);
         if (next < 0 and os.os_errno() == os.ENOENT) {
-            if (!apply) return null;
+            if (!apply) {
+                _ = c.close(dir);
+                return null;
+            }
             if (os.os_mkdirat(dir, part.ptr, 0o700) != 0) return error.Unsafe;
             next = os.os_open_dir(dir, part.ptr);
         }
         if (next < 0) return error.Unsafe;
         _ = c.close(dir);
         dir = next;
-        part = part[slash + 1 ..];
     }
+}
+
+extern fn readlinkat(c_int, Str, [*]u8, usize) isize;
+extern fn symlinkat(Str, c_int, Str) c_int;
+
+fn needsLink(o: *const a.Integration) bool {
+    const target = c.span(&o.target);
+    const slash = std.mem.findScalarLast(u8, target, '/') orelse return false;
+    return !std.mem.eql(u8, c.span(&o.bin), target[0..slash]);
+}
+
+// Recheck the parent and leaf on apply. An exact symlink is reusable on
+// upgrades. Never unlink a different launcher, even a dangling symlink.
+fn userLink(o: *const a.Integration, apply: bool) bool {
+    var root = o.bin;
+    root[c.strlen(&o.bin) - 1 - user_bin.len] = 0;
+    const dir = (checkedDir(&root, user_bin, apply) catch return fail("unsafe user bin directory (use --no-path to skip)")) orelse return true;
+    defer _ = c.close(dir);
+    var current: [2176]u8 = undefined;
+    const n = readlinkat(dir, o.command, &current, current.len);
+    if (n >= 0) {
+        if (std.mem.eql(u8, current[0..@intCast(n)], c.span(&o.target))) return true;
+    } else if (os.os_errno() == os.ENOENT) {
+        if (!apply or symlinkat(&o.target, dir, o.command) == 0) return true;
+    }
+    _ = c.fprintf(c.stderr(), "installer: cannot safely link %s/%s (use --no-path to skip)\n", &o.bin, o.command);
+    return false;
+}
+
+pub fn validateLauncher(o: *const a.Integration, root: Str) bool {
+    if (o.target[0] == 0) return true;
+    var buf: [1200]u8 = undefined;
+    const path = format(&buf, "{s}/bin", .{c.span(root)}) catch return false;
+    const dir = os.os_open_dir(-1, path.ptr);
+    if (dir < 0) return false;
+    defer _ = c.close(dir);
+    var info: os.Stat = undefined;
+    return os.os_lstatat(dir, o.command, &info) and info.regular and info.mode & 0o100 != 0;
+}
+
+fn profileFd(o: *const a.Integration, apply: bool) error{Unsafe}!?c_int {
+    var full = o.profile;
+    full[o.home_len] = 0;
+    const rel = c.span(full[o.home_len + 1 ..].ptr);
+    const start = if (std.mem.findScalarLast(u8, rel, '/')) |i| i + 1 else 0;
+    const dir = (try checkedDir(&full, rel[0..start], apply)) orelse return null;
+    defer _ = c.close(dir);
+    const part = rel[start..];
+    var info: os.Stat = undefined;
     if (os.os_lstatat(dir, part.ptr, &info)) {
         if (!safeFile(info)) return error.Unsafe;
     } else {
@@ -325,13 +410,20 @@ pub export fn integration_plan(raw: [*c]a.Integration, prefix: Str, product: Str
     if (!options.macos and c.isWindows())
         return windowsPlan(o, c.span(prefix), c.span(product)) and registry(o, false);
     if (o.reg) return fail("--register requires Windows");
-    return profilePlan(o, c.span(prefix)) and profile(o, false);
+    return unixPlan(o, c.span(prefix));
 }
 
 pub export fn integration_apply(raw: [*c]const a.Integration) bool {
     const o: *const a.Integration = raw;
     if (!o.add_path and !o.reg) return true;
     var info: os.Stat = undefined;
+    if (o.target[0] != 0) {
+        if (!os.os_lstat(&o.target, &info) or !info.regular or info.mode & 0o100 == 0)
+            return fail("integration requires an executable launcher");
+        if (needsLink(o) and !userLink(o, true)) return false;
+        _ = c.printf("Launcher available at %s/%s.\n", &o.bin, o.command);
+        return o.profile[0] == 0 or profile(o, true);
+    }
     if (!os.os_lstat(&o.bin, &info) or !info.directory)
         return fail("integration requires a real bin directory in the package");
     if (!options.macos and c.isWindows()) return registry(o, true);

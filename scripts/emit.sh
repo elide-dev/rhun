@@ -26,5 +26,13 @@ flag() {
   flag host host
   for mode in gui registry landlock crash; do flag "$mode" "$mode"; done
 } >"$out.zig"
+# A publisher can compile a renderer into the stage. Never load plugins at runtime.
+if [ -n "${TUI:-}" ]; then
+  echo 'pub const tui = @import("custom");' >>"$out.zig"
+  set -- --dep custom -Moptions="$out.zig" -Mcustom="$TUI"
+else
+  echo 'pub const tui = struct {};' >>"$out.zig"
+  set -- -Moptions="$out.zig"
+fi
 zig build-obj -O ReleaseSafe -ofmt=c -target x86_64-freestanding-none \
-    --dep options -Mroot=src/root.zig -Moptions="$out.zig" -femit-bin="$out"
+    --dep options -Mroot=src/root.zig "$@" -femit-bin="$out"

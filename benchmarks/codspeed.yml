@@ -17,3 +17,7 @@ benchmarks:
     exec: ./build/benchmarks/rhun-bench once install-1
   - name: Install ZIP with four workers
     exec: ./build/benchmarks/rhun-bench once install-4
+  - name: Build Elide installer with 23 archives
+    exec: ./build/benchmarks/rhun-bench once build-23
+  - name: Elide help with 23 archive proofs
+    exec: ./build/benchmarks/rhun-bench once help-23

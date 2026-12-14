@@ -1,6 +1,7 @@
 const std = @import("std");
 const mem = std.mem;
 const zip = @import("zip.zig");
+const tar = @import("tar.zig");
 const archivePath = @import("path.zig").archivePath;
 const a = @import("abi.zig");
 const c = @import("libc.zig");
@@ -11,14 +12,33 @@ const Atomic = std.atomic.Value(usize);
 extern fn archive_lock() void;
 extern fn archive_unlock() void;
 extern fn archive_makedirs(Str) bool;
-extern fn archive_inflate_open([*]const u8, u32) ?*anyopaque;
-extern fn archive_inflate(*anyopaque, [*]u8, *u32, *u32) c_int;
-extern fn archive_inflate_close(*anyopaque) void;
+const Codec = enum(c_int) { deflate, gzip, xz };
+extern fn archive_open([*]const u8, u32, Codec) ?*anyopaque;
+extern fn archive_read(*anyopaque, [*]u8, *u32, *u32) c_int;
+extern fn archive_close(*anyopaque) void;
 extern fn archive_crc(u32, [*]const u8, u32) u32;
 
 const Entry = struct {
     path: [1024]u8,
     member: zip.Member,
+
+    fn init(e: *Entry, root: []const u8, m: zip.Member) bool {
+        if (root.len + 2 + m.name.len > e.path.len) return false;
+        @memcpy(e.path[0..root.len], root);
+        e.path[root.len] = '/';
+        const name = e.path[root.len + 1 ..][0..m.name.len];
+        @memcpy(name, m.name);
+        e.member = m;
+        e.member.name = name;
+        return true;
+    }
+
+    fn dirs(e: *Entry) bool {
+        const slash = mem.findScalarLast(u8, c.span(&e.path), '/').?;
+        if (e.member.kind != .dir) e.path[slash] = 0;
+        defer e.path[slash] = '/';
+        return c.interrupted() == 0 and archive_makedirs(&e.path);
+    }
 };
 var entries: []Entry = &.{};
 var cursor = Atomic.init(0);
@@ -39,15 +59,15 @@ fn stream(fd: c_int, m: zip.Member) bool {
     if (!m.deflate) {
         return writeChunk(fd, m.data) and archive_crc(0, m.data.ptr, m.size) == m.crc;
     }
-    const z = archive_inflate_open(m.data.ptr, @intCast(m.data.len)) orelse return false;
-    defer archive_inflate_close(z);
+    const z = archive_open(m.data.ptr, @intCast(m.data.len), .deflate) orelse return false;
+    defer archive_close(z);
     var buf: [65536]u8 = undefined;
     var total: u32 = 0;
     var crc: u32 = 0;
     while (c.interrupted() == 0) {
         var len: u32 = buf.len;
         var remaining: u32 = undefined;
-        const status = archive_inflate(z, &buf, &len, &remaining);
+        const status = archive_read(z, &buf, &len, &remaining);
         if ((status != 0 and status != 1) or len > m.size - total or !writeChunk(fd, buf[0..len])) return false;
         crc = archive_crc(crc, &buf, len);
         total += len;
@@ -81,11 +101,11 @@ fn worker(_: ?*anyopaque) callconv(.c) ?*anyopaque {
 }
 
 // Resolve a relative link entirely inside the validated inventory. Validate
-// all names and targets before creating the first directory or symlink.
+// all names and targets before creating the first symlink.
 fn linkEntry(entry: *const Entry, root: []const u8, create: bool) bool {
     const m = entry.member;
     const data = m.data;
-    if (c.isWindows() or m.deflate or data.len == 0 or data.len >= 512 or mem.findScalar(u8, data, 0) != null or archive_crc(0, data.ptr, m.size) != m.crc) return false;
+    if (c.isWindows() or m.deflate or data.len == 0 or data.len >= 512 or mem.findScalar(u8, data, 0) != null) return false;
     if (create) {
         var target: [512]u8 = undefined;
         @memcpy(target[0..data.len], data);
@@ -107,22 +127,55 @@ fn linkEntry(entry: *const Entry, root: []const u8, create: bool) bool {
     }
     return false;
 }
-fn inspect(bytes: []const u8, root: []const u8, asset: *const a.Asset) bool {
+fn inspectZip(bytes: []const u8, root: []const u8, asset: *const a.Asset) bool {
     var d = zip.Directory.open(bytes) orelse return false;
     if (asset.entries != 0 and asset.entries != d.remaining) return false;
     const ptr: [*]Entry = @ptrCast(@alignCast(c.calloc(d.remaining, @sizeOf(Entry)) orelse return false));
     entries = ptr[0..d.remaining];
     const store = c.eq(&asset.format, "store");
-    const names = c.span(&asset.roots);
-    var seen: [512]bool = @splat(false);
     for (entries) |*e| {
         if (c.interrupted() != 0) return false;
         const m = d.next(store) orelse return false;
-        e.member = m;
-        if (root.len + 2 + m.name.len > e.path.len) return false;
-        @memcpy(e.path[0..root.len], root);
-        e.path[root.len] = '/';
-        @memcpy(e.path[root.len + 1 ..][0..m.name.len], m.name);
+        if (m.kind == .link and (m.deflate or archive_crc(0, m.data.ptr, m.size) != m.crc)) return false;
+        if (!e.init(root, m)) return false;
+    }
+    return d.headers.len == 0 and inventory(root, asset, d.total);
+}
+
+// Sort an index, preserving --list-files order. A path sorts immediately
+// before its children, including when names also contain punctuation.
+fn before(_: void, a_index: u16, b_index: u16) bool {
+    const lhs = entries[a_index].member.name;
+    const rhs = entries[b_index].member.name;
+    for (0..@min(lhs.len, rhs.len)) |i| {
+        if (lhs[i] == rhs[i]) continue;
+        return lhs[i] == '/' or (rhs[i] != '/' and lhs[i] < rhs[i]);
+    }
+    return lhs.len < rhs.len;
+}
+
+fn uniquePaths() bool {
+    const ptr: [*]u16 = @ptrCast(@alignCast(c.malloc(entries.len * @sizeOf(u16)) orelse return false));
+    defer c.free(ptr);
+    const order = ptr[0..entries.len];
+    for (order, 0..) |*index, i| index.* = @intCast(i);
+    std.sort.heap(u16, order, {}, before);
+    for (order[1..], 0..) |index, i| {
+        const prev = entries[order[i]].member;
+        const name = entries[index].member.name;
+        if (!mem.startsWith(u8, name, prev.name)) continue;
+        if (name.len == prev.name.len or (name[prev.name.len] == '/' and prev.kind != .dir)) return false;
+    }
+    return true;
+}
+
+fn inventory(root: []const u8, asset: *const a.Asset, total: u64) bool {
+    if (entries.len == 0 or (asset.entries != 0 and (asset.entries != entries.len or total != asset.expanded))) return false;
+    if (!uniquePaths()) return false;
+    const names = c.span(&asset.roots);
+    var seen: [512]bool = @splat(false);
+    for (entries) |*e| {
+        const m = e.member;
         if (asset.entries != 0) {
             const top = mem.sliceTo(m.name, '/');
             var parts = mem.tokenizeScalar(u8, names, ',');
@@ -134,20 +187,70 @@ fn inspect(bytes: []const u8, root: []const u8, asset: *const a.Asset) bool {
             } else return false;
         }
     }
-    if (d.headers.len != 0 or (asset.entries != 0 and d.total != asset.expanded)) return false;
     var parts = mem.tokenizeScalar(u8, names, ',');
     while (parts.next()) |part| if (!seen[@intFromPtr(part.ptr) - @intFromPtr(names.ptr)]) return false;
     for (entries) |*e| if (e.member.kind == .link and !linkEntry(e, root, false)) return false;
     return true;
 }
-export fn unpack(data: [*c]u8, len: usize, destination: Str, asset: [*c]const a.Asset, list: bool) bool {
-    // parallel joins all workers, even on partial thread creation failure.
+// A tar stream has no central directory. Keep only the inventory in memory,
+// stream regular files into a private empty tree and defer all links until
+// the final checksums, declared contents and link targets have been checked.
+fn readTar(bytes: []const u8, root: []const u8, asset: *const a.Asset, xz: bool) bool {
+    const decoder = archive_open(bytes.ptr, @intCast(bytes.len), if (xz) .xz else .gzip) orelse return false;
+    defer archive_close(decoder);
+    var stream_reader = tar.Stream{ .decoder = decoder };
+    const capacity = if (asset.entries != 0) asset.entries else 30000;
+    const ptr: [*]Entry = @ptrCast(@alignCast(c.calloc(capacity, @sizeOf(Entry)) orelse return false));
+    entries = ptr[0..0];
+    defer if (entries.len == 0) c.free(ptr);
+    var total: u64 = 0;
+    const bytes_progress = root.len > 0 and asset.expanded != 0;
+    if (root.len > 0) a.ui_phase(a.EXTRACT, if (bytes_progress) asset.expanded else 0);
+    while (stream_reader.next() catch return false) |m| {
+        total += m.size;
+        if (entries.len >= capacity or total > 8 << 30 or (asset.entries != 0 and total > asset.expanded)) return false;
+        const e = &ptr[entries.len];
+        if (!e.init(root, m)) return false;
+        if (m.kind == .link) {
+            const target: [*]u8 = @ptrCast(c.malloc(m.data.len) orelse return false);
+            @memcpy(target[0..m.data.len], m.data);
+            e.member.data = target[0..m.data.len];
+        }
+        entries.len += 1;
+        var fd: c_int = -1;
+        if (root.len > 0) {
+            if (!e.dirs()) return false;
+            if (m.kind == .file) {
+                fd = os.os_create_exclusive(&e.path, if (m.executable) 0o755 else 0o644);
+                if (fd < 0) return false;
+            }
+        }
+        if (m.kind == .file) {
+            stream_reader.consume(m.size, fd, if (bytes_progress) total - m.size else null, writeChunk) catch {
+                if (fd >= 0) _ = c.close(fd);
+                return false;
+            };
+            if (fd >= 0 and c.close(fd) != 0) return false;
+        }
+        if (root.len > 0) a.ui_update(if (bytes_progress) total else entries.len);
+    }
+    return inventory(root, asset, total);
+}
+
+export fn unpack(data: [*c]u8, len: usize, destination: Str, asset: *const a.Asset, list: bool) bool {
+    const xz = c.eq(&asset.format, "txz");
+    const compressed_tar = xz or c.eq(&asset.format, "tgz");
     defer {
+        if (compressed_tar) for (entries) |*e| {
+            if (e.member.kind == .link) c.free(@constCast(e.member.data.ptr));
+        };
         if (entries.len != 0) c.free(entries.ptr);
         entries = &.{};
     }
     const root = c.span(destination);
-    if (!inspect(data[0..len], root, asset)) return false;
+    if (compressed_tar) {
+        if (!readTar(data[0..len], root, asset, xz)) return false;
+    } else if (!inspectZip(data[0..len], root, asset)) return false;
     if (destination == null) {
         if (list) for (entries) |*e| {
             const kind: Str = switch (e.member.kind) {
@@ -159,13 +262,14 @@ export fn unpack(data: [*c]u8, len: usize, destination: Str, asset: [*c]const a.
         };
         return true;
     }
+    if (!compressed_tar and !extractZip()) return false;
+    for (entries) |*e| if (e.member.kind == .link and !linkEntry(e, root, true)) return false;
+    return true;
+}
+
+fn extractZip() bool {
     a.ui_phase(a.EXTRACT, entries.len);
-    for (entries) |*e| {
-        const slash = mem.findScalarLast(u8, c.span(&e.path), '/').?;
-        if (e.member.kind != .dir) e.path[slash] = 0;
-        if (c.interrupted() != 0 or !archive_makedirs(&e.path)) return false;
-        e.path[slash] = '/';
-    }
+    for (entries) |*e| if (!e.dirs()) return false;
     cursor.store(0, .monotonic);
     completed.store(0, .monotonic);
     failed.store(0, .monotonic);
@@ -176,6 +280,5 @@ export fn unpack(data: [*c]u8, len: usize, destination: Str, asset: [*c]const a.
         _ = c.fprintf(c.stderr(), "Failed to extract %s\n", &entries[error_index - 1].path);
         return false;
     }
-    for (entries) |*e| if (e.member.kind == .link and !linkEntry(e, root, true)) return false;
     return true;
 }

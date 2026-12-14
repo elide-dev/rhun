@@ -81,9 +81,17 @@ static NSAttributedString *review(NSDictionary *plan) {
     if ([native[@"member"] isKindOfClass:NSString.class])
       section(@"Installer inside the disk image", native[@"member"]);
   } else {
-    section(@"Install in a new folder", plan[@"destination"]);
+    NSString *manifest = plan[@"manifest"];
+    if ([manifest isKindOfClass:NSString.class]) {
+      section(@"Install or update in", plan[@"destination"]);
+      section(@"Existing files",
+              [NSString stringWithFormat:@"Replace or remove files listed in %@. Keep other files.",
+                                         manifest]);
+    } else {
+      section(@"Install in a new folder", plan[@"destination"]);
+    }
     if ([plan[@"add_path"] boolValue])
-      section(@"Shell profile", plan[@"integration"]);
+      section(@"PATH changes", plan[@"integration"]);
     NSDictionary *inventory = plan[@"inventory"];
     if ([inventory isKindOfClass:NSDictionary.class]) {
       section([NSString stringWithFormat:@"%@ entries  ·  %@ on disk", inventory[@"entries"],
@@ -116,7 +124,7 @@ static NSAttributedString *review(NSDictionary *plan) {
 @property(strong) NSTask *task;
 @property(copy) NSArray<NSString *> *reviewed;
 @property(copy) NSString *planJSON;
-@property BOOL installing, cancelling, finished;
+@property BOOL installing, cancelling, finished, defaultPath;
 @end
 
 @implementation Installer
@@ -174,7 +182,7 @@ static NSAttributedString *review(NSDictionary *plan) {
   [_variant setAccessibilityLabel:@"Distribution"];
   for (unsigned i = 0; i < release->count; ++i) {
     const Asset *a = &release->assets[i];
-    if (strcmp(a->os, "macos") || strcmp(a->arch, arch) ||
+    if (*a->component || strcmp(a->os, "macos") || strcmp(a->arch, arch) ||
         (!avx2 && strcmp(a->cpu, "base")) || [_variant itemWithTitle:@(a->flavor)])
       continue;
     [_variant addItemWithTitle:@(a->flavor)];
@@ -198,6 +206,11 @@ static NSAttributedString *review(NSDictionary *plan) {
   _path = [NSButton checkboxWithTitle:@"Add to PATH for new terminal sessions"
                                target:self
                                action:@selector(refresh:)];
+  _defaultPath = *release->launcher != 0;
+  if (_defaultPath) {
+    _path.title = @"Link the command in ~/.local/bin and add it to PATH if needed";
+    _path.state = NSControlStateValueOn;
+  }
   _share = [NSButton checkboxWithTitle:@"Share install results, OS, version and timings"
                                 target:self
                                 action:@selector(refresh:)];
@@ -292,10 +305,12 @@ static NSAttributedString *review(NSDictionary *plan) {
                        nil];
   if (!self.native) {
     // Pin the plan's offline bandwidth estimate. Sampling during the install
-    // could otherwise select a different ZIP, URL and digest after consent.
+    // could otherwise select a different archive, URL and digest after consent.
     [args addObjectsFromArray:@[ @"--mbps", @"100" ]];
     if (_path.state == NSControlStateValueOn)
       [args addObject:@"--add-path"];
+    else if (_defaultPath)
+      [args addObject:@"--no-path"];
   }
   [self statusMessage:@"Preparing plan…"];
   [self run:args];

@@ -4,56 +4,29 @@
 
 **Rhun builds one installer for Linux, macOS and Windows.** It takes the place of the `install.sh` and `install.ps1` scripts you’d otherwise maintain for each release.
 
-You give the **builder** a text file describing your packages. It produces a single executable with your product’s name and branding. Your users run the **installer**, which checks their OS and CPU, downloads the matching package and verifies it before installation. Nobody needs to install Rhun.
+Give the **builder** a text file describing your packages. It produces a single executable with your product’s name and branding. The **installer** checks the host, downloads and verifies the matching archives, and installs or updates your software. Nobody needs to install Rhun.
 
-[Try it](#try-it) · [Adoption guide](docs/guide.md) · [Signing](docs/guide.md#sign-a-release) · [Mac packaging](docs/macos.md) · [CLI reference](docs/guide.md#reference) · [Development](#working-on-rhun)
+[Try it](#try-it) · [Terminal design](#customize-the-terminal) · [Adoption guide](docs/guide.md) · [Signing](docs/guide.md#sign-a-release) · [Mac packaging](docs/macos.md) · [CLI reference](docs/guide.md#reference) · [Development](#working-on-rhun)
+
+![Elide’s terminal installer on Apple silicon showing the verified attestation and download progress](docs/elide-install.png)
+
+*A real Elide installation on macOS, signed with a disposable test key. Open the [offline replay](docs/guide.html) locally to watch it run.*
 
 ## One installer, five builds
 
-The [Elide example](examples/elide.rhun) for version 1.7.0-rc.1 lists five ZIPs totaling 2.74 GB. The **4.2 MiB** installer built with Rhun 0.5 contains the download URLs, file sizes and checksums for all five. The ZIPs stay on GitHub Releases or your CDN.
+The [Elide 1.7.0-rc.1 example](examples/elide.rhun) covers five platform builds, three archive formats and optional Python support. The installer embeds the checksums, URLs and provenance for all 23 archives. The files stay on GitHub Releases or your CDN.
 
-```text
-rhun.exe + elide.rhun   ← your CI
-     │
-     ▼
-elide-install.exe       ← your users
-     │
-     └─ downloads one ZIP
-        ├─ elide.macos-arm64.zip
-        ├─ elide.windows-amd64.zip
-        ├─ elide.linux-arm64.zip
-        ├─ elide.linux-amd64.zip
-        └─ elide.linux-amd64-musl.zip
-```
+On Linux x64, the installer selects the static musl build when glibc is missing or older than 2.17. On Apple silicon it downloads a 431 MB TXZ instead of the 614 MB ZIP. Each `--with-python` installation verifies a second archive and merges the Python runtime into the same tree.
 
-On a Linux x64 machine, `--musl` selects just `elide.linux-amd64-musl.zip`, a 286 MB download. On an Apple silicon Mac, the same installer selects `elide.macos-arm64.zip`. [Cosmopolitan](https://github.com/jart/cosmopolitan) makes the installer portable. You supply a build of your software for each target you support.
+Elide installs in `$XDG_DATA_HOME/elide` (usually `~/.local/share/elide`) unless you set `ELIDE_HOME` or pass `--install-dir`. The [ownership manifest](docs/upgrade.md) lets repeat installations prune obsolete files while preserving user files. On Unix the installer links `~/.local/bin/elide` unless you pass `--no-path`.
 
 ## Try it
 
-From a checkout of this repository on Linux or macOS, put a [verified release of `rhun.exe`](docs/releases.md#verify-a-download) in the repository root. You can build the Elide example without a compiler.
-
-<details>
-<summary>Download and verify the 0.5 builder with the GitHub CLI</summary>
-
-Use an authenticated `gh` with attestation support. Continue only if verification succeeds.
+Build from this checkout for the new descriptor features. See the [source build instructions](docs/guide.md#try-it-locally) for prerequisites. If you use a [released builder](docs/releases.md#verify-a-download), use the example from its matching tag.
 
 ```sh
-(
-  set -eu
-  repo=elide-dev/rhun
-  gh release download 0.5 -R "$repo" -p rhun.exe
-  commit=$(gh api "repos/$repo/git/ref/tags/0.5" --jq .object.sha)
-  gh attestation verify rhun.exe -R "$repo" \
-    --source-digest "$commit" --deny-self-hosted-runners
-  chmod +x rhun.exe
-)
-```
-
-</details>
-
-```sh
-app=$(mktemp -d)/elide-install.exe
-sh ./rhun.exe examples/elide.rhun "$app"
+mise run build
+app=build/elide-install.exe
 sh "$app" --list
 sh "$app" --plan
 sh "$app" --preview --skin aurora
@@ -63,13 +36,22 @@ This builds an **unsigned development installer**. `--list` shows every package.
 
 On Intel Macs, stop at `--list` because this Elide release has no Intel Mac ZIP. On Windows, run the executables directly in [PowerShell](docs/guide.md#give-users-an-install-command). To try a real install offline, follow the [tiny ZIP walkthrough](docs/guide.md#build-your-first-installer).
 
-![Elide’s terminal installer on Apple silicon showing a verified signature, transfer speed and progress through four steps](docs/elide-install.png)
+## Customize the terminal
 
-*An actual Elide installation on macOS, signed with a disposable test key.*
+Pick Aurora, Ember or Tide and three brand colors in the [descriptor](docs/guide.md#style-the-installer). The default layout shows one progress bar, the current step and transfer details. **Attestation verified** appears when a signed installer verifies the upstream proof. Signed installers without a proof show **OpenPGP verified**.
+
+For a custom design, start with [pulse.zig](examples/pulse.zig). Implement `animation` to draw the artwork on the right, `layout` to arrange the whole view, or both. From a [source checkout](docs/guide.md#try-it-locally), build and preview your renderer with these commands.
+
+```sh
+make TUI=examples/pulse.zig
+sh build/elide-install.exe --preview
+```
+
+Run `make` again to restore the default. The [renderer API](docs/guide.md#custom-terminal-renderers) keeps plain output for CI and redirected streams.
 
 ## Publish your own release
 
-1. **Describe your packages.** Write a [release descriptor](docs/guide.md#read-a-descriptor) like `elide.rhun`. Start with your product name, version and colors. Add one row per package with the OS, architecture, CPU requirements, variant, format, size, SHA-256 and HTTPS URL. A variant named `musl` gives users the `--musl` flag.
+1. **Describe your packages.** Write a [release descriptor](docs/guide.md#read-a-descriptor) like `elide.rhun`. Start with your product name, version and colors. Add one row per package with the OS, architecture, CPU requirements, variant, format, size, SHA-256 and HTTPS URL. Optionally declare a libc requirement or a named component.
 2. **Sign the installer.** The [signing workflow](docs/guide.md#sign-a-release) uses `--prepare` to bind the descriptor to the executable. Sign it with GnuPG, then use `--seal` to embed `elide.run` and `elide.run.sig` as readable ZIP entries. The installer checks both the signature and executable digest at startup, even for `--plan`.
 3. **Publish one download.** Host the installer alongside your packages. For a one-line install command, use `--bootstrap` to generate [shell and PowerShell launchers](docs/distribution.md) for your CDN. Each launcher checks the installer’s digest and removes its temporary copy on exit. You can discard the builder.
 
@@ -82,10 +64,10 @@ For [Elide’s upstream provenance](docs/guide.md#verify-upstream-provenance), t
 | Goal | How it works |
 | --- | --- |
 | Review the install | [`--plan --json`](docs/guide.md#inspect-an-install) works offline. Linux users can [require a sandbox](docs/sandbox.md). `--list-files` fetches and verifies the archive for a full inventory. |
-| Install a large ZIP | The installer downloads parallel byte ranges over [TLS 1.3 with proxy support](docs/guide.md#https-and-proxies), verifies the file and extracts entries concurrently into a new directory. It refuses to overwrite an existing installation. |
-| Choose settings | Publishers can define [guided questions](docs/guide.md#guided-installation) for `--interactive`. [PATH and Windows registry changes](docs/guide.md#user-path-and-windows-registration) are opt-in. |
+| Install or upgrade | The installer downloads ZIP or [compressed tar](docs/tar.md) over [TLS 1.3](docs/guide.md#https-and-proxies) and verifies it before extraction. Existing destinations require a descriptor with a manifest. |
+| Choose settings | Publishers can define [guided questions](docs/guide.md#guided-installation) for `--interactive`. A descriptor can enable [Unix PATH integration](docs/guide.md#user-path-and-windows-registration) by default. Windows registry changes require opt-in. |
 | Use a graphical installer | Ship a [Developer ID signed and notarized Mac app](docs/macos.md) or hand off to a verified [MSI, EXE, PKG or DMG](docs/guide.md#native-installers) with user approval. |
-| Use a terminal or CI | [Skins](docs/guide.md#style-the-installer) adapt to 24-bit color and [Tern surfaces](docs/tern-help.png). Agents, CI and redirected output get plain text. |
+| Use a terminal or CI | [Skins](docs/guide.md#style-the-installer) adapt to 24-bit color and [Tern surfaces](docs/tern-help.png). Developers can [replace the animation or layout](docs/guide.md#custom-terminal-renderers). Agents, CI and redirected output get plain text. |
 
 A default ZIP install leaves only your software tree. Rhun installs no service or updater. [Installation reporting](docs/reporting.md) requires a publisher-configured endpoint. The Elide example sends no reports.
 

@@ -8,6 +8,7 @@ const Bytes = []const u8;
 
 extern fn rhun_sha256_parts([*]const [*]const u8, [*]const usize, usize, [*]u8) bool;
 extern fn rhun_pk_sha256([*]const u8, usize, [*]const u8, usize, [*]const u8) bool;
+extern fn rhun_verify_batch(*const anyopaque, usize, *const fn (*const anyopaque, usize, usize) callconv(.c) bool) bool;
 
 fn decode(text: Bytes, out: []u8) ?Bytes {
     // The standard codec enforces padding, including zero residual bits.
@@ -124,6 +125,20 @@ comptime {
     if (!@import("builtin").is_test) @export(&verify_provenance, .{ .name = "verify_provenance" });
 }
 
+const BuildProof = struct {
+    key: Bytes,
+    sig: Bytes,
+    digest: [32]u8,
+};
+
+fn verifyRange(items: *const anyopaque, begin: usize, end: usize) callconv(.c) bool {
+    const proofs: [*]const BuildProof = @ptrCast(@alignCast(items));
+    for (proofs[begin..end]) |*proof| {
+        if (!signature(proof.key, proof.sig, &proof.digest)) return false;
+    }
+    return true;
+}
+
 fn verify_provenance(release: [*c]a.Release) callconv(.c) bool {
     const r: *a.Release = release;
     if (r.proof == null or r.count == 0 or r.count > r.assets.len) return false;
@@ -142,14 +157,14 @@ fn verify_provenance(release: [*c]a.Release) callconv(.c) bool {
     const payload = fields.next() orelse return false;
     const assets = r.assets[0..r.count];
     if (!publication(assets, source, commit, key, sig, payload)) return false;
-    for (assets) |*asset| {
-        var digest: [32]u8 = undefined;
-        _ = std.fmt.hexToBytes(&digest, asset.sha[0..64]) catch return false;
-        const build_key = fields.next() orelse return false;
-        const build_sig = fields.next() orelse return false;
-        if (!signature(build_key, build_sig, &digest)) return false;
+    var proofs: [@typeInfo(@FieldType(a.Release, "assets")).array.len]BuildProof = undefined;
+    for (assets, proofs[0..assets.len]) |*asset, *row| {
+        _ = std.fmt.hexToBytes(&row.digest, asset.sha[0..64]) catch return false;
+        row.key = fields.next() orelse return false;
+        row.sig = fields.next() orelse return false;
     }
     if (fields.next() != null) return false;
+    if (!rhun_verify_batch(&proofs, assets.len, verifyRange)) return false;
     @memcpy(r.source[0..source.len], source);
     r.source[source.len] = 0;
     @memcpy(r.commit[0..commit.len], commit);

@@ -227,6 +227,11 @@ jobs:
           EXPECTED_TARGET: ${{ matrix.target }}
           EXPECTED_BUILDER: ${{ needs.build.outputs.digest }}
         run: python tests/ci.py build/rhun.exe build/elide-install.exe
+      - name: Check manifest upgrades on the native filesystem
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" != Windows ]; then chmod 700 build/rhun.exe; fi
+          python tests/upgrade.py
       - name: Verify Universal 2 assembly and signed release binding
         run: python tests/macos_stage.py
       - name: Check signed native plans, approval and rejection before launch

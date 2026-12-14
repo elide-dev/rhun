@@ -9,7 +9,7 @@ version = "5.1.0"
 asset_pattern = "cosmocc-5.1.0.zip"
 filter_bins = "cosmocc"
 
-# The upstream 5.1.0 ZIP stores these compiler helpers with mode 0644.
+# Repair existing installs from the first 5.1.0 ZIP, which omitted execute bits.
 [tools."github:jart/cosmopolitan".postinstall]
 when = "always"
 run = '''
@@ -21,7 +21,7 @@ for tool in bin/mktemper bin/tlscc bin/*-linux-cosmo-gcc bin/*-linux-cosmo-ar bi
 do
   test -x "$tool" || chmod u+x "$tool"
 done
-# cosmocc passes -fuse-ld=bfd, but the archive only includes ld.
+# The first archive also omitted the ld.bfd aliases used by cosmocc.
 for linker in libexec/gcc/*/*/ld
 do
   test -e "$linker.bfd" || ln -s ld "$linker.bfd"
@@ -36,7 +36,7 @@ run = 'make COSMO="$(mise where github:jart/cosmopolitan)"'
 depends = ["build", "test-zig"]
 run = """
 set -eu
-for suite in test signing native_descriptor cdn bootstrap provenance ui tern guide sandbox ephemeral integration transport telemetry; do
+for suite in test adoption upgrade tar signing native_descriptor cdn bootstrap provenance ui tern guide sandbox ephemeral integration transport telemetry; do
   python3 "tests/$suite.py"
 done
 if [ "$(uname)" = Darwin ]; then

@@ -18,7 +18,7 @@ import zipfile
 from test import ARCH, OS, BUILDER, run
 
 
-def fixture_builder(root):
+def fixture_builder(root, *make_args):
     # Use the same sources and pinned libraries, but build the fixture in an
     # isolated tree. The production root bundle and binaries stay untouched.
     repo = BUILDER.parent.parent
@@ -27,10 +27,10 @@ def fixture_builder(root):
     (build / "ca.pem").symlink_to(root / "ca.pem")
     (root / "src").symlink_to(repo / "src")
     (root / "scripts").symlink_to(repo / "scripts")
-    for path in [repo / "build/tls", *repo.glob("build/curl-*/")]:
+    for path in [repo / "build/tls", repo / "build/xz", *repo.glob("build/curl-*/")]:
         (build / path.name).symlink_to(path)
     subprocess.run(["make", "-s", "MACOS=0", "-f", repo / "Makefile", "-o", "build/deps",
-                    "build/rhun.exe"], cwd=root, check=True)
+                    *make_args, "build/rhun.exe"], cwd=root, check=True)
     return build / "rhun.exe"
 
 
@@ -147,7 +147,7 @@ class Transport(unittest.TestCase):
             run(builder or self.builder, release, setup)
             clean = {k: v for k, v in os.environ.items() if not k.lower().endswith("_proxy")}
             result = subprocess.run(["sh", setup, "--prefix", dest, "--jobs", "2", *flags],
-                                    text=True, capture_output=True, timeout=20, env={**clean, **env})
+                                    text=True, capture_output=True, timeout=20, env={**clean, **env}, cwd=tmp)
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode == 0, ok, output)
             self.assertNotIn("SECRET", output)
@@ -156,7 +156,17 @@ class Transport(unittest.TestCase):
                 self.assertEqual((dest / "bin/tool").read_bytes(), self.file)
             else:
                 self.assertFalse(dest.exists())
+            if ok and "--preserve-installer" in flags:
+                self.assertEqual((Path(tmp) / "app.zip").read_bytes(), self.payload)
+            self.assertFalse((Path(tmp) / ".profile").exists())
             return output
+
+    def test_keep_download(self):
+        with serve(self.root, payload=self.payload) as origin:
+            self.install(origin.url + "/app.zip", "--preserve-installer")
+            self.install(origin.url + "/app.zip?download=1", "--preserve-installer")
+            self.install(origin.url + "/.profile", "--preserve-installer", ok=False)
+            self.install(origin.url + "/release", "--preserve-installer", ok=False)
 
     def test_origin(self):
         with serve(self.root, payload=self.payload) as origin:

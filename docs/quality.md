@@ -12,7 +12,7 @@ mise run --skip-tools ci-zig
 
 Use `zig build test --watch` to rerun after edits. The `ci-zig` task checks formatting and runs the suite in both Debug and ReleaseSafe. Once Zig is installed, `--skip-tools` keeps mise from fetching the rest of the build toolchain.
 
-The [native suite](../src/tests.zig) exercises the descriptor grammar, flag names, CPU and bandwidth selection, HTTP ranges, ZIP and path rules, OpenPGP packet parsing, provenance statements, display capabilities, palettes and Tern replies.
+The [native suite](../src/tests.zig) exercises the descriptor grammar, flag names, CPU, libc and bandwidth selection, HTTP ranges, ZIP and path rules, OpenPGP packet parsing, provenance statements, display capabilities, palettes and Tern replies.
 
 ## Read the coverage report
 
@@ -36,15 +36,17 @@ The hand-written adapters compile with warnings treated as errors. Cosmopolitan�
 
 | Command | What it checks |
 | --- | --- |
-| `mise run test` | Native units, installer behavior, signatures, local TLS proxies, terminal sessions and OS integration |
-| `mise run sanitize` | OpenPGP round trips, upstream proofs, terminal rendering and concurrent extraction |
+| `mise run test` | Native units, installer behavior, component overlays, upgrade rollback, signatures, local TLS proxies, terminal renderers and OS integration |
+| `mise run sanitize` | OpenPGP round trips, upstream proofs, terminal rendering, concurrent ZIP extraction and compressed tar streams |
 | `mise run fuzz` | Reproducible valid and malformed descriptor and ZIP pairs under sanitizers |
 | `mise run bench` | Correctness with nextest followed by latency and peak resident memory |
-| `mise run container` | [Full Elide installation in Docker](guide.md#test-elide-in-docker), sandbox denials and crash consent |
+| `mise run container` | [Full Elide installation and upgrade in Docker](guide.md#test-elide-in-docker), sandbox denials and crash consent |
+
+After `mise run verify` has cached the release, run `python3 tests/archives.py` to extract each Elide archive on the current host. This checks the codecs and inventories without executing the extracted programs. The [upgrade tests](../tests/upgrade.py) use small local fixtures and run on each platform in CI.
 
 ## Sanitizers and generated cases
 
-Install Clang with compiler-rt, zlib headers, GnuPG and the standard build prerequisites. The [native harness](../tests/host/check.c) links the generated ReleaseSafe verifier, ZIP reader, extraction workers and renderer against instrumented Mbed TLS, system zlib and a small host compatibility header. The Linux job enables [AddressSanitizer and LeakSanitizer](https://clang.llvm.org/docs/AddressSanitizer.html) plus [UndefinedBehaviorSanitizer](https://clang.llvm.org/docs/UndefinedBehaviorSanitizer.html). macOS runs the address and undefined behavior checks. A sanitizer report fails the check even when the test expects a rejected input.
+Install Clang with compiler-rt, zlib headers, GnuPG and the standard build prerequisites. The [native harness](../tests/host/check.c) links the generated ReleaseSafe verifier, ZIP and tar readers, extraction workers and renderer against instrumented Mbed TLS, XZ Embedded, system zlib and a small host compatibility header. The Linux job enables [AddressSanitizer and LeakSanitizer](https://clang.llvm.org/docs/AddressSanitizer.html) plus [UndefinedBehaviorSanitizer](https://clang.llvm.org/docs/UndefinedBehaviorSanitizer.html). macOS runs the address and undefined behavior checks. A sanitizer report fails the check even when the test expects a rejected input.
 
 This harness runs native code with Clang’s runtime. It does not instrument the shipped APE, operating system libraries, AppKit or the network stack. The [five-host matrix](../.github/workflows/job.verify.yml) separately exercises the actual packaged binaries.
 
@@ -58,6 +60,15 @@ FUZZ_SEED=12001 FUZZ_RUNS=1 mise run fuzz
 ## Reading benchmark results
 
 Use Rust 1.89 or later and Cargo. Mise supplies nextest on demand. The [Rust harness](../benchmarks/src/main.rs) launches the real builder and installer through `/bin/sh` in private workspaces. It exercises building and inspecting Elide, an offline JSON plan, ZIP verification and installs with one and four workers. The local ZIP expands to 128 files totaling 8 MiB. There is no network download or modification to the user’s profile.
+
+The Elide cases measure two releases of the installer for the same Elide version. Compare results within each row so the number of provenance signatures stays constant.
+
+| Cases | Input |
+| --- | --- |
+| `build`, `help` | The [five-archive descriptor](../benchmarks/elide-0.5.rhun) from [Rhun 0.5](https://github.com/elide-dev/rhun/blob/a0d1ceb1bea4a5d6c8ac427e366d9834be01a315/examples/elide.rhun). Setup checks the descriptor’s SHA-256 and builds a matching installer with each builder before timing help. |
+| `build-23`, `help-23` | The [23-archive example](../examples/elide.rhun) with compressed tar options and the Python component. Setup reads the descriptor from the tested installer. The help case launches that installer directly. |
+
+The correctness tests check each installer’s distribution count, help output and byte-for-byte reproducibility. The Rhun 0.5 baseline supports the six original cases. For that exact descriptor the summary shows `N/A` for the two new comparisons. CodSpeed requires all eight workloads from the current build.
 
 Each case gets a warm-up and seven measured runs. The table reports median process latency and the maximum per-run resident high-water mark from `wait4`. It includes process startup and the ephemeral loader. It excludes Cargo, fixture generation and cleanup. Peak RSS records the largest individual process footprint. Concurrent processes can consume more in total. See `build/benchmarks.json` for every sample.
 

@@ -8,6 +8,7 @@ import unittest
 import zipfile
 
 from test import BUILDER, run
+from ui import terminal
 
 
 class Signing(unittest.TestCase):
@@ -39,7 +40,21 @@ class Signing(unittest.TestCase):
                 stage_end = z.getinfo(desc.name).header_offset
             gpg("--verify", sig, desc)
             run(BUILDER, "--verify", key, exe)
-            plan = run(exe, "--plan", "--require-attestation")
+            plan = run(exe, "--plan", "--require-attestation", "--no-path")
+            # Begin a local install and stop on the empty input. The stage and
+            # upstream proof are already verified before payload acquisition.
+            def panel(app):
+                return terminal(app, ["--no-path", "--prefix", root / "app",
+                                      "--archive", "/dev/null"], {"HOME": tmp}, ok=False)
+            self.assertIn(b"Attestation verified", panel(exe))
+            self.assertNotIn(b"Attestation verified", panel("build/elide-install.exe"))
+            bare = root / "bare.rhun"
+            bare.write_bytes(source.read_bytes().split(b"@github-v1 ")[0])
+            unsigned, signed = root / "bare.run", root / "bare.exe"
+            run(BUILDER, "--prepare", key, bare, unsigned)
+            gpg("--digest-algo", "SHA256", "--detach-sign", unsigned)
+            run(BUILDER, "--seal", key, unsigned, root / "bare.run.sig", signed)
+            self.assertIn(b"OpenPGP verified", panel(signed))
             self.assertIn("OpenPGP signature", plan)
             self.assertIn("GitHub provenance: elide-dev/runtime", plan)
             run(BUILDER, "--verify", key, "build/elide-install.exe", ok=False)
@@ -51,7 +66,7 @@ class Signing(unittest.TestCase):
             def streamed(data, *options):
                 return subprocess.run(["sh", BUILDER, "--run-stdin", key, "--", *options],
                                       input=data, capture_output=True, timeout=20,
-                                      env=dict(env, TMPDIR=tmp))
+                                      env=dict(env, TMPDIR=tmp, HOME=tmp))
             good = streamed(original, "--plan", "--require-attestation", "--prefix", "path with spaces")
             self.assertEqual(good.returncode, 0, good.stderr)
             self.assertIn(b"Destination: path with spaces", good.stdout)
