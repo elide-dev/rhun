@@ -1,35 +1,57 @@
-# C checks and performance
+# Testing and performance
 
-The builder, portable installers and Apple template compile with warnings treated as errors. [The Makefile](../Makefile) enables extra checks for format strings, shadowed names, prototypes, variable-length arrays, qualifiers and undefined preprocessor symbols. Cosmopolitan 5.0.0’s mutex initializer leaves trailing fields implicit, so its builds exempt partial struct initializers. The Apple build keeps that check.
+## Fast Zig tests
 
-From a trusted checkout, [install the build tools](guide.md#try-it-locally). The following checks run on Linux or macOS. They create temporary fixtures and keep their build outputs under `build/` or Cargo’s target directory.
+Use Zig 0.16.0 for the shortest edit and test cycle. The tests run on your machine with no installer build, OS SDK, C libraries or release downloads. From a trusted checkout, run the whole suite or filter it by test name.
+
+```sh
+mise install zig
+mise run test-zig
+zig build test --summary all
+zig test src/tests.zig --test-filter "range"
+zig test src/tests.zig -O ReleaseSafe
+```
+
+The [native suite](../src/tests.zig) exercises the descriptor grammar, flag names, CPU and bandwidth selection, HTTP ranges, ZIP and path rules, OpenPGP packet parsing, provenance statements, display capabilities, palettes and Tern replies. Use `zig build test --watch` to rerun after edits. The `zig-check` mise alias also runs the suite.
+
+## Read the coverage report
+
+Run `mise run coverage` on macOS or Linux with Clang, compiler-rt and llvm-cov. Install lcov for the HTML report. On macOS the script can use Xcode’s llvm-cov. On Ubuntu, install `clang libclang-rt-dev llvm lcov`.
+
+* Open `build/coverage/html/index.html` for the annotated sources.
+* Use `build/coverage/lcov.info` in a coverage viewer.
+* On a pull request, open the verification run for the per-file summary and the downloadable coverage artifact.
+
+The [coverage script](../scripts/coverage.sh) preserves Zig source locations in LLVM bitcode, adds GCOV counters and runs the native tests. The denominator includes only instrumented lines from project modules compiled into that binary. Test blocks are excluded. Zig can omit unused functions. Even a fully green report leaves the native crypto operations, platform calls, network and end-to-end installer paths to the other checks.
+
+## Test the shipping code
+
+The [release build](../Makefile) compiles the builder, both portable stages and the native macOS stage from Zig in ReleaseSafe mode. Zig emits C as an intermediate format. Cosmocc builds both portable architectures, and Apple Clang builds the two native Mac slices. The build keeps OS-specific layouts, compiler intrinsics, embedded resources and library bindings in C adapters. AppKit uses Objective-C. The publisher and end user need none of these compilers when using a released builder.
+
+The hand-written adapters compile with warnings treated as errors. Cosmopolitan’s mutex initializer needs an exception for implicit trailing fields. Generated C compiles separately with Zig’s matching headers. The [host harness](../tests/host/check.c) checks shared structure sizes and offsets before passing data across this boundary.
+
+[Install the build tools](guide.md#try-it-locally) and choose the checks that match your change.
 
 | Command | What it checks |
 | --- | --- |
-| `mise run sanitize` | OpenPGP round trips, upstream proof, terminal rendering and concurrent extraction |
-| `mise run fuzz` | A reproducible stream of generated descriptors and ZIP inventories |
-| `mise run zig-check` | A Zig 0.16.0 policy function compiled through C, linked and compared with C in a portable executable |
-| `mise run bench` | Correctness with nextest followed by latency and peak resident memory measurements |
-| `mise run container` | Full [Elide installation in Docker](guide.md#test-elide-in-docker) and the ordinary installer tests |
+| `mise run test` | Native units, installer behavior, signatures, local TLS proxies, terminal sessions and OS integration |
+| `mise run sanitize` | OpenPGP round trips, upstream proofs, terminal rendering and concurrent extraction |
+| `mise run fuzz` | Reproducible valid and malformed descriptor and ZIP pairs under sanitizers |
+| `mise run bench` | Correctness with nextest followed by latency and peak resident memory |
+| `mise run container` | [Full Elide installation in Docker](guide.md#test-elide-in-docker), sandbox denials and crash consent |
 
 ## Sanitizers and generated cases
 
-Install Clang with compiler-rt, zlib headers, GnuPG and the standard build prerequisites. The [native harness](../tests/host/check.c) links the shared C verifier, ZIP reader, extraction workers and renderer against instrumented Mbed TLS, system zlib and a small host compatibility header. The Linux job enables [AddressSanitizer and LeakSanitizer](https://clang.llvm.org/docs/AddressSanitizer.html) plus [UndefinedBehaviorSanitizer](https://clang.llvm.org/docs/UndefinedBehaviorSanitizer.html). macOS runs the address and undefined behavior checks. A sanitizer report fails the check even when the test expects a rejected input.
+Install Clang with compiler-rt, zlib headers, GnuPG and the standard build prerequisites. The [native harness](../tests/host/check.c) links the generated ReleaseSafe verifier, ZIP reader, extraction workers and renderer against instrumented Mbed TLS, system zlib and a small host compatibility header. The Linux job enables [AddressSanitizer and LeakSanitizer](https://clang.llvm.org/docs/AddressSanitizer.html) plus [UndefinedBehaviorSanitizer](https://clang.llvm.org/docs/UndefinedBehaviorSanitizer.html). macOS runs the address and undefined behavior checks. A sanitizer report fails the check even when the test expects a rejected input.
 
 This harness runs native code with Clang’s runtime. It does not instrument the shipped APE, operating system libraries, AppKit or the network stack. The [five-host matrix](../.github/workflows/job.verify.yml) separately exercises the actual packaged binaries.
 
-The [generator](../tests/host/fuzz.py) produces 4,096 paired fixtures by default. It varies the host, CPU, skin, line endings, filenames, inventory, compression and contents. Each expected inventory comes from a separate Python ZIP writer. A valid pair must pass, a changed expanded size must fail, and the original must pass again in the same process. A duplicate distribution must also fail. This is bounded, generation-based fuzzing with explicit expectations. Use a different seed range to expand coverage or replay a failure.
+The [generator](../tests/host/fuzz.py) produces 4,096 paired fixtures by default. It varies the host, CPU, skin, line endings, filenames, inventory, compression and contents. Each expected inventory comes from a separate Python ZIP writer. A valid pair must pass, a changed expanded size must fail, and the original must pass again in the same process. The harness also rejects duplicate distributions, mismatched ZIP headers and invalid descriptor fields. This is bounded, generation-based fuzzing with explicit expectations. Use a different seed range to expand coverage or replay a failure.
 
 ```sh
 FUZZ_SEED=12001 FUZZ_RUNS=10000 mise run fuzz
 FUZZ_SEED=12001 FUZZ_RUNS=1 mise run fuzz
 ```
-
-## Zig feasibility
-
-The [experiment](../experiments/zig/path.zig) translates Rhun’s archive path policy into slices and checked indexing. Zig emits C in [ReleaseSafe mode](https://ziglang.org/documentation/0.16.0/#ReleaseSafe). Cosmocc then compiles that output and the original policy into one test executable. Both implementations must independently agree with 100,022 expectations. No generated source ships in the builder.
-
-This works for a small function with a byte pointer, length and Boolean result. Zig’s checks cover the Zig portion. The caller still owes it a valid buffer and length. Before moving a production component, test the generated code on all supported targets and measure binary size, performance and failure behavior. This trial leaves the existing platform integrations, signing code and release toolchain in C.
 
 ## Reading benchmark results
 

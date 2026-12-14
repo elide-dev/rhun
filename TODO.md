@@ -1,6 +1,13 @@
 # Rhun work list
 
-## C quality and performance
+## Zig and verification · 0.4
+
+- [x] Build the publisher tool, portable installers and Mac stage from Zig 0.16.0 in ReleaseSafe mode. Keep the SDK and library bindings at the platform boundary.
+- [x] Run fast native tests with `zig build test` and report [Zig line coverage](docs/quality.md#read-the-coverage-report).
+- [x] Check the Zig and C layouts in the sanitizer harness. Reject malformed ZIP, descriptor and OpenPGP fixtures.
+- [x] Validate signed Elide installs and compare the installed trees on Linux and macOS.
+
+## Compiler checks and performance
 
 - [x] Treat compiler warnings as errors on both the portable and Apple builds.
 - [x] Exercise shared code under address, leak and undefined behavior sanitizers. Add reproducible randomized tests.

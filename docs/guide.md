@@ -28,7 +28,7 @@ mise install
 mise run build
 ```
 
-The source build needs Python 3.11+, mise, make, curl, tar with xz and bzip2 support, and shasum. It downloads Cosmocc 5.0.0 and the pinned Elide development CLI. The [bootstrap script](../scripts/deps.sh) verifies the Mbed TLS, curl and CA bundle downloads before building. Once you have `build/rhun.exe`, you can package new releases without recompiling C.
+The source build needs Python 3.11+, mise, make, curl, tar with xz and bzip2 support, and shasum. Mise installs Zig 0.16.0, Cosmocc 5.0.0 and the pinned Elide development CLI. The [bootstrap script](../scripts/deps.sh) verifies the Mbed TLS, curl and CA bundle downloads before building. Once you have `build/rhun.exe`, you can package new releases without recompiling Rhun.
 
 On macOS the source build also uses the Apple SDK to compile a Universal 2 template. Release builders include it. See [Mac packaging](macos.md#build-from-source) for portable-only builds.
 
@@ -294,7 +294,7 @@ Rhun detects colors and glyphs independently. A terminal can keep smooth gradien
 | Keep Unicode but suppress emoji | Set `NO_EMOJI=1`. Font coverage is inferred from the terminal and locale |
 | Use plain logs | `--plain`, `NO_COLOR=1`, `RHUN_MOTION=off` or `RHUN_AGENT=1` |
 
-Plain output takes priority over styling. Redirecting stdout or stderr, running under a recognized [agent or CI environment](../src/terminal.c), or using a dumb terminal suppresses animation, emoji, ANSI escapes and terminal queries. A plain preview finishes immediately. Set `RHUN_AGENT=1` in an automated runner that allocates a PTY without identifying itself.
+Plain output takes priority over styling. Redirecting stdout or stderr, running under a recognized [agent or CI environment](../src/terminal.zig), or using a dumb terminal suppresses animation, emoji, ANSI escapes and terminal queries. A plain preview finishes immediately. Set `RHUN_AGENT=1` in an automated runner that allocates a PTY without identifying itself.
 
 ### Tern surfaces
 
@@ -482,4 +482,4 @@ For a new version, independently review the runtime commit and update `VERSION` 
 
 **Transfer and extraction.** Large downloads use HTTPS byte ranges. A failed range batch retries as one GET. Rhun verifies the full SHA-256 before extracting, inflates independent ZIP entries concurrently, checks CRCs, creates relative links last and renames the staged tree into place. A single Deflate stream uses one worker. Reserve space for the archive and expanded tree. On macOS and Linux, Ctrl-C during transfer, verification or extraction stops the workers and removes staging files. A forced kill, crash or power loss can leave temporary files behind.
 
-**Archive limits.** Use classic ZIP below 4 GiB, at most 30,000 entries and at most 8 GiB expanded. Use simple ASCII paths without traversal components or Windows device names. Archive comments, Windows symlinks, ZIP64, xz and zstd are unsupported. See [the extractor](../src/unpack.c) for the exact path and link checks.
+**Archive limits.** Use classic ZIP below 4 GiB, at most 30,000 entries and at most 8 GiB expanded. Use simple ASCII paths without traversal components or Windows device names. Archive comments, Windows symlinks, ZIP64, xz and zstd are unsupported. See [the extractor](../src/unpack.zig) for the exact path and link checks.

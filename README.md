@@ -1,6 +1,7 @@
 # Rhun
 
 [![Latest release](https://img.shields.io/github/v/release/elide-dev/rhun?display_name=release&label=Release&style=flat&labelColor=202C40&logo=github&logoColor=white&color=6951cb)](https://github.com/elide-dev/rhun/releases/latest)
+[![Zig 0.16.0](https://img.shields.io/badge/Zig-0.16.0-8F4F02?style=flat&labelColor=202C40&logo=zig&logoColor=F7A41D)](docs/quality.md)
 [![Cosmopolitan 5.0.0](https://img.shields.io/badge/Cosmopolitan-5.0.0-7357D9?style=flat&labelColor=202C40&logo=c&logoColor=white)](https://github.com/jart/cosmopolitan/releases/tag/5.0.0)
 [![GitHub Actions](https://img.shields.io/github/actions/workflow/status/elide-dev/rhun/on.push.yml?branch=main&label=CI&style=flat&labelColor=202C40&logo=githubactions&logoColor=white)](https://github.com/elide-dev/rhun/actions/workflows/on.push.yml)
 [![HTTPS with TLS 1.3](https://img.shields.io/badge/HTTPS-TLS_1.3-087BB5?style=flat&labelColor=202C40&logo=curl&logoColor=white)](docs/guide.md#https-and-proxies)
@@ -8,7 +9,7 @@
 
 **Rhun turns your release files into one branded installer for Linux, macOS and Windows.** Run the builder in CI, publish the installer and discard the builder. Users see your product name and version. They never install Rhun.
 
-The builder and portable installer are [Cosmopolitan](https://github.com/jart/cosmopolitan) executables. The installer selects the right build for the host, downloads it in parallel and verifies it. It can extract a ZIP into a new directory or open your signed graphical installer.
+Rhun builds the installer and builder from Zig in ReleaseSafe mode. [Cosmopolitan](https://github.com/jart/cosmopolitan) makes each a single portable executable. The installer selects the right build for the host, downloads it in parallel and verifies it. It can extract a ZIP into a new directory or open your signed graphical installer.
 
 ![The signed Elide installer on macOS arm64 showing signature verification, download speed and progress through four installation steps](docs/elide-install.png)
 
@@ -92,9 +93,11 @@ Publish `dist/installer.exe`, `dist/install.sh` and `dist/install.ps1` together.
 | Try software in a disposable container | [Docker trial](docs/docker.md) |
 | Configure privacy controls and failure consent | [OTLP and PostHog](docs/reporting.md) |
 
-## Verify the example
+## Test Rhun
 
-[Check the C implementation and benchmark it](docs/quality.md) with Clang sanitizers, seeded ZIP and descriptor tests, a Zig comparison, and real-process latency and memory measurements.
+Run `zig build test` or `mise run test-zig` to test the core policies directly, without a portable build. Use `mise run coverage` for a line-by-line report of the Zig modules exercised by those tests. The [testing guide](docs/quality.md) covers sanitizers, generated archives, the platform matrix and CodSpeed benchmarks for latency and memory.
+
+## Verify the example
 
 [`mise run container`](docs/guide.md#test-elide-in-docker) verifies all five Elide ZIPs, creates a disposable signing key and installs the matching Linux build in a network-disabled container. It compares the installed tree with the archive and runs the installed executable.
 
