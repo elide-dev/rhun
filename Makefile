@@ -20,13 +20,13 @@ UI = src/report.h src/sandbox.h src/integration.h src/transport.h src/guide.h sr
 STAGE = src/report.c src/sandbox.c src/provenance.c src/integration.c src/guide.c src/questions.c src/stage.c src/skin.c src/ui.c src/terminal.c src/tern.c src/unpack.c src/fetch.c src/seal.c
 CRYPTO = $(TLS)/library/libmbedcrypto.a
 
-build/stage.exe: $(STAGE) $(UI) src/work.h $(firstword $(MAKEFILE_LIST)) $(COMMON)
+build/stage.exe: $(STAGE) $(UI) src/archive_path.h src/work.h $(firstword $(MAKEFILE_LIST)) $(COMMON)
 	$(COSMO)/bin/cosmocc $(FLAGS) -o $@ $(STAGE) $(LIBS)
 	python3 scripts/ephemeral.py $@
 
 NATIVE = src/native.c scripts/native/macos.sh scripts/native/windows.ps1
 
-build/signed-stage.exe: $(NATIVE) $(STAGE) $(UI) src/work.h $(firstword $(MAKEFILE_LIST)) $(COMMON) src/pgp.c
+build/signed-stage.exe: $(NATIVE) $(STAGE) $(UI) src/archive_path.h src/work.h $(firstword $(MAKEFILE_LIST)) $(COMMON) src/pgp.c
 	$(COSMO)/bin/cosmocc $(FLAGS) -DREQUIRE_SIGNATURE -o $@ $(STAGE) src/pgp.c src/native.c $(LIBS)
 	python3 scripts/ephemeral.py $@
 
@@ -39,7 +39,7 @@ ifeq ($(shell uname -s),Darwin)
 $(MACDEPS)/.ready: scripts/macos/deps.sh scripts/sources.sh scripts/configure.sh
 	sh scripts/macos/deps.sh
 
-build/macos-stage.z: $(MACSRC) $(UI) src/work.h src/release.h src/seal.h src/provenance.h src/macos/payload.h src/macos/include/cosmo.h scripts/native/macos.sh $(MACDEPS)/.ready $(firstword $(MAKEFILE_LIST))
+build/macos-stage.z: $(MACSRC) $(UI) src/archive_path.h src/work.h src/release.h src/seal.h src/provenance.h src/macos/payload.h src/macos/include/cosmo.h scripts/native/macos.sh $(MACDEPS)/.ready $(firstword $(MAKEFILE_LIST))
 	mkdir -p build/macos/include/libc
 	cp "$(COSMO)/include/libc/zip.h" build/macos/include/libc/
 	PATH=/usr/bin:/bin:/usr/sbin:/sbin clang $(WARN) -Os -arch arm64 -arch x86_64 -mmacosx-version-min=12.0 -fobjc-arc \

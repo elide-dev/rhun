@@ -1,3 +1,4 @@
+#include "archive_path.h"
 #include "work.h"
 #include <libc/zip.h>
 #ifdef RHUN_MACOS
@@ -17,28 +18,6 @@ static atomic_uint cursor, completed;
 static atomic_bool failed;
 static char problem[1200];
 static unsigned count;
-
-static bool safe(char *p) {
-  if (!*p || strspn(p, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ012"
-                       "3456789._-+ ()/") != strlen(p))
-    return false;
-  for (char *q = p;;) {
-    size_t n = strcspn(q, "/");
-    if (!n || q[n - 1] == '.' || q[n - 1] == ' ')
-      return false;
-    size_t stem = strcspn(q, "./");
-    if ((stem == 3 &&
-         (!strncasecmp(q, "con", 3) || !strncasecmp(q, "aux", 3) ||
-          !strncasecmp(q, "prn", 3) || !strncasecmp(q, "nul", 3))) ||
-        (stem == 4 &&
-         (!strncasecmp(q, "com", 3) || !strncasecmp(q, "lpt", 3)) &&
-         q[3] >= '0' && q[3] <= '9'))
-      return false;
-    if (!q[n])
-      return true;
-    q += n + 1;
-  }
-}
 
 // Serialize descriptor reuse on XNU. Writes and inflation stay parallel.
 static pthread_mutex_t handles = PTHREAD_MUTEX_INITIALIZER;
@@ -125,7 +104,7 @@ static bool link_entry(Entry *e, const char *root, bool create) {
     *strrchr(path, '/') = 0;
     p += 3;
   }
-  if (!safe(p) || strlen(path) + strlen(p) + 2 > sizeof path)
+  if (!archive_path(p) || strlen(path) + strlen(p) + 2 > sizeof path)
     return false;
   strcat(path, "/");
   strcat(path, p);
@@ -211,7 +190,7 @@ static bool unpack_archive(unsigned char *z, size_t len, const char *root,
       return false;
     if ((size_t)snprintf(e->path, sizeof e->path, "%s/%.*s", root,
                          (int)(n - dir), ZIP_CFILE_NAME(c)) >= sizeof e->path ||
-        !safe(e->path + strlen(root) + 1))
+        !archive_path(e->path + strlen(root) + 1))
       return false;
     if (asset->entries) {
       const char *name = e->path + strlen(root) + 1;
