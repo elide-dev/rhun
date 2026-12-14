@@ -18,7 +18,7 @@ typedef struct {
   char publisher[65], member[256];
   unsigned entries;
   unsigned long long expanded;
-  char roots[512];
+  char roots[512], component[32], libc[24];
 } Asset;
 enum Question { METHOD, PATH_CHANGE, CLEANUP, CONFIRM, REPORT, QUESTION_COUNT };
 typedef struct {
@@ -32,6 +32,7 @@ typedef struct {
   char skin[12];
   unsigned rgb[3];
   bool palette;
+  char directory[64], home_env[64], manifest[64], launcher[64];
   Asset assets[64];
 } Release;
 

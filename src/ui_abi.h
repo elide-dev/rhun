@@ -5,6 +5,7 @@
 bool ui_executable(const char *);
 void *ui_opendir(const char *);
 const char *ui_readdir(void *);
+int ui_next_entry(void *, const char **);
 void ui_closedir(void *);
 
 bool ui_winsize(int, int *, int *);

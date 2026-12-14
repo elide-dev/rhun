@@ -37,7 +37,7 @@ CURL = '''#!/bin/sh
 set -eu
 [ "$1" = -q ]
 case " $* " in
-  *" --proto =https --proto-redir =https --tlsv1.3 "*) ;;
+  *" --proto =https --proto-redir =https --tlsv1.2 --retry 3 "*) ;;
   *) exit 61 ;;
 esac
 while [ "$1" != --output ]; do shift; done

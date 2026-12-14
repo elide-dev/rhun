@@ -176,22 +176,49 @@ fn reporting(r: *a.Release, line: Bytes) bool {
     return fields.next() == null;
 }
 
+fn filename(value: Bytes) bool {
+    return identifier(value) and @import("path.zig").archivePath(value);
+}
+
+fn destination(r: *a.Release, line: Bytes) bool {
+    if (r.count != 0 or r.directory[0] != 0) return false;
+    var fields = mem.tokenizeScalar(u8, line, ' ');
+    const name = fields.next() orelse return false;
+    if (!filename(name) or !copy(&r.directory, name)) return false;
+    if (fields.next()) |env| {
+        if (!mem.endsWith(u8, env, "_HOME") or env.len <= 5 or !std.ascii.isUpper(env[0])) return false;
+        for (env) |ch| if (!std.ascii.isUpper(ch) and !std.ascii.isDigit(ch) and ch != '_') return false;
+        if (!copy(&r.home_env, env)) return false;
+    }
+    return fields.next() == null;
+}
+
 fn distribution(r: *a.Release, line: Bytes) bool {
     if (r.count == r.assets.len) return false;
     const asset = &r.assets[r.count];
     var fields = mem.tokenizeAny(u8, line, " \t");
+    if (mem.startsWith(u8, line, "component ")) {
+        _ = fields.next();
+        const name = fields.next() orelse return false;
+        if (!identifier(name) or !std.ascii.isAlphanumeric(name[0]) or !copy(&asset.component, name)) return false;
+    }
     const os = fields.next() orelse return false;
     const arch = fields.next() orelse return false;
     const cpu = fields.next() orelse return false;
     const flavor = fields.next() orelse return false;
-    const format = fields.next() orelse return false;
+    var format = fields.next() orelse return false;
+    if (eq(format, "musl") or mem.startsWith(u8, format, "glibc>=")) {
+        if (!eq(os, "linux") or !copy(&asset.libc, format)) return false;
+        if (!eq(format, "musl") and @import("selection.zig").version(format[7..]) == null) return false;
+        format = fields.next() orelse return false;
+    }
     const size = decimal(u32, fields.next() orelse return false) orelse return false;
     const sha = fields.next() orelse return false;
     const url = fields.next() orelse return false;
     if (fields.next() != null or !oneOf(os, &.{ "linux", "macos", "windows" }) or
         !oneOf(arch, &.{ "amd64", "arm64" }) or
         !(eq(cpu, "base") or (eq(cpu, "avx2") and eq(arch, "amd64"))) or
-        !identifier(flavor) or @import("cli.zig").lookup(flavor) != null or size == 0 or size == std.math.maxInt(u32) or
+        !identifier(flavor) or mem.startsWith(u8, flavor, "with-") or @import("cli.zig").lookup(flavor) != null or size == 0 or size == std.math.maxInt(u32) or
         !digest(sha) or !mem.startsWith(u8, url, "https://") or url.len <= 8 or
         mem.findScalar(u8, "/?#:", url[8]) != null or mem.findAny(u8, url, "@\\") != null) return false;
     for (url) |c| if (c < 33 or c > 126) return false;
@@ -199,12 +226,20 @@ fn distribution(r: *a.Release, line: Bytes) bool {
         !copy(&asset.flavor, flavor) or !copy(&asset.format, format) or
         !copy(&asset.sha, sha) or !copy(&asset.url, url)) return false;
     asset.size = size;
-    if (!oneOf(format, &.{ "zip", "store" }) and !native(asset)) return false;
+    if (!oneOf(format, &.{ "zip", "store", "txz", "tgz" }) and
+        (!native(asset) or asset.component[0] != 0)) return false;
 
     // Bandwidth and CPU may select variants, never the installation method.
     for (r.assets[0..r.count]) |*other| {
         if (!eq(mem.sliceTo(&other.os, 0), os) or !eq(mem.sliceTo(&other.arch, 0), arch) or
-            !eq(mem.sliceTo(&other.flavor, 0), flavor)) continue;
+            !eq(mem.sliceTo(&other.flavor, 0), flavor) or
+            !eq(mem.sliceTo(&other.component, 0), mem.sliceTo(&asset.component, 0))) continue;
+        // One glibc floor per variant. Don't combine unconstrained and libc-specific rows.
+        if (other.libc[0] != asset.libc[0]) {
+            if (other.libc[0] == 0 or asset.libc[0] == 0) return false;
+            continue;
+        }
+        if (!eq(mem.sliceTo(&other.libc, 0), mem.sliceTo(&asset.libc, 0))) return false;
         if (eq(mem.sliceTo(&other.format, 0), format)) {
             if (eq(mem.sliceTo(&other.cpu, 0), cpu)) return false;
         } else if (native(asset) or native(other)) return false;
@@ -241,7 +276,15 @@ fn descriptor(data: []u8, r: *a.Release) bool {
     if (!branding(r, lines.next() orelse return false)) return false;
     while (lines.next()) |line| {
         if (r.proof != null) return false;
-        if (eq(line, "interactive on")) {
+        if (mem.startsWith(u8, line, "destination xdg ")) {
+            if (!destination(r, line["destination xdg ".len..])) return false;
+        } else if (mem.startsWith(u8, line, "launcher ") or mem.startsWith(u8, line, "manifest ")) {
+            const field = if (line[0] == 'l') &r.launcher else &r.manifest;
+            const name = line["launcher ".len..];
+            if (r.count != 0 or field[0] != 0 or !filename(name) or !copy(field, name)) return false;
+            if (line[0] == 'l' and !std.ascii.isAlphanumeric(name[0])) return false;
+            if (line[0] == 'm' and (name[0] != '.' or std.ascii.eqlIgnoreCase(name, ".install-receipt"))) return false;
+        } else if (eq(line, "interactive on")) {
             if (r.interactive or r.count != 0) return false;
             r.interactive = true;
         } else if (mem.startsWith(u8, line, "telemetry ")) {
@@ -260,6 +303,15 @@ fn descriptor(data: []u8, r: *a.Release) bool {
     }
     if (r.questions[a.REPORT][0] != 0 and r.endpoint[0] == 0) return false;
     if (r.interactive and r.questions[a.CONFIRM][0] == 0) return false;
+    const assets = r.assets[0..r.count];
+    for (assets) |*component| {
+        if (component.component[0] == 0) continue;
+        for (assets) |*base| {
+            if (base.component[0] == 0 and !native(base) and
+                mem.eql(u8, &component.os, &base.os) and mem.eql(u8, &component.arch, &base.arch) and
+                mem.eql(u8, &component.flavor, &base.flavor) and mem.eql(u8, &component.libc, &base.libc)) break;
+        } else return false;
+    }
     return r.count != 0;
 }
 
@@ -359,4 +411,25 @@ test "native assets require a matching publisher and unambiguous top-level membe
     try expect(!accepts(app ++ dmg ++ team ++ "../Setup.app\n"));
     try expect(!accepts(app ++ dmg ++ team ++ "Inner/Setup.pkg\n"));
     try expect(!accepts(app ++ dmg ++ team ++ "Setup.exe\n"));
+}
+
+test "installation policy is bounded and components require a compatible base" {
+    const app = "Example 1 39\n";
+    const policy = "destination xdg example EXAMPLE_HOME\nmanifest .owned\nlauncher example\n";
+    const glibc = "linux amd64 base default glibc>=2.17 txz 1 " ++ sample_sha ++ " https://e/a\n";
+    const musl = "linux amd64 base default musl tgz 1 " ++ sample_sha ++ " https://e/b\n";
+    const component = "component python " ++ glibc;
+    const expect = std.testing.expect;
+    try expect(accepts(app ++ policy ++ glibc ++ musl ++ component));
+    try expect(!accepts(app ++ row ++ policy));
+    try expect(!accepts(app ++ policy ++ policy ++ row));
+    try expect(!accepts(app ++ component));
+    try expect(!accepts(app ++ musl ++ component));
+    try expect(!accepts(app ++ glibc ++ component ++ component));
+    try expect(!accepts(app ++ glibc ++ row));
+    try expect(!accepts(app ++ "linux amd64 base default glibc>=2. txz 1 " ++ sample_sha ++ " https://e/a\n"));
+    try expect(!accepts(app ++ "macos arm64 base default musl zip 1 " ++ sample_sha ++ " https://e/a\n"));
+    try expect(!accepts(app ++ "linux amd64 base with-python zip 1 " ++ sample_sha ++ " https://e/a\n"));
+    inline for (.{ "destination xdg ..", "destination xdg app PATH", "destination xdg /etc", "launcher a/b", "launcher .", "manifest ../m", "manifest .install-receipt" }) |bad|
+        try expect(!accepts(app ++ bad ++ "\n" ++ row));
 }

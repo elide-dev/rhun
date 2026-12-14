@@ -18,7 +18,7 @@ with TemporaryDirectory() as temp:
     after = release.read_text().splitlines()
     assert len(before) == len(after)
     for old, new in zip(before, after):
-        if " zip " in old:
+        if " https://" in old:
             name = old.rsplit("/", 1)[-1]
             assert new == old.rsplit(" ", 1)[0] + f" {base}{prefix}/assets/{name}"
         else:

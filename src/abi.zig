@@ -22,6 +22,8 @@ pub const Asset = extern struct {
     entries: c_uint,
     expanded: u64,
     roots: [512]u8,
+    component: [32]u8,
+    libc: [24]u8,
 };
 pub const Question = c_uint;
 pub const METHOD = 0;
@@ -47,6 +49,10 @@ pub const Release = extern struct {
     skin: [12]u8,
     rgb: [3]c_uint,
     palette: bool,
+    directory: [64]u8,
+    home_env: [64]u8,
+    manifest: [64]u8,
+    launcher: [64]u8,
     assets: [64]Asset,
 };
 pub const Terminal = extern struct {
@@ -84,6 +90,14 @@ pub const Frame = extern struct {
     retry: bool,
     complete: bool,
     local: bool,
+
+    pub fn streaming(self: *const Frame) bool {
+        if (self.phase != EXTRACT or self.app.preview or self.total == 0) return false;
+        const asset: *const Asset = self.app.asset;
+        const mem = @import("std").mem;
+        const format = mem.sliceTo(&asset.format, 0);
+        return mem.eql(u8, format, "tgz") or mem.eql(u8, format, "txz");
+    }
 };
 pub const Phase = c_uint;
 pub const DOWNLOAD = 0;
@@ -100,6 +114,9 @@ pub const Integration = extern struct {
     profile: [1536]u8,
     launcher: [48]u8,
     home_len: usize,
+    path_explicit: bool,
+    command: [*c]const u8,
+    target: [2176]u8,
 };
 pub const Plan = extern struct {
     app: Presentation,
@@ -116,6 +133,10 @@ pub const Plan = extern struct {
     previous: [1024]u8,
     device: u64,
     inode: u64,
+    component_count: usize,
+    components: [64][*c]const Asset,
+    component_archives: [64][*c]const u8,
+    preserve: bool,
 };
 pub const Outcome = c_uint;
 pub const SETUP_ERROR = 0;

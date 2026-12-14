@@ -35,7 +35,7 @@ fn draw() void {
     frame.done = counter.load(.monotonic);
     if (native_surface) {
         if (previous != frame.done) {
-            tern.tern_progress(if (frame.retry) "Retrying download" else name(frame.phase), frame.done, frame.total);
+            tern.tern_progress(if (frame.retry) "Retrying download" else if (frame.streaming()) "Unpacking" else name(frame.phase), frame.done, frame.total);
         }
         return;
     }
@@ -156,4 +156,16 @@ pub export fn ui_preview(bytes: usize) void {
     ui_finish(true);
     if (native) _ = c.puts("Preview | Check native publisher and open graphical installer");
     _ = c.puts("Preview complete. No files installed.");
+}
+
+pub fn component(asset: *const a.Asset) void {
+    if (!active) {
+        _ = c.fprintf(c.stderr(), "Component %s\n", &asset.component);
+        frame.app.asset = asset;
+        return;
+    }
+    ui_lock();
+    defer ui_unlock();
+    ready = false;
+    frame.app.asset = asset;
 }

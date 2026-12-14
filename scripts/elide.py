@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tarfile
 import zipfile
 
 VERSION = "1.7.0-rc.1"
@@ -106,18 +107,40 @@ def verify(name):
 
 
 def inventory(path):
-    with zipfile.ZipFile(path) as z:
-        entries = z.infolist()
-        roots = sorted({entry.filename.partition("/")[0] for entry in entries})
-        if not roots or not all(re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*", s) for s in roots):
-            raise ValueError(f"unsupported top-level paths in {path}")
-        return f"contents {len(entries)} {sum(e.file_size for e in entries)} {','.join(roots)}"
+    if path.suffix == ".zip":
+        with zipfile.ZipFile(path) as z:
+            entries = [(e.filename, e.file_size) for e in z.infolist()]
+    else:
+        with tarfile.open(path) as tar:
+            entries = [(e.name.removeprefix("./"), len(e.linkname.encode()) if e.issym() else e.size)
+                       for e in tar if e.name != "."]
+    roots = sorted({name.partition("/")[0] for name, _ in entries})
+    if not roots or not all(re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*", s) for s in roots):
+        raise ValueError(f"unsupported top-level paths in {path}")
+    return f"contents {len(entries)} {sum(size for _, size in entries)} {','.join(roots)}"
+
+
+def distributions():
+    for target in ("macos-arm64", "linux-amd64", "linux-arm64", "windows-amd64",
+                   "linux-amd64-musl"):
+        os, arch, *variant = target.split("-")
+        libc = " musl" if variant else " glibc>=2.17" if target == "linux-amd64" else ""
+        for component in ("", "python"):
+            if component and variant:
+                continue
+            for fmt in (("zip",) if os == "windows" else ("zip", "tgz", "txz")):
+                prefix = f"component {component} " if component else ""
+                name = f"elide.{component + '.' if component else ''}{target}.{fmt}"
+                yield f"{prefix}{os} {arch} base default{libc} {fmt}", name
 
 
 def descriptor():
     CACHE.mkdir(parents=True, exist_ok=True)
     lines = [
         f"Elide {VERSION} 39 aurora #A58AFF #28BBFF #4EEBCD",
+        "destination xdg elide ELIDE_HOME",
+        "manifest .elide-manifest",
+        "launcher elide",
         "interactive on",
         "question method How would you like to install Elide?",
         "question path Add Elide to your user PATH?",
@@ -125,17 +148,13 @@ def descriptor():
         "question confirm Install Elide with these settings?",
     ]
     evidence, publisher = [], None
-    for target in ("macos-arm64", "linux-amd64", "linux-arm64", "windows-amd64",
-                   "linux-amd64-musl"):
-        os, arch, *variant = target.split("-")
-        name = f"elide.{target}.zip"
+    for row, name in distributions():
         path, digest, proof, build = verify(name)
         if publisher is not None and proof != publisher:
             raise ValueError("all distributions must share a publication statement")
         publisher = proof
         evidence.extend(build)
-        lines.append(f"{os} {arch} base {variant[0] if variant else 'default'} zip "
-                     f"{path.stat().st_size} {digest} {BASE}{name}")
+        lines.append(f"{row} {path.stat().st_size} {digest} {BASE}{name}")
         lines.append(inventory(path))
     lines.append(" ".join(["@github-v1", REPO, COMMIT, *publisher, *evidence]))
     return "\n".join(lines)

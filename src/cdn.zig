@@ -69,7 +69,7 @@ pub fn rewrite(base: Str, prefix: Str, data: []const u8, output: Str) void {
     var used: usize = 0;
     while (lines.next()) |line| {
         var len: c_int = undefined;
-        if (mem.startsWith(u8, line, "linux ") or mem.startsWith(u8, line, "macos ") or mem.startsWith(u8, line, "windows ")) {
+        if (mem.startsWith(u8, line, "component ") or mem.startsWith(u8, line, "linux ") or mem.startsWith(u8, line, "macos ") or mem.startsWith(u8, line, "windows ")) {
             if (index == release.count) die("unexpected distribution");
             const e = &release.assets[index];
             const name = filename(e);
@@ -78,7 +78,8 @@ pub fn rewrite(base: Str, prefix: Str, data: []const u8, output: Str) void {
                 if (mem.eql(u8, name, filename(prior)) and (e.size != prior.size or !c.eq(&e.sha, &prior.sha))) die("conflicting CDN asset filenames");
             }
             index += 1;
-            len = c.snprintf(result[used..].ptr, result.len - used, "%s %s %s %s %s %llu %s %s/assets/%s\n", &e.os, &e.arch, &e.cpu, &e.flavor, &e.format, e.size, &e.sha, &root, name.ptr);
+            const start = mem.find(u8, line, c.span(&e.url)) orelse die("missing distribution URL");
+            len = c.snprintf(result[used..].ptr, result.len - used, "%.*s%s/assets/%s\n", @as(c_int, @intCast(start)), line.ptr, &root, name.ptr);
         } else len = c.snprintf(result[used..].ptr, result.len - used, "%.*s\n", @as(c_int, @intCast(line.len)), line.ptr);
         if (len < 0 or len >= result.len - used) die("CDN descriptor too long");
         used += @intCast(len);

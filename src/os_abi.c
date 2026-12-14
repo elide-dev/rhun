@@ -70,6 +70,10 @@ int os_mkdirat(int fd, const char *name, unsigned mode) {
   return mkdirat(fd, name, mode);
 }
 
+int os_rmdir_at(int fd, const char *name) {
+  return unlinkat(fd, name, AT_REMOVEDIR);
+}
+
 int os_open_profile(int fd, const char *name, bool append, unsigned mode) {
   int flags = append ? O_RDWR | O_APPEND | O_CREAT : O_RDONLY;
   return openat(fd, name, O_NOFOLLOW | O_NONBLOCK | flags, mode);

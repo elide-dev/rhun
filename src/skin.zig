@@ -5,6 +5,8 @@ const c = @import("libc.zig");
 extern fn sin(f64) f64;
 extern fn fmod(f64, f64) f64;
 
+const tui = @import("options").tui;
+
 const palette = @import("palette.zig");
 
 pub export fn choose_skin(app: a.Presentation) a.Skin {
@@ -21,6 +23,7 @@ const Canvas = struct {
     data: [16384]u8 = undefined,
     used: usize = 0,
     col: usize = 0,
+    rows: c_int = 1,
     width: usize = 0,
     depth: c_int,
     last: ?u32 = null,
@@ -39,33 +42,34 @@ const Canvas = struct {
         self.col += cols;
     }
 
-    fn text(self: *Canvas, bytes: []const u8) void {
+    pub fn text(self: *Canvas, bytes: []const u8) void {
         self.add(bytes.len, bytes);
     }
 
-    fn glyph(self: *Canvas, symbol: []const u8, ascii: []const u8) void {
+    pub fn glyph(self: *Canvas, symbol: []const u8, ascii: []const u8) void {
         self.add(1, if (self.unicode) symbol else ascii);
     }
 
-    fn spaces(self: *Canvas, n: usize) void {
+    pub fn spaces(self: *Canvas, n: usize) void {
         if (n > self.data.len - self.used) return;
         @memset(self.data[self.used..][0..n], ' ');
         self.used += n;
         self.col += n;
     }
 
-    fn reset(self: *Canvas) void {
+    pub fn reset(self: *Canvas) void {
         self.add(0, "\x1b[0m");
         self.last = null;
     }
 
-    fn row(self: *Canvas) void {
+    pub fn row(self: *Canvas) void {
         self.reset();
         self.add(0, "\r\n\x1b[2K");
         self.col = 0;
+        self.rows += 1;
     }
 
-    fn ink(self: *Canvas, rgb: u32) void {
+    pub fn ink(self: *Canvas, rgb: u32) void {
         const r = rgb >> 16;
         const g = rgb >> 8 & 255;
         const b = rgb & 255;
@@ -77,6 +81,23 @@ const Canvas = struct {
             256 => self.format(0, "\x1b[38;5;{d}m", .{index}),
             else => self.format(0, "\x1b[38;2;{d};{d};{d}m", .{ r, g, b }),
         }
+    }
+
+    pub fn header(self: *Canvas, frame: *const a.Frame) void {
+        heading(self, frame);
+    }
+
+    pub fn progress(self: *Canvas, frame: *const a.Frame) void {
+        meter(self, frame);
+    }
+
+    pub fn details(self: *Canvas, frame: *const a.Frame) void {
+        stats(self, frame);
+    }
+
+    pub fn phase(self: *Canvas, frame: *const a.Frame) void {
+        const names = [_][]const u8{ "Download", "Read", "Verify", "Extract", "Install" };
+        self.text(names[frame.phase]);
     }
 
     fn flush(self: *const Canvas, out: ?*a.FILE) void {
@@ -115,6 +136,7 @@ fn aurora(canvas: *Canvas, x: usize, y: usize, width: usize, t: f64, u: f64, str
 
 // Ember stacks rising sparks. Tide uses eighth-cell height blocks.
 fn landscape(canvas: *Canvas, frame: *const a.Frame, y: usize, width: usize) void {
+    if (@hasDecl(tui, "animation")) return tui.animation(canvas, frame, y, width);
     const blocks = [_][]const u8{ " ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█" };
     const skin = frame.skin;
     const t = frame.elapsed;
@@ -157,11 +179,15 @@ fn heading(canvas: *Canvas, frame: *const a.Frame) void {
     const release: *const a.Release = app.release;
     const asset: *const a.Asset = app.asset;
     var title: [120]u8 = undefined;
-    var host: [96]u8 = undefined;
+    var host: [120]u8 = undefined;
+    const variant = if (asset.libc[0] == 0) c.span(&asset.flavor) else c.span(&asset.libc);
+    const component = c.span(&asset.component);
     const labels = [_][]const u8{
         std.fmt.bufPrint(&title, "{s}  {s}", .{ c.span(&release.name), c.span(&release.version) }) catch unreachable,
-        std.fmt.bufPrint(&host, "{s}-{s}  /  {s}", .{ c.span(&asset.os), c.span(&asset.arch), c.span(&asset.flavor) }) catch unreachable,
-        if (app.preview) "PREVIEW   /   simulated" else if (app.signed_stage) "OpenPGP verified" else "Unsigned development build",
+        std.fmt.bufPrint(&host, "{s}-{s}   {s}{s}{s}{s}", .{
+            c.span(&asset.os), c.span(&asset.arch), variant, if (component.len == 0) "" else " + ", component, if (app.preview) "   PREVIEW" else "",
+        }) catch unreachable,
+        if (!app.signed_stage) "Unsigned development build" else if (release.attested) "Attestation verified" else "OpenPGP verified",
     };
     var art = @min(canvas.width - 34, 38);
     for (labels) |label| art = @min(art, canvas.width -| (label.len + 6));
@@ -180,7 +206,7 @@ fn heading(canvas: *Canvas, frame: *const a.Frame) void {
         } else {
             canvas.row();
             canvas.spaces(4);
-            if (y == 2) canvas.ink(if (app.preview or !app.signed_stage) skin.color[0] else skin.color[2]);
+            if (y == 2) canvas.ink(if (!app.signed_stage) skin.color[0] else skin.color[2]);
         }
         if (label.len > canvas.width - 4) {
             canvas.text(label[0 .. canvas.width - 7]);
@@ -194,71 +220,27 @@ fn heading(canvas: *Canvas, frame: *const a.Frame) void {
     }
 }
 
-fn tracker(canvas: *Canvas, frame: *const a.Frame) void {
-    const all = [_][]const u8{ if (frame.local) "Read" else "Download", "Verify", "Extract", "Install" };
-    const count: usize = if (a.native_asset(frame.app.asset)) 2 else 4;
-    const labels = all[0..count];
-    const active = frame.phase -| 1;
-    var extra = canvas.width - 2 * count;
-    for (labels) |label| extra -= label.len;
-    for (labels, 0..) |label, i| {
-        if (i != 0) {
-            const gap = extra / (count - 1) + @intFromBool(i <= extra % (count - 1));
-            canvas.spaces(1);
-            if (i <= active) canvas.ink(frame.skin.color[2]) else canvas.add(0, "\x1b[2m");
-            for (2..gap) |_| canvas.glyph("─", "-");
-            canvas.reset();
-            canvas.spaces(1);
-        }
-        if (i < active or frame.complete) {
-            canvas.ink(frame.skin.color[2]);
-            canvas.glyph("✓", "+");
-        } else if (i == active) {
-            canvas.ink(frame.skin.color[1]);
-            canvas.add(0, "\x1b[1m");
-            canvas.glyph("●", ">");
-        } else {
-            canvas.add(0, "\x1b[2m");
-            canvas.glyph("○", "o");
-        }
-        canvas.spaces(1);
-        canvas.text(label);
-        canvas.reset();
-    }
-}
-
 fn meter(canvas: *Canvas, frame: *const a.Frame) void {
-    const fractions = [_][]const u8{ " ", "▏", "▎", "▍", "▌", "▋", "▊", "▉" };
-    const p = if (frame.total > 0) number(@min(frame.done, frame.total)) / number(frame.total) else 0;
-    const width = canvas.width -| (canvas.col + 6);
-    const glint = fmod(frame.elapsed * 0.55, 1.35) - 0.15;
-    const ember = c.eq(frame.skin.name, "ember");
-    const tide = c.eq(frame.skin.name, "tide");
-    var empty = false;
-    for (0..width) |i| {
-        const u = (number(i) + 0.5) / number(width);
-        const fill: i32 = @intFromFloat((p * number(width) - number(i)) * 8);
-        if (fill <= 0) {
-            if (!empty) {
-                canvas.reset();
-                canvas.add(0, "\x1b[2m");
-                empty = true;
-            }
-            canvas.glyph("─", "-");
-        } else {
-            var rgb = palette.gradient(frame.skin, u);
-            const d = @abs(u - glint);
-            if (!frame.complete and d < 0.10) rgb = palette.mix(rgb, 0xffffff, 0.55 * (1 - 10 * d));
-            canvas.ink(rgb);
-            if (fill < 8) {
-                canvas.glyph(fractions[@intCast(fill)], ">");
-            } else if (ember) {
-                canvas.glyph("▰", "#");
-            } else if (tide) {
-                canvas.glyph("━", "=");
-            } else canvas.glyph("█", "#");
-        }
+    if (frame.total == 0) {
+        const dots = [_][]const u8{ ".  ", ".. ", "..." };
+        canvas.text(dots[@as(usize, @intFromFloat(frame.elapsed * 4)) % dots.len]);
+        return;
     }
+    const p = number(@min(frame.done, frame.total)) / number(frame.total);
+    const width = canvas.width -| (canvas.col + 6);
+    const filled: usize = @intFromFloat(@round(p * number(width)));
+    const glint = fmod(frame.elapsed * 0.55, 1.35) - 0.15;
+    for (0..filled) |i| {
+        const u = (number(i) + 0.5) / number(width);
+        var rgb = palette.gradient(frame.skin, u);
+        const d = @abs(u - glint);
+        if (!frame.complete and d < 0.10) rgb = palette.mix(rgb, 0xffffff, 0.55 * (1 - 10 * d));
+        canvas.ink(rgb);
+        canvas.glyph("━", "=");
+    }
+    canvas.reset();
+    canvas.add(0, "\x1b[2m");
+    for (filled..width) |_| canvas.glyph("─", "-");
     canvas.reset();
     canvas.ink(frame.skin.color[2]);
     canvas.format(6, "  {d:>3}%", .{@as(u32, @intFromFloat(p * 100))});
@@ -268,10 +250,12 @@ fn meter(canvas: *Canvas, frame: *const a.Frame) void {
 fn stats(canvas: *Canvas, frame: *const a.Frame) void {
     var left: [96]u8 = undefined;
     var right: [80]u8 = undefined;
-    switch (frame.phase) {
+    switch (if (frame.streaming()) a.READ_ARCHIVE else frame.phase) {
         a.INSTALL => canvas.text(if (frame.complete) "Complete" else "Publishing files"),
         a.EXTRACT => {
-            _ = c.snprintf(&left, left.len, "%zu / %zu entries", frame.done, frame.total);
+            if (frame.total == 0) {
+                _ = c.snprintf(&left, left.len, "%zu entries", frame.done);
+            } else _ = c.snprintf(&left, left.len, "%zu / %zu entries", frame.done, frame.total);
             canvas.text(c.span(&left));
         },
         else => {
@@ -295,8 +279,7 @@ fn stats(canvas: *Canvas, frame: *const a.Frame) void {
             _ = c.snprintf(&right, right.len, "%.1f MB/s  ~%.0fs left", speed / 1e6, remaining);
         }
     } else {
-        const suffix: [*c]const u8 = if (frame.app.jobs == 1) "" else "s";
-        _ = c.snprintf(&right, right.len, "%d worker%s  /  %.1fs", frame.app.jobs, suffix, frame.elapsed);
+        _ = c.snprintf(&right, right.len, "%.1fs elapsed", frame.elapsed);
     }
     const value = c.span(&right);
     if (value.len + 2 + canvas.col <= canvas.width) {
@@ -315,24 +298,33 @@ pub export fn paint(frame: *const a.Frame, previous: c_int) c_int {
     canvas.add(0, "\r");
     if (previous > 1) canvas.format(0, "\x1b[{d}A", .{@as(u32, @intCast(previous - 1))});
     canvas.add(0, "\x1b[2K");
-    if (compact) {
-        const names = [_][]const u8{ "Download", "Read", "Verify", "Extract", "Install" };
-        canvas.ink(frame.skin.color[1]);
-        if (frame.app.preview) canvas.text("~");
-        canvas.text(names[frame.phase]);
-        canvas.spaces(1);
-        meter(&canvas, frame);
+    if (!compact and @hasDecl(tui, "layout")) {
+        tui.layout(&canvas, frame);
     } else {
-        heading(&canvas, frame);
-        canvas.row();
-        canvas.row();
-        tracker(&canvas, frame);
-        canvas.row();
+        if (!compact) {
+            heading(&canvas, frame);
+            canvas.row();
+            canvas.row();
+        }
+        canvas.ink(frame.skin.color[1]);
+        if (compact and frame.app.preview) canvas.text("~");
+        canvas.phase(frame);
+        canvas.reset();
+        canvas.spaces(if (compact) 1 else 10 - canvas.col);
         meter(&canvas, frame);
-        canvas.row();
-        stats(&canvas, frame);
+        if (!compact) {
+            canvas.row();
+            canvas.add(0, "\x1b[2m");
+            stats(&canvas, frame);
+        }
     }
     canvas.reset();
+    const rows = canvas.rows;
+    // A custom layout can shrink between phases. Clear just the stale rows.
+    if (previous > rows) {
+        while (canvas.rows < previous) canvas.row();
+        canvas.format(0, "\x1b[{d}A", .{@as(u32, @intCast(previous - rows))});
+    }
     canvas.flush(c.stderr());
-    return if (compact) 1 else 7;
+    return rows;
 }

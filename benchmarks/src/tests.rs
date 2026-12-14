@@ -11,6 +11,7 @@ fn checked(case: &str, fixture: &Path, work: &Path) -> Output {
 #[test]
 fn builds_identical_elide_installer_and_reads_help() {
     let work = tempdir().unwrap();
+    prepare(work.path()).unwrap();
     checked("build", work.path(), work.path());
     let output = fs::read(work.path().join("output.exe")).unwrap();
     let expected = fs::read(binary("elide-install.exe")).unwrap();

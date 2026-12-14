@@ -1,4 +1,4 @@
-"""Prepare an 8 MiB, 128-entry DEFLATE workload outside the timed region."""
+"""Prepare the Elide descriptor and an 8 MiB DEFLATE workload before timing."""
 import hashlib
 from pathlib import Path
 import sys
@@ -6,6 +6,12 @@ import zipfile
 
 
 root = Path(sys.argv[1])
+# CI may compare a builder from before the latest descriptor format change.
+# Use its paired installer and omit the builder-generated stage binding.
+with zipfile.ZipFile(sys.argv[2]) as installer:
+    _, descriptor = installer.read("elide.run").split(b"\n", 1)
+    (root / "elide.rhun").write_bytes(descriptor)
+
 archive = root / "payload.zip"
 with zipfile.ZipFile(archive, "x") as package:
     for index in range(128):

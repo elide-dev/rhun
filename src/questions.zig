@@ -47,6 +47,10 @@ fn heading(message: Str) void {
 // Only accept an entire canonical line. An overlong or truncated answer
 // must never commit an installation or opt into error reporting.
 fn choice(label: Str, max: usize) ?usize {
+    return choose(label, max, 0);
+}
+
+fn choose(label: Str, max: usize, default: usize) ?usize {
     const eq = std.ascii.eqlIgnoreCase;
     while (true) {
         _ = c.fprintf(c.stderr(), "  %s ", label);
@@ -62,7 +66,7 @@ fn choice(label: Str, max: usize) ?usize {
         }
         const answer = std.mem.trimEnd(u8, line[0..used], "\r");
         if (eq(answer, "q") or eq(answer, "quit")) return null;
-        if (answer.len == 0) return 0;
+        if (answer.len == 0) return default;
         if (max == 0) {
             if (eq(answer, "y") or eq(answer, "yes")) return 1;
             if (eq(answer, "n") or eq(answer, "no")) return 0;
@@ -94,7 +98,7 @@ fn printable(bytes: []const u8) bool {
 
 // Inspect executable paths only. Running discovered programs could execute
 // an untrusted wrapper even if the user declines installation.
-fn discover(tool: []const u8, show: bool) bool {
+fn discover(tool: []const u8, mode: enum { silent, guided, plain }) bool {
     const windows = c.isWindows();
     const extension: []const u8 = if (windows) ".exe" else "";
     var paths = std.mem.splitScalar(u8, terminal.env("PATH"), if (windows) ';' else ':');
@@ -104,14 +108,42 @@ fn discover(tool: []const u8, show: bool) bool {
         var buf: [1024]u8 = undefined;
         const file = std.fmt.bufPrintZ(&buf, "{s}/{s}{s}", .{ dir, tool, extension }) catch continue;
         if (!ui_executable(file.ptr)) continue;
-        if (!show) return true;
-        if (found == 0) heading("Already on PATH");
+        if (mode == .silent) return true;
+        if (found == 0) {
+            if (mode == .guided) heading("Already on PATH") else _ = c.fputs("Already on PATH\n", c.stderr());
+        }
         _ = c.fprintf(c.stderr(), "  %s\n", file.ptr);
         found += 1;
         if (found == 8) break;
     }
-    if (found != 0) _ = c.fputs("  Earlier PATH entries take precedence. Cleanup only moves selected installations.\n", c.stderr());
+    if (found != 0) _ = c.fputs("  Earlier PATH entries take precedence. Check which launcher your shell resolves.\n", c.stderr());
     return found != 0;
+}
+
+// Check known Elide layouts without running their executables or inferring
+// ownership of an unmanaged tree. These checks are never part of a dry run.
+pub fn warnExisting(plan: *const a.Plan) void {
+    const r: *const a.Release = plan.app.release;
+    if (!c.eq(&r.name, "Elide") or (r.launcher[0] == 0 and (!plan.interactive or r.questions[a.CLEANUP][0] == 0))) return;
+    _ = discover("elide", if (plan.interactive) .guided else .plain);
+    if (c.isWindows()) return;
+    for ([_]Str{ "/opt/homebrew/bin/elide", "/usr/local/bin/elide", "/usr/bin/elide", "/usr/sbin/elide", "/snap/bin/elide" }) |path| {
+        if (ui_executable(path)) {
+            _ = c.fprintf(c.stderr(), "A system launcher at %s may take precedence over this installation.\n", path);
+            break;
+        }
+    }
+    if (ui_executable("/opt/elide/elide") and !ui_executable("/opt/elide/bin/elide"))
+        _ = c.fputs("Classic Elide detected at /opt/elide. Check for version conflicts.\n", c.stderr());
+    const dir = terminal.env("HOME");
+    if (!absolute(dir, false) or !printable(dir)) return;
+    var buf: [1100]u8 = undefined;
+    const old = std.fmt.bufPrintZ(&buf, "{s}/.elide/bin", .{dir}) catch return;
+    var st: os.Stat = undefined;
+    if (os.os_lstat(old.ptr, &st) and st.directory and !std.mem.eql(u8, c.span(plan.prefix), old[0 .. old.len - "/bin".len]))
+        _ = c.fputs("Legacy Elide detected at ~/.elide. The new location leaves that tree in place.\n", c.stderr());
+    const classic = std.fmt.bufPrintZ(&buf, "{s}/elide/elide", .{dir}) catch return;
+    if (ui_executable(classic.ptr)) _ = c.fputs("Classic Elide detected at ~/elide. Check for version conflicts.\n", c.stderr());
 }
 
 fn cancel() bool {
@@ -120,24 +152,24 @@ fn cancel() bool {
 }
 
 // A manager can select a different artifact. Offer instructions separately,
-// never execute tools discovered through PATH or silently drop ZIP policy.
+// never execute tools discovered through PATH or silently drop archive policy.
 fn method(plan: *const a.Plan) bool {
     const r: *const a.Release = plan.app.release;
     if (r.questions[a.METHOD][0] == 0) return true;
     const asset: *const a.Asset = plan.app.asset;
     heading(&r.questions[a.METHOD]);
-    const source: Str = if (plan.archive != null) "local ZIP" else if (std.mem.startsWith(u8, c.span(&asset.url), "https://github.com/")) "GitHub ZIP" else "HTTPS ZIP";
-    _ = c.fprintf(c.stderr(), "  1  Install %s  [%s]\n", &r.name, source);
+    const source: Str = if (plan.archive != null) "local" else if (std.mem.startsWith(u8, c.span(&asset.url), "https://github.com/")) "GitHub" else "HTTPS";
+    _ = c.fprintf(c.stderr(), "  1  Install %s  [%s %s]\n", &r.name, source, archiveFormat(asset));
     var count: usize = 1;
     var mise: ?usize = null;
     var apt: ?usize = null;
-    if (c.eq(&r.name, "Elide") and plan.archive == null and !plan.require_attestation and plan.home != null) {
-        if (discover("mise", false)) {
+    if (c.eq(&r.name, "Elide") and plan.archive == null and !plan.require_attestation and plan.home != null and plan.component_count == 0) {
+        if (discover("mise", .silent)) {
             count += 1;
             mise = count;
             _ = c.fprintf(c.stderr(), "  %zu  Show mise instructions and exit\n", count);
         }
-        if (c.isLinux() and discover("apt-get", false)) {
+        if (c.isLinux() and discover("apt-get", .silent)) {
             count += 1;
             apt = count;
             _ = c.fprintf(c.stderr(), "  %zu  Show apt-get instructions and exit\n", count);
@@ -298,6 +330,30 @@ fn mib(bytes: u64) f64 {
     return @as(f64, @floatFromInt(bytes)) / 1048576.0;
 }
 
+fn archiveFormat(asset: *const a.Asset) Str {
+    return if (c.eq(&asset.format, "zip") or c.eq(&asset.format, "store")) "ZIP" else &asset.format;
+}
+
+fn reviewAsset(asset: *const a.Asset, local: Str) void {
+    var line: [512]u8 = undefined;
+    if (asset.libc[0] != 0) detail("libc", &asset.libc);
+    if (asset.entries != 0) {
+        _ = c.snprintf(&line, line.len, "%.1f MiB %s  /  %.1f MiB expanded  /  %u entries", mib(asset.size), archiveFormat(asset), mib(asset.expanded), asset.entries);
+    } else {
+        _ = c.snprintf(&line, line.len, "%.1f MiB %s", mib(asset.size), archiveFormat(asset));
+    }
+    detail("Size", &line);
+    if (asset.entries != 0) detail("Contents", &asset.roots);
+    if (local != null) {
+        detail("Local file", local);
+    } else {
+        detail("Download", &asset.url);
+        _ = c.snprintf(&line, line.len, "TLS 1.3  /  %s", a.transport_policy());
+        detail("Network", &line);
+    }
+    detail("SHA-256", &asset.sha);
+}
+
 fn review(plan: *const a.Plan) void {
     const r: *const a.Release = plan.app.release;
     const asset: *const a.Asset = plan.app.asset;
@@ -306,23 +362,15 @@ fn review(plan: *const a.Plan) void {
     heading("Review installation");
     _ = c.snprintf(&line, line.len, "%s %s  /  %s-%s %s  /  %s %s", &r.name, &r.version, &asset.os, &asset.arch, &asset.cpu, &asset.flavor, &asset.format);
     detail("Build", &line);
-    if (asset.entries != 0) {
-        _ = c.snprintf(&line, line.len, "%.1f MiB ZIP  /  %.1f MiB expanded  /  %u entries", mib(asset.size), mib(asset.expanded), asset.entries);
-    } else {
-        const format: Str = if (native) &asset.format else "ZIP";
-        _ = c.snprintf(&line, line.len, "%.1f MiB %s", mib(asset.size), format);
+    reviewAsset(asset, plan.archive);
+    for (plan.components[0..plan.component_count], 0..) |entry, i| {
+        const component: *const a.Asset = entry;
+        detail("Component", &component.component);
+        reviewAsset(component, plan.component_archives[i]);
     }
-    detail("Size", &line);
-    if (asset.entries != 0) detail("Contents", &asset.roots);
-    if (plan.archive != null) {
-        detail("Local file", plan.archive);
-    } else {
-        detail("Download", &asset.url);
-        _ = c.snprintf(&line, line.len, "TLS 1.3  /  %s", a.transport_policy());
-        detail("Network", &line);
-    }
-    detail("SHA-256", &asset.sha);
-    detail("Installer", if (plan.app.signed_stage) "OpenPGP signature verified" else "Unsigned development build");
+    if (plan.preserve) detail("Downloads", "Keep verified archives in the current directory.");
+    const trust_label: Str = if (!plan.app.signed_stage) "Unsigned development build" else if (r.attested) "OpenPGP signature and attestation verified" else "OpenPGP signature verified";
+    detail("Installer", trust_label);
     if (r.attested) {
         const trust: Str = if (plan.app.signed_stage) "" else " (untrusted keys)";
         _ = c.snprintf(&line, line.len, "%s @ %s%s", &r.source, &r.commit, trust);
@@ -335,6 +383,10 @@ fn review(plan: *const a.Plan) void {
         detail("Approval", "The graphical installer may request administrator approval.");
     } else {
         detail("Destination", plan.prefix);
+        if (r.manifest[0] != 0) {
+            _ = c.snprintf(&line, line.len, "Replace and prune files listed in %s. Keep unowned files.", &r.manifest);
+            detail("Upgrade", &line);
+        }
         detail("Integration", &plan.integration.summary);
     }
     if (r.endpoint[0] != 0) {
@@ -350,13 +402,17 @@ export fn questions(plan: *a.Plan) bool {
     const symbol: Str = if (term.emoji) skin.emoji else if (term.unicode) skin.symbol else ">";
     _ = c.fprintf(c.stderr(), "\n%s %s %s\x1b[0m  |  q to cancel\n", symbol, &r.name, &r.version);
     if (!a.native_asset(plan.app.asset)) {
-        if (r.questions[a.CLEANUP][0] != 0 and c.eq(&r.name, "Elide")) _ = discover("elide", true);
+        warnExisting(plan);
         if (!method(plan)) return false;
         var target: os.Stat = undefined;
-        if (os.os_lstat(plan.prefix, &target) or os.os_errno() != os.ENOENT) a.die("destination must be new");
-        if (r.questions[a.PATH_CHANGE][0] != 0 and !plan.integration.add_path) {
+        if (os.os_lstat(plan.prefix, &target)) {
+            if (r.manifest[0] == 0) a.die("destination must be new");
+            if (!target.directory) a.die("destination must be a directory");
+        } else if (os.os_errno() != os.ENOENT) a.die("cannot inspect destination");
+        if (r.questions[a.PATH_CHANGE][0] != 0 and !plan.integration.path_explicit) {
             heading(&r.questions[a.PATH_CHANGE]);
-            const selected = choice("[y/N]", 0) orelse return cancel();
+            const enabled_by_default = plan.integration.add_path;
+            const selected = choose(if (enabled_by_default) "[Y/n]" else "[y/N]", 0, @intFromBool(enabled_by_default)) orelse return cancel();
             plan.integration.add_path = selected == 1;
         }
         if (!a.integration_plan(&plan.integration, plan.prefix, &r.name)) c.exit(1);

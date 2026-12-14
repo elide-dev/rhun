@@ -27,9 +27,9 @@ def session(reply=HELLO, *, preview=True, help_page=False, **extra):
     try:
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 32, 100, 0, 0))
         before = termios.tcgetattr(slave)
-        # An occupied prefix exercises negotiation and teardown immediately
+        # An empty archive exercises negotiation and teardown immediately
         # without having to sit through every animated fallback preview.
-        args = ["--preview"] if preview else ["--prefix", ".", "--archive", "/dev/null"]
+        args = ["--preview"] if preview else ["--prefix", ".", "--no-path", "--archive", "/dev/null"]
         if help_page:
             args = ["--help"]
         p = subprocess.Popen(["sh", INSTALLER, *args], env=env,

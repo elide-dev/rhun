@@ -36,9 +36,9 @@ export fn help(app: a.Presentation) void {
     const r: *const a.Release = app.release;
     const assets = r.assets[0..r.count];
     var native = false;
-    var zip = false;
+    var portable = false;
     for (assets) |*asset| {
-        if (a.native_asset(asset)) native = true else zip = true;
+        if (a.native_asset(asset)) native = true else portable = true;
     }
     var p = Page{
         .skin = a.choose_skin(app),
@@ -59,7 +59,7 @@ export fn help(app: a.Presentation) void {
     }
 
     p.row("Usage", "installer [variant] [options]");
-    if (zip) p.row("ZIP default", "Install into a new directory under your home.");
+    if (portable) p.row("Archive installs", if (r.manifest[0] != 0) "Update managed files and preserve other files." else "Install into a new directory.");
     if (native) p.row("Native installers", "Require explicit approval. Review --plan first.");
     p.row("Inspect", "");
     p.row("-h, --help", "Show this guide.");
@@ -69,32 +69,54 @@ export fn help(app: a.Presentation) void {
     p.row("--plan, --dry-run", "Show the selection and changes offline.");
     p.row("--require-sandbox", "Require Landlock and seccomp for a Linux plan.");
     p.row("--plan --json", "Write a machine-readable plan to stdout.");
-    p.row("--verify-only", if (native) "Verify payload and any native publisher without launching." else "Fetch and check the ZIP without installing.");
-    if (zip) p.row("--list-files", "Verify the ZIP and list type, bytes and path.");
+    p.row("--verify-only", if (native) "Verify payload and any native publisher without launching." else "Fetch and check the archive without installing.");
+    if (portable) p.row("--list-files", "Verify the archive and list type, bytes and path.");
     p.row("--licenses", "Print embedded dependency licenses.");
     p.row("Release variants", "");
     variants: for (assets, 0..) |*asset, i| {
-        for (assets[0..i]) |*previous| if (c.eq(&asset.flavor, &previous.flavor)) continue :variants;
+        if (asset.component[0] != 0) continue;
+        for (assets[0..i]) |*previous| if (previous.component[0] == 0 and c.eq(&asset.flavor, &previous.flavor)) continue :variants;
         var flag: [40]u8 = undefined;
         _ = c.snprintf(&flag, flag.len, "--%s", &asset.flavor);
         p.row(&flag, if (c.eq(&asset.flavor, "default")) "Selected unless overridden." else "Select this distribution.");
     }
 
+    for (assets) |*asset| {
+        if (asset.libc[0] == 0) continue;
+        p.row("--libc=glibc|musl", "Override Linux libc detection.");
+        for (assets) |*other| if (c.eq(&other.libc, "musl")) {
+            p.row("--musl", "Select the static musl build.");
+            break;
+        };
+        break;
+    }
+    components: for (assets, 0..) |*asset, i| {
+        if (asset.component[0] == 0) continue;
+        for (assets[0..i]) |*previous| if (c.eq(&asset.component, &previous.component)) continue :components;
+        var flag: [48]u8 = undefined;
+        _ = c.snprintf(&flag, flag.len, "--with-%s[=FILE]", &asset.component);
+        p.row(&flag, "Install a component. Supply FILE with --archive.");
+    }
     p.row("Install", "");
+    p.row("-y, --yes, --noninteractive", "Run without questions (default).");
+    p.row("--install-digest SHA256", "Also require this SHA-256 for the base archive.");
     if (native) p.row("--allow-native", "Open the verified GUI. Admin approval may follow.");
     p.row("--archive FILE", "Use a local copy with the expected SHA-256.");
     p.row("--require-attestation", "Require signed stage and upstream proof.");
     if (r.interactive) p.row("--interactive", "Review choices and confirm in a human terminal.");
-    if (zip) {
-        if (native) p.row("ZIP installs", "");
-        p.row("--prefix DIR", "Use a new directory. Existing paths are refused.");
-        p.row("--add-path", "Append bin to your user PATH.");
+    if (portable) {
+        if (native) p.row("Archive installs", "");
+        p.row("--prefix, --install-dir DIR", "Override the destination.");
+        p.row("--installer-format FMT", "Select a published txz, tgz, zip or store archive.");
+        p.row("--preserve-installer", "Keep verified downloads in the current directory.");
+        p.row("--no-path", "Skip PATH and launcher changes.");
+        p.row("--add-path", if (r.launcher[0] != 0) "Link into ~/.local/bin on Unix (default)." else "Append bin to your user PATH.");
         p.row("--shell SHELL", "With --add-path on Unix: bash, zsh, fish or sh.");
         p.row("--register", "Register App Paths for this Windows user.");
     }
     p.row("Network  /  TLS 1.3", "");
     p.row("--jobs N", "Use 1 to 16 workers for transfers and extraction.");
-    if (zip) p.row("--mbps N", "Choose ZIP encoding for this link speed in Mb/s.");
+    if (portable) p.row("--mbps N", "Choose ZIP encoding for this link speed in Mb/s.");
     p.row("--proxy URL", "Override environment routing with HTTP or HTTPS.");
     p.row("--no-proxy", "Ignore HTTPS_PROXY, ALL_PROXY and NO_PROXY.");
     if (r.endpoint[0] != 0) {
@@ -107,17 +129,21 @@ export fn help(app: a.Presentation) void {
     p.row("Display", "");
     p.row("--preview", "Simulate progress offline without installing.");
     p.row("--skin NAME", "Choose aurora, ember or tide.");
-    p.row("--plain", "Disable color, animation and native surfaces.");
+    p.row("--no-banner", "Omit the startup banner.");
+    p.row("--debug, --trace", "Show selection and per-archive diagnostics.");
+    p.row("--plain, --no-color", "Disable color, animation and native surfaces.");
     p.row("Examples", "");
     p.row("installer --plan", "Review the proposed action and trust checks.");
     if (native) p.row("installer --verify-only", "Check the selected file before opening it.");
-    if (zip) p.row("installer --list-files", "Read the ZIP inventory before installing.");
+    if (portable) p.row("installer --list-files", "Read the archive inventory before installing.");
     if (p.native) a.tern_end_help();
 }
 
 export fn distributions(r: *const a.Release) void {
     _ = c.printf("%s %s | %u distributions\n", &r.name, &r.version, r.count);
     for (r.assets[0..r.count]) |*asset| {
+        if (asset.component[0] != 0) _ = c.printf("--with-%s  ", &asset.component);
+        if (asset.libc[0] != 0) _ = c.printf("%s  ", &asset.libc);
         _ = c.printf("%s-%s %-4s  --%-12s %-5s %10llu bytes  %s\n", &asset.os, &asset.arch, &asset.cpu, &asset.flavor, &asset.format, asset.size, &asset.url);
     }
 }
@@ -167,6 +193,9 @@ fn writePlan(plan: *const a.Plan, route: Str, native: bool) !void {
         .cpu = c.span(&asset.cpu),
         .variant = c.span(&asset.flavor),
         .format = c.span(&asset.format),
+        .libc = if (asset.libc[0] == 0) null else c.span(&asset.libc),
+        .manifest = if (native or r.manifest[0] == 0) null else c.span(&r.manifest),
+        .preserve_installer = plan.preserve,
         .jobs = app.jobs,
         .bytes = asset.size,
         .sha256 = c.span(&asset.sha),
@@ -184,6 +213,22 @@ fn writePlan(plan: *const a.Plan, route: Str, native: bool) !void {
         .register = integration.reg,
         .integration = if (native) null else c.span(&integration.summary),
     });
+    try json.objectField("components");
+    try json.beginArray();
+    for (plan.components[0..plan.component_count], 0..) |ptr, i| {
+        const component: *const a.Asset = ptr;
+        const archive = plan.component_archives[i];
+        if (!std.unicode.utf8ValidateSlice(c.span(archive))) a.die("JSON plans require UTF-8 paths");
+        try json.write(.{
+            .name = c.span(&component.component),
+            .format = c.span(&component.format),
+            .bytes = component.size,
+            .sha256 = c.span(&component.sha),
+            .url = c.span(&component.url),
+            .archive = optional(archive),
+        });
+    }
+    try json.endArray();
     if (native) {
         try json.objectField("native");
         try json.write(.{
@@ -236,9 +281,16 @@ export fn describe(plan: *const a.Plan, json: bool) void {
     _ = c.printf("%s %s | %s-%s %s | %s %s | %d workers\n", &r.name, &r.version, &asset.os, &asset.arch, &asset.cpu, &asset.flavor, &asset.format, app.jobs);
     _ = c.printf("%s\n%llu bytes | SHA-256 %s\n", &asset.url, asset.size, &asset.sha);
     if (plan.archive != null) {
-        const format: Str = if (native) &asset.format else "ZIP";
+        const format: Str = if (c.eq(&asset.format, "zip")) "ZIP" else &asset.format;
         _ = c.printf("Local %s: %s\n", format, plan.archive);
     } else _ = c.printf("TLS 1.3 | %s\n", route);
+    if (asset.libc[0] != 0) _ = c.printf("Linux libc: %s\n", &asset.libc);
+    for (plan.components[0..plan.component_count], 0..) |ptr, i| {
+        const part: *const a.Asset = ptr;
+        _ = c.printf("Component %s: %s (%llu bytes)\n%s\nSHA-256 %s\n", &part.component, &part.format, part.size, plan.component_archives[i] orelse part.url[0..].ptr, &part.sha);
+    }
+    if (plan.preserve) _ = c.puts("Keep verified downloads in the current directory.");
+    if (!native and r.manifest[0] != 0) _ = c.printf("Replace files listed in %s and preserve other files.\n", &r.manifest);
     if (plan.sandbox != null) _ = c.printf("Plan sandbox: %s\n", plan.sandbox);
     _ = c.puts(if (app.signed_stage) "Installer: OpenPGP signature verified" else "Installer: unsigned development build");
     if (r.attested) {
@@ -252,7 +304,7 @@ export fn describe(plan: *const a.Plan, json: bool) void {
         _ = c.puts("Requires --allow-native. The graphical installer chooses the destination and may request administrator approval.");
     } else if (asset.entries != 0) {
         _ = c.printf("Contents: %u entries, %llu bytes expanded\nTop level: %s\n", asset.entries, asset.expanded, &asset.roots);
-    } else _ = c.puts("Contents: use --list-files to inspect the verified ZIP");
+    } else _ = c.puts("Contents: use --list-files to inspect verified archives");
     if (r.endpoint[0] != 0) {
         const mode: Str = if (r.opt_out) "opt-out" else "opt-in";
         const success: Str = if (plan.report_success) "send" else "off";

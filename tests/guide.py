@@ -119,6 +119,20 @@ class Guide(unittest.TestCase):
         self.assertEqual(len(backups), 1)
         self.assertEqual(backups[0].read_text(), "abc")
 
+    def test_guided_launcher_defaults_and_opt_out(self):
+        self.build(QUESTIONS + "launcher tool\nmanifest .elide-manifest\n")
+        self.dest.mkdir()
+        out = self.guided(b"\n\nn\n")
+        self.assertIn(b"[Y/n]", out)
+        self.assertIn(b".local/bin/tool", out)
+        self.assertIn(b".elide-manifest", out)
+        self.assertFalse((self.root / ".local").exists())
+        out = self.guided(b"\ny\n", extra=["--no-path"])
+        self.assertNotIn(b"Update user PATH?", out)
+        self.assertIn(b"No PATH or registry changes", out)
+        self.assertTrue((self.dest / "bin/tool").exists())
+        self.assertFalse((self.root / ".profile").exists())
+
     def test_cleanup_requires_private_receipt(self):
         self.build()
         old = self.root / ".Elide-1-default"

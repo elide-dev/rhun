@@ -127,9 +127,42 @@ class Output(unittest.TestCase):
         self.assertRegex(basic, rb"\x1b\[[39][0-7]m")
         self.assertNotIn(b"38;", basic)
 
+    def test_custom_renderer(self):
+        from transport import fixture_builder
+
+        with TemporaryDirectory(dir=BUILDER.parent) as tmp:
+            root = Path(tmp)
+            (root / "ca.pem").symlink_to(BUILDER.parent / "ca.pem")
+            example = BUILDER.parent.parent / "examples/pulse.zig"
+            builder = fixture_builder(root, f"TUI={example}")
+            custom = root / "custom.exe"
+            run(builder, self.root / "release", custom)
+            def render(**kwargs):
+                with TemporaryDirectory() as work:
+                    args = ["--prefix", Path(work) / "test", "--archive", self.archive]
+                    return terminal(custom, args, {}, **kwargs)
+            output = render()
+            self.assertIn(b"Step  Read", output)
+            self.assertIn("◆".encode(), output)
+            self.assertNotIn(b"Step  Read", render(size=(10, 30)))
+            self.plain(render(redirect=1))
+
+    def test_single_meter(self):
+        for width in (54, 80, 120):
+            data = self.install({"RHUN_GLYPHS": "ascii"}, size=(15, width))
+            frames = data.split(b"\x1b[5A")
+            self.assertGreater(len(frames), 2)
+            for frame in frames[1:-1]:
+                rows = re.sub(rb"\x1b\[[0-9;]*[mK]", b"", frame).replace(b"\r", b"").splitlines()
+                self.assertEqual(len(rows), 6)
+                self.assertLess(max(map(len, rows)), width)
+                self.assertRegex(rows[4], rb"^(Read|Verify|Extract|Install) +[=-]+ +[0-9]+%$")
+                self.assertIn(b"Unsigned development build", rows[2])
+                self.assertNotIn(b"OpenPGP verified", frame)
+
     def test_compact_and_preview(self):
         compact = self.install({"RHUN_GLYPHS": "ascii"}, size=(12, 30))
-        self.assertNotIn(b"\x1b[6A", compact)
+        self.assertNotIn(b"\x1b[5A", compact)
         self.assertIn(b"100%", compact)
         for frame in compact.split(b"\x1b[2K")[1:]:
             self.assertLess(len(re.sub(rb"\x1b\[[0-9;]*m", b"", frame.split(b"\r")[0])), 30)

@@ -20,6 +20,7 @@ bool os_fstat(int, struct os_stat *);
 bool os_lstatat(int, const char *, struct os_stat *);
 int os_open_dir(int, const char *);
 int os_mkdirat(int, const char *, unsigned);
+int os_rmdir_at(int, const char *);
 int os_open_profile(int, const char *, bool, unsigned);
 int os_lock(int, bool);
 int os_create_exclusive(const char *, unsigned);

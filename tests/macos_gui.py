@@ -45,6 +45,7 @@ static int reply(NSArray *args) {
     @"sha256":@"8fc11be16641816bc605ea67718af123d224b044fa54992d5dcde385729df267",
     @"url":@"https://example.invalid/releases/1.0/Widget-macos.zip",
     @"destination":@"/Users/jane/.Widget-1.0-default",
+    @"manifest":[variant isEqual:@"private"] ? @".widget-manifest" : NSNull.null,
     @"add_path":@(path), @"integration":@"Append /Users/jane/.Widget-1.0-default/bin to PATH in /Users/jane/.zshrc",
     @"inventory":@{@"entries":@213, @"expanded_bytes":@162011234, @"roots":@[@"bin", @"lib"]},
     @"telemetry":@{@"endpoint":@"https://reports.invalid", @"success":@(share)},
@@ -128,6 +129,7 @@ int main(int argc, char **argv) {
     waitForChild(ui);
     assert(ui.proceed.enabled && ui.variant.numberOfItems == 6);
     assert([ui.variant.titleOfSelectedItem isEqual:@"default"]);
+    assert([ui.details.string containsString:@"Install in a new folder"]);
     assert([ui.details.string containsString:@"8fc11be1"] && [ui.details.string containsString:@"bin, lib"]);
     assert([ui.planJSON containsString:@"8fc11be1"]);
     capture(ui);
@@ -147,6 +149,8 @@ int main(int argc, char **argv) {
     selectVariant(ui, @"unsigned");
     assert(!ui.proceed.enabled && !ui.planJSON);
     selectVariant(ui, @"private");
+    assert([ui.details.string containsString:@"Install or update in"]);
+    assert([ui.details.string containsString:@".widget-manifest"]);
     [ui.share performClick:nil];
     waitForChild(ui);
     assert(ui.share.hidden && [ui.reviewed containsObject:@"--no-telemetry"]);
@@ -173,6 +177,15 @@ int main(int argc, char **argv) {
     [ui.proceed performClick:nil];
     waitForChild(ui);
     assert(ui.finished && [ui.status.stringValue containsString:@"Installer closed"]);
+
+    strcpy(release.launcher, "widget");
+    ui = [[Installer alloc] initWithRelease:&release];
+    [ui refresh:nil];
+    waitForChild(ui);
+    assert([ui.reviewed containsObject:@"--add-path"]);
+    [ui.path performClick:nil];
+    waitForChild(ui);
+    assert([ui.reviewed containsObject:@"--no-path"]);
 
     release.count = 1;
     ui = [[Installer alloc] initWithRelease:&release];

@@ -4,22 +4,95 @@ const std = @import("std");
 const mem = std.mem;
 const a = @import("abi.zig");
 
+pub fn version(value: []const u8) ?u32 {
+    const dot = mem.findScalar(u8, value, '.') orelse return null;
+    for (value, 0..) |ch, i| if (i != dot and !std.ascii.isDigit(ch)) return null;
+    const major = std.fmt.parseUnsigned(u16, value[0..dot], 10) catch return null;
+    const minor = std.fmt.parseUnsigned(u16, value[dot + 1 ..], 10) catch return null;
+    return if (major == 0) null else (@as(u32, major) << 16) | minor;
+}
+
+// Read the version in the host libc banner. The installer itself is statically
+// linked, and probing with ldd/getconf would execute ambient PATH programs.
+fn banner(bytes: []const u8) ?u32 {
+    const marker = "release version ";
+    const pos = mem.find(u8, bytes, marker) orelse return null;
+    const tail = bytes[pos + marker.len ..];
+    const end = mem.findNone(u8, tail, "0123456789.") orelse tail.len;
+    return version(mem.trimEnd(u8, tail[0..end], "."));
+}
+
+pub fn hostGlibc() u32 {
+    const c = @import("libc.zig");
+    if (!c.isLinux()) return 0;
+    const paths = [_][*:0]const u8{
+        if (c.isAmd64()) "/lib/x86_64-linux-gnu/libc.so.6" else "/lib/aarch64-linux-gnu/libc.so.6",
+        "/lib64/libc.so.6",
+        "/lib/libc.so.6",
+        "/usr/lib64/libc.so.6",
+        "/usr/lib/libc.so.6",
+    };
+    for (paths) |path| {
+        const file = c.fopen(path, "rb") orelse continue;
+        defer _ = c.fclose(file);
+        var buf: [32768 + 64]u8 = undefined;
+        var overlap: usize = 0;
+        for (0..512) |_| {
+            const n = c.fread(buf[overlap..].ptr, 1, 32768, file);
+            if (n == 0) break;
+            const bytes = buf[0 .. overlap + n];
+            if (banner(bytes)) |v| return v;
+            if (n < 32768) break;
+            overlap = 64;
+            @memcpy(buf[0..64], bytes[bytes.len - 64 ..]);
+        }
+    }
+    return 0;
+}
+
+pub const Request = struct {
+    component: []const u8 = "",
+    format: []const u8 = "",
+    digest: []const u8 = "",
+    libc: []const u8 = "",
+    glibc: u32 = 0,
+};
+
 pub const Candidates = struct {
     compressed: ?*a.Asset = null,
     stored: ?*a.Asset = null,
     tuned: bool = false,
+    preferred: bool = false,
 
-    pub fn match(assets: []a.Asset, os: []const u8, arch: []const u8, variant: []const u8, avx2: bool) Candidates {
+    pub fn match(assets: []a.Asset, os: []const u8, arch: []const u8, variant: []const u8, avx2: bool, request: Request) Candidates {
         var result = Candidates{};
         for (assets) |*asset| {
             if (!mem.eql(u8, os, mem.sliceTo(&asset.os, 0)) or !mem.eql(u8, arch, mem.sliceTo(&asset.arch, 0)) or
-                !mem.eql(u8, variant, mem.sliceTo(&asset.flavor, 0))) continue;
-            const cpu = mem.sliceTo(&asset.cpu, 0);
-            const optimized = mem.eql(u8, cpu, "avx2");
+                !mem.eql(u8, variant, mem.sliceTo(&asset.flavor, 0)) or
+                !mem.eql(u8, request.component, mem.sliceTo(&asset.component, 0))) continue;
+            const requirement = mem.sliceTo(&asset.libc, 0);
+            const glibc = mem.startsWith(u8, requirement, "glibc>=");
+            if (request.libc.len != 0) {
+                if (!mem.eql(u8, request.libc, if (glibc) "glibc" else requirement)) continue;
+            } else if (glibc and request.glibc < (version(requirement[7..]) orelse continue)) continue;
+            const optimized = mem.eql(u8, mem.sliceTo(&asset.cpu, 0), "avx2");
             if (optimized and !avx2) continue;
-            if (!optimized and (result.tuned or !mem.eql(u8, cpu, "base"))) continue;
-            if (!result.tuned and optimized) result = .{ .tuned = true };
-            if (mem.eql(u8, mem.sliceTo(&asset.format, 0), "store")) result.stored = asset else result.compressed = asset;
+            // Choose the compatible ABI first, even for a local file. Never
+            // silently switch ABI to satisfy a format or a digest constraint.
+            if (!glibc and result.preferred) continue;
+            if (glibc and !result.preferred) result = .{ .preferred = true };
+            const format = mem.sliceTo(&asset.format, 0);
+            if (request.format.len != 0 and !mem.eql(u8, request.format, format)) continue;
+            if (request.digest.len != 0 and !mem.eql(u8, request.digest, mem.sliceTo(&asset.sha, 0))) continue;
+            if (!optimized and result.tuned) continue;
+            if (optimized and !result.tuned) result = .{ .tuned = true, .preferred = glibc };
+            if (mem.eql(u8, format, "store")) {
+                result.stored = asset;
+            } else if (result.compressed == null or asset.size < result.compressed.?.size or
+                (asset.size == result.compressed.?.size and mem.order(u8, format, mem.sliceTo(&result.compressed.?.format, 0)) == .lt))
+            {
+                result.compressed = asset;
+            }
         }
         return result;
     }
@@ -48,13 +121,37 @@ test "CPU selection precedes transfer estimate and ignores order" {
             @memcpy(asset.format[0..5], "store");
         }
     }
-    const fast = Candidates.match(&assets, "linux", "amd64", "mini", true);
-    const base = Candidates.match(&assets, "linux", "amd64", "mini", false);
+    const fast = Candidates.match(&assets, "linux", "amd64", "mini", true, .{});
+    const base = Candidates.match(&assets, "linux", "amd64", "mini", false, .{});
     try std.testing.expect(fast.pick(10, 4).? == &assets[0]);
     try std.testing.expect(fast.pick(10000, 4).? == &assets[1]);
     try std.testing.expect(base.pick(10, 4).? == &assets[2]);
     try std.testing.expect(base.pick(10000, 4).? == &assets[3]);
-    try std.testing.expect(Candidates.match(&assets, "linux", "arm64", "mini", true).pick(10, 1) == null);
-    try std.testing.expect(Candidates.match(&assets, "macos", "amd64", "mini", true).pick(10, 1) == null);
-    try std.testing.expect(Candidates.match(&assets, "linux", "amd64", "default", true).pick(10, 1) == null);
+    try std.testing.expect(Candidates.match(&assets, "linux", "arm64", "mini", true, .{}).pick(10, 1) == null);
+    try std.testing.expect(Candidates.match(&assets, "macos", "amd64", "mini", true, .{}).pick(10, 1) == null);
+    try std.testing.expect(Candidates.match(&assets, "linux", "amd64", "default", true, .{}).pick(10, 1) == null);
+}
+
+test "glibc version comparison and musl fallback are independent of row order" {
+    const expect = std.testing.expect;
+    try expect(banner("GNU C Library (Debian GLIBC 2.36-9) stable release version 2.36.\n").? == version("2.36").?);
+    try expect(version("2.9").? < version("2.17").?);
+    for ([_][]const u8{ "0.0", ".2", "2.", "2.1.7", "+2.4", "2.1_7", "2.65536" }) |bad| try expect(version(bad) == null);
+    var assets = mem.zeroes([3]a.Asset);
+    for (&assets, 0..) |*asset, i| {
+        @memcpy(asset.os[0..5], "linux");
+        @memcpy(asset.arch[0..5], "amd64");
+        @memcpy(asset.flavor[0..7], "default");
+        @memcpy(asset.cpu[0..4], "base");
+        @memcpy(asset.format[0..3], if (i == 2) "txz" else "zip");
+        if (i == 1) @memcpy(asset.libc[0..4], "musl") else @memcpy(asset.libc[0..11], "glibc>=2.17");
+        asset.size = if (i == 0) 30 else 20;
+    }
+    for (0..2) |_| {
+        for ([_]Request{ .{}, .{ .glibc = version("2.16").? }, .{ .glibc = version("2.17").? }, .{ .libc = "glibc", .format = "zip" }, .{ .libc = "musl", .glibc = version("3.0").? } }, [_]usize{ 1, 1, 2, 0, 1 }) |request, index| {
+            const choice = Candidates.match(&assets, "linux", "amd64", "default", false, request).pick(100, 1);
+            try expect(choice == &assets[if (assets[0].size == 30) index else 2 - index]);
+        }
+        mem.reverse(a.Asset, &assets);
+    }
 }

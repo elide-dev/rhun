@@ -18,7 +18,7 @@ import elide
 EXAMPLE = Path("examples/elide.rhun").read_text()
 RELEASE, LINE = EXAMPLE.rstrip().rsplit("\n", 1)
 PROOF = LINE.split(" ")
-ASSETS = [line.split(" ") for line in RELEASE.splitlines() if " zip " in line]
+ASSETS = [line.split(" ") for line in RELEASE.splitlines() if " https://" in line]
 
 
 def changed(field):

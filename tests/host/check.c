@@ -51,7 +51,7 @@ static void render(void) {
       f.term.width = 24;
       assert(paint(&f, 0) == 1);
       f.term.width = 120;
-      assert(paint(&f, 1) == 7);
+      assert(paint(&f, 1) == 6);
     }
   }
 }

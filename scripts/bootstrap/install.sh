@@ -49,11 +49,11 @@
   work=$(mktemp -d "${base%/}/installer-XXXXXXXXXX")
   installer=$work/installer.exe
   curl -q --fail --silent --show-error --location --max-redirs 5 \
-    --proto '=https' --proto-redir '=https' --tlsv1.3 \
+    --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 3 \
     --connect-timeout 30 --max-time 300 --max-filesize 67108864 \
     --output "$installer" '@RHUN_URL@' || {
       code=$?
-      echo 'Download failed. Use curl with TLS 1.3 support.' >&2
+      echo 'Download failed. Use curl with TLS 1.2 or newer.' >&2
       exit "$code"
     }
 

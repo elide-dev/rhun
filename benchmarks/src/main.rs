@@ -40,9 +40,10 @@ fn prepare(fixture: &Path) -> io::Result<()> {
     let status = Command::new("python3")
         .arg(repo().join("benchmarks/fixture.py"))
         .arg(fixture)
+        .arg(binary("elide-install.exe"))
         .status()?;
     if !status.success() {
-        return Err(Error::other("cannot build ZIP fixture"));
+        return Err(Error::other("cannot prepare benchmark inputs"));
     }
     let status = shell(&binary("rhun.exe"), fixture)
         .args(["release.rhun", "install.exe"])
@@ -61,9 +62,7 @@ fn command(case: &str, fixture: &Path, work: &Path) -> io::Result<Command> {
         _ => shell(&fixture.join("install.exe"), work),
     };
     match case {
-        "build" => cmd
-            .arg(repo().join("examples/elide.rhun"))
-            .arg("output.exe"),
+        "build" => cmd.arg(fixture.join("elide.rhun")).arg("output.exe"),
         "help" => cmd.arg("--help"),
         "plan" => cmd.args(["--plan", "--json", "--prefix", "product"]),
         "verify" | "install-1" | "install-4" => {
@@ -160,7 +159,7 @@ fn main() -> io::Result<()> {
             prepare(work.path())?;
             fs::copy(env::current_exe()?, work.path().join("rhun-bench"))?;
             fs::create_dir_all(&prepared)?;
-            for name in ["payload.zip", "install.exe", "rhun-bench"] {
+            for name in ["elide.rhun", "payload.zip", "install.exe", "rhun-bench"] {
                 fs::rename(work.path().join(name), prepared.join(name))?;
             }
             Ok(())

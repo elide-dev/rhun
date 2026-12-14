@@ -291,6 +291,7 @@ class Reporting(unittest.TestCase):
                     dict(TERM="dumb")):
             self.assertNotIn(PROMPT, self.stage(ok=False, answers=b"n\n", **env))
         self.assertNotIn(PROMPT, self.stage("--plain", ok=False, answers=b"n\n"))
+        self.assertNotIn(PROMPT, self.stage("--noninteractive", ok=False, answers=b"n\n"))
         self.build("opt-out")
         self.assertNotIn(PROMPT, self.stage(ok=False, answers=b"n\n", CI="1"))
         self.assertFalse(self.collector.posts)

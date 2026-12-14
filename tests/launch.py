@@ -31,7 +31,8 @@ def check():
         (public / prefix).parent.mkdir(parents=True)
         certificates(root)
         tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        tls.minimum_version = tls.maximum_version = ssl.TLSVersion.TLSv1_3
+        # Exercise the bootstrap's minimum TLS version with stock macOS curl.
+        tls.minimum_version = tls.maximum_version = ssl.TLSVersion.TLSv1_2
         tls.load_cert_chain(root / "server.pem", root / "key.pem")
         # Keep the CA, its private key and the software ZIP outside the server.
         handler = partial(SimpleHTTPRequestHandler, directory=str(public))
@@ -45,7 +46,7 @@ def check():
             def launch(*args):
                 return subprocess.check_output([
                     "bash", "-o", "pipefail", "-c",
-                    """curl -qfsSL --proto '=https' --tlsv1.3 "$1" |
+                    """curl -qfsSL --proto '=https' --tlsv1.2 --retry 3 "$1" |
                        sh -s -- --require-attestation "${@:2}" """,
                     "launcher", f"{base}/{prefix}/install.sh", *args,
                 ], env=env, timeout=180)
@@ -56,7 +57,7 @@ def check():
                 plan = json.loads(launch("--plan", "--json"))
                 assert plan["trusted_attestation"] and not list(home.iterdir())
                 dest = home / "elide"
-                launch("--prefix", dest, "--archive", archive)
+                launch("--prefix", dest, "--archive", archive, "--no-path")
             finally:
                 server.shutdown()
                 thread.join()
@@ -64,9 +65,10 @@ def check():
         with zipfile.ZipFile(archive) as z:
             expected = {name.rstrip("/") for name in z.namelist()}
         expected |= {str(p) for name in expected for p in Path(name).parents if str(p) != "."}
+        expected.add(".elide-manifest")
         actual = {str(p.relative_to(dest)) for p in dest.rglob("*")}
         assert expected == actual, (expected - actual, actual - expected)
-        print(f"Verified a piped TLS 1.3 install with {len(actual)} paths and no extra state")
+        print(f"Verified a piped TLS 1.2 bootstrap with {len(actual)} paths and no extra state")
 
 
 if __name__ == "__main__":

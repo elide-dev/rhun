@@ -6,6 +6,8 @@ COSMO := $(shell cd "$(PROJECT)" && mise where github:jart/cosmopolitan)
 export PATH := $(COSMO)/bin:$(PATH)
 CURL = build/curl-8.24.0
 TLS = build/tls
+XZ = $(PROJECT)build/xz
+XZFLAGS = -isystem $(XZ)/linux/lib/xz
 # Both stage variants and the builder must stay warning-clean on both CPUs.
 WARN = -Wall -Wextra -Werror -Wformat=2 -Wshadow -Wstrict-prototypes -Wmissing-prototypes -Wvla -Wundef -Wcast-qual
 # Cosmopolitan's PTHREAD_MUTEX_INITIALIZER omits the trailing fields.
@@ -13,6 +15,9 @@ FLAGS = $(WARN) -Wno-missing-field-initializers -Os -D_COSMO_SOURCE -I$(CURL)/in
 LIBS = $(CURL)/lib/.libs/libcurl.a $(TLS)/library/libmbedtls.a $(TLS)/library/libmbedx509.a $(TLS)/library/libmbedcrypto.a
 
 all: build/elide-install.exe
+
+$(XZ)/.ready: $(PROJECT)scripts/xz.sh $(PROJECT)scripts/sources.sh
+	cd "$(PROJECT)" && sh scripts/xz.sh
 
 build/deps: scripts/deps.sh scripts/configure.sh scripts/sources.sh $(TOOLCHAIN)
 	sh scripts/deps.sh
@@ -28,15 +33,24 @@ NATIVE = scripts/native/macos.sh scripts/native/windows.ps1
 
 # Generate once per feature set. Only the target ABI adapters receive the
 # SDK headers and the strict hand-written C warning policy.
-build/zig/%.o: $(ZIG)
+# Changing or removing a custom renderer must invalidate embedded stages.
+export TUI
+.PHONY: check-tui
+build/zig/tui-config: check-tui
+	@mkdir -p build/zig
+	@printf '%s\n' "$$TUI" > $@.tmp
+	@cmp -s $@.tmp $@ || mv $@.tmp $@
+	@rm -f $@.tmp
+
+build/zig/%.o: $(ZIG) build/zig/tui-config $(TUI)
 	COSMO="$(COSMO)" sh scripts/compile.sh $* $@
 
-build/stage.exe: build/zig/stage.o $(STAGE) $(COMMON)
-	$(COSMO)/bin/cosmocc $(FLAGS) -o $@ $< $(STAGE) $(LIBS)
+build/stage.exe: build/zig/stage.o $(STAGE) $(COMMON) $(XZ)/.ready
+	$(COSMO)/bin/cosmocc $(FLAGS) $(XZFLAGS) -o $@ $< $(STAGE) $(LIBS)
 	python3 scripts/ephemeral.py $@
 
-build/signed-stage.exe: build/zig/signed.o $(NATIVE) $(STAGE) $(COMMON)
-	$(COSMO)/bin/cosmocc $(FLAGS) -DREQUIRE_SIGNATURE -o $@ $< $(STAGE) $(LIBS)
+build/signed-stage.exe: build/zig/signed.o $(NATIVE) $(STAGE) $(COMMON) $(XZ)/.ready
+	$(COSMO)/bin/cosmocc $(FLAGS) $(XZFLAGS) -DREQUIRE_SIGNATURE -o $@ $< $(STAGE) $(LIBS)
 	python3 scripts/ephemeral.py $@
 
 # A Mac can compile the Apple SDK template locally. Linux CI takes the
@@ -48,8 +62,8 @@ ifeq ($(shell uname -s),Darwin)
 $(MACDEPS)/.ready: scripts/macos/deps.sh scripts/sources.sh scripts/configure.sh
 	sh scripts/macos/deps.sh
 
-build/macos-stage.z: build/zig/macos.o $(MACSRC) $(HEADERS) src/macos/payload.h src/macos/include/cosmo.h scripts/native/macos.sh $(MACDEPS)/.ready $(firstword $(MAKEFILE_LIST))
-	PATH=/usr/bin:/bin:/usr/sbin:/sbin clang $(WARN) -Os -arch arm64 -arch x86_64 -mmacosx-version-min=12.0 -fobjc-arc \
+build/macos-stage.z: build/zig/macos.o $(MACSRC) $(HEADERS) src/macos/payload.h src/macos/include/cosmo.h scripts/native/macos.sh $(MACDEPS)/.ready $(XZ)/.ready $(firstword $(MAKEFILE_LIST))
+	PATH=/usr/bin:/bin:/usr/sbin:/sbin clang $(WARN) $(XZFLAGS) -Os -arch arm64 -arch x86_64 -mmacosx-version-min=12.0 -fobjc-arc \
 	  -DRHUN_MACOS -DREQUIRE_SIGNATURE -Isrc -Isrc/macos/include -isystem $(MACDEPS)/include \
 	  $< $(MACSRC) $(MACDEPS)/lib/*.a -lz -framework AppKit -framework CoreFoundation -framework SystemConfiguration \
 	  -Wl,-no_adhoc_codesign -Wl,-dead_strip -o build/macos/Installer

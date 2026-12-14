@@ -12,7 +12,7 @@ mise run --skip-tools ci-zig
 
 Use `zig build test --watch` to rerun after edits. The `ci-zig` task checks formatting and runs the suite in both Debug and ReleaseSafe. Once Zig is installed, `--skip-tools` keeps mise from fetching the rest of the build toolchain.
 
-The [native suite](../src/tests.zig) exercises the descriptor grammar, flag names, CPU and bandwidth selection, HTTP ranges, ZIP and path rules, OpenPGP packet parsing, provenance statements, display capabilities, palettes and Tern replies.
+The [native suite](../src/tests.zig) exercises the descriptor grammar, flag names, CPU, libc and bandwidth selection, HTTP ranges, ZIP and path rules, OpenPGP packet parsing, provenance statements, display capabilities, palettes and Tern replies.
 
 ## Read the coverage report
 
@@ -36,15 +36,17 @@ The hand-written adapters compile with warnings treated as errors. Cosmopolitanâ
 
 | Command | What it checks |
 | --- | --- |
-| `mise run test` | Native units, installer behavior, signatures, local TLS proxies, terminal sessions and OS integration |
-| `mise run sanitize` | OpenPGP round trips, upstream proofs, terminal rendering and concurrent extraction |
+| `mise run test` | Native units, installer behavior, component overlays, upgrade rollback, signatures, local TLS proxies, terminal renderers and OS integration |
+| `mise run sanitize` | OpenPGP round trips, upstream proofs, terminal rendering, concurrent ZIP extraction and compressed tar streams |
 | `mise run fuzz` | Reproducible valid and malformed descriptor and ZIP pairs under sanitizers |
 | `mise run bench` | Correctness with nextest followed by latency and peak resident memory |
-| `mise run container` | [Full Elide installation in Docker](guide.md#test-elide-in-docker), sandbox denials and crash consent |
+| `mise run container` | [Full Elide installation and upgrade in Docker](guide.md#test-elide-in-docker), sandbox denials and crash consent |
+
+After `mise run verify` has cached the release, run `python3 tests/archives.py` to extract each Elide archive on the current host. This checks the codecs and inventories without executing the extracted programs. The [upgrade tests](../tests/upgrade.py) use small local fixtures and run on each platform in CI.
 
 ## Sanitizers and generated cases
 
-Install Clang with compiler-rt, zlib headers, GnuPG and the standard build prerequisites. The [native harness](../tests/host/check.c) links the generated ReleaseSafe verifier, ZIP reader, extraction workers and renderer against instrumented Mbed TLS, system zlib and a small host compatibility header. The Linux job enables [AddressSanitizer and LeakSanitizer](https://clang.llvm.org/docs/AddressSanitizer.html) plus [UndefinedBehaviorSanitizer](https://clang.llvm.org/docs/UndefinedBehaviorSanitizer.html). macOS runs the address and undefined behavior checks. A sanitizer report fails the check even when the test expects a rejected input.
+Install Clang with compiler-rt, zlib headers, GnuPG and the standard build prerequisites. The [native harness](../tests/host/check.c) links the generated ReleaseSafe verifier, ZIP and tar readers, extraction workers and renderer against instrumented Mbed TLS, XZ Embedded, system zlib and a small host compatibility header. The Linux job enables [AddressSanitizer and LeakSanitizer](https://clang.llvm.org/docs/AddressSanitizer.html) plus [UndefinedBehaviorSanitizer](https://clang.llvm.org/docs/UndefinedBehaviorSanitizer.html). macOS runs the address and undefined behavior checks. A sanitizer report fails the check even when the test expects a rejected input.
 
 This harness runs native code with Clangâ€™s runtime. It does not instrument the shipped APE, operating system libraries, AppKit or the network stack. The [five-host matrix](../.github/workflows/job.verify.yml) separately exercises the actual packaged binaries.
 
