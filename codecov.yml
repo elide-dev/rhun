@@ -1,0 +1,15 @@
+# Only the native Zig unit-test binary is instrumented. Report changes while
+# the platform, sanitizer and installer suites retain their own pass criteria.
+coverage:
+  status:
+    project:
+      default:
+        informational: true
+    patch:
+      default:
+        informational: true
+flags:
+  zig-unit:
+    paths:
+      - src/
+comment: false

@@ -18,6 +18,8 @@ jobs:
     name: Zig tests, coverage, sanitizers and generated cases
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    outputs:
+      coverage: ${{ steps.coverage.outputs.artifact-id }}
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
@@ -31,28 +33,65 @@ jobs:
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         with:
           version: 2026.11.1
-          install_args: github:jart/cosmopolitan zig
+          install_args: zig
           cache: false
       - name: Check the signed verifier and concurrent extraction with ASan, LSan and UBSan
         run: sh scripts/sanitize.sh
       - name: Exercise generated release and inventory pairs
         run: sh scripts/sanitize.sh fuzz
       - name: Test Zig sources directly and check formatting
-        run: |
-          zig fmt --check build.zig src
-          zig build test --summary all
-          zig test src/tests.zig -O ReleaseSafe
+        run: mise run --skip-tools ci-zig
       - name: Measure native Zig line coverage
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends llvm lcov
-          sh scripts/coverage.sh
+          mise run --skip-tools coverage
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: coverage
         with:
           name: coverage-${{ github.run_id }}-${{ github.run_attempt }}
           path: build/coverage/
           if-no-files-found: error
           retention-days: 30
+
+  # Keep OIDC out of every job that compiles or executes repository code.
+  codecov:
+    name: Report Zig unit coverage
+    needs: checks
+    if: >-
+      github.repository == 'elide-dev/rhun' && vars.CODECOV_ENABLED != 'false' &&
+      ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.checks.outputs.coverage }}
+          merge-multiple: true
+          path: build/coverage
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          version: v11.3.2
+          use_oidc: true
+          slug: ${{ github.repository }}
+          files: build/coverage/lcov.info
+          flags: zig-unit
+          disable_search: true
+          disable_file_fixes: true
+          disable_telem: true
+          plugins: noop
+          fail_ci_if_error: true
 
   macos:
     name: Compile Universal 2 template
