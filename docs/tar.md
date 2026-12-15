@@ -9,7 +9,7 @@ macos arm64 base default txz 431393568 4ad87378183c67a71015c7e4524fda3950fc8a915
 contents 1726 1634747984 LICENSE.txt,README.txt,bin,conf,doc,include,lib,release
 ```
 
-The installer estimates download and extraction time for compatible rows. Among formats within 15% of the fastest estimate, Rhun prefers Zstandard, then XZ, gzip and ZIP. Stored and compressed ZIPs share the same priority.
+The installer estimates download and extraction time for compatible rows. Among formats within 15% of the fastest estimate, Rhun prefers Zstandard, gzip, ZIP and then XZ. With eight or more workers, XZ moves ahead of gzip. On slower links XZ can still win outright. When expanded sizes are missing, the estimate uses the largest known size among compatible archives. Stored and compressed ZIPs share the same priority.
 Use `--installer-format=tzst`, `--installer-format=txz`, `--installer-format=tgz`
 or `--installer-format=zip` to request a specific format. With
 `--archive FILE`, a matching filename suffix such as `.tar.zst`, `.tzst`,

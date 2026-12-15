@@ -8,7 +8,7 @@ from native_descriptor import signing_key
 from provenance import ASSETS, PROOF, RELEASE
 from test import ARCH, BUILDER, OS, run
 
-MAX_RAW = 130983  # A 128 KiB slot minus the stage hash header and terminating NUL.
+MAX_RAW = 262055  # A 256 KiB slot minus the stage hash header and terminating NUL.
 
 
 def descriptor(count):
@@ -34,8 +34,10 @@ class Capacity(unittest.TestCase):
                 with self.subTest(rows=count):
                     data = descriptor(count)
                     if count == 128:
-                        data = data.ljust(MAX_RAW, b"\n")
-                        self.assertEqual(len(data), MAX_RAW)
+                        # A complete signed publication can use the extra
+                        # proof space. Keep non-proof bytes within 0.9's cap.
+                        data = data.ljust(150000, b"\n")
+                        self.assertEqual(len(data), 150000)
                     source.write_bytes(data)
                     message = Path(tmp) / f"{count}.run"
                     setup = Path(tmp) / f"{count}.exe"
@@ -66,7 +68,7 @@ class Capacity(unittest.TestCase):
                 self.assertFalse(message.exists())
 
             data = descriptor(128)
-            reject(data.ljust(MAX_RAW + 1, b"\n"), "130983")
+            reject(data.ljust(MAX_RAW + 1, b"\n"), "262055")
             reject(descriptor(129), "128 distribution rows")
             # A valid signature for another archive and a mismatched subject
             # exercise separate branches of provenance verification.

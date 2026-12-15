@@ -3,7 +3,7 @@
 pub const STAMP = "Rhun-v1-keyslot-19e72d642e5b4eea";
 // A descriptor covers all platforms and formats. One installation selects
 // a single base and up to MAX_COMPONENTS overlays from those distributions.
-pub const SLOT = 128 << 10;
+pub const SLOT = 256 << 10;
 pub const MAX_ASSETS = 128;
 pub const MAX_COMPONENTS = 64;
 pub const MAX_ARCHIVES = 1 + MAX_COMPONENTS;
@@ -65,6 +65,9 @@ pub const Release = extern struct {
     home_env: [64]u8,
     manifest: [64]u8,
     launcher: [64]u8,
+    publishing_ref: [144]u8,
+    rules: [MAX_COMPONENTS][512]u8,
+    rule_count: usize,
     assets: [MAX_ASSETS]Asset,
 };
 pub const Terminal = extern struct {
@@ -149,6 +152,8 @@ pub const Plan = extern struct {
     components: [MAX_COMPONENTS][*c]const Asset,
     component_archives: [MAX_COMPONENTS][*c]const u8,
     preserve: bool,
+    requested: [MAX_COMPONENTS]bool,
+    keeping: [MAX_COMPONENTS]bool,
 };
 pub const Outcome = c_uint;
 pub const SETUP_ERROR = 0;

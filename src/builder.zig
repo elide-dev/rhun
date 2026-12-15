@@ -203,7 +203,7 @@ else
     "") ++
     \\  rhun.exe --run PUBLIC.gpg INSTALLER.exe [POLICY] -- [OPTIONS]
     \\  rhun.exe --run-stdin PUBLIC.gpg [POLICY] -- [OPTIONS] < INSTALLER.exe
-    \\  POLICY: --trusted-stages 0.7,0.8,current or --min-stage 0.8
+    \\  POLICY: --trusted-stages 0.7,0.8,0.9,current or --min-stage 0.8
     \\  The default trusts only the builder's exact embedded stage.
     \\  Add --current-policy before -- to use this builder's installer with --strict-ci.
     \\  rhun.exe --cdn BASE_URL PREFIX RELEASE.rhun NEW.rhun

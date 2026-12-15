@@ -15,6 +15,7 @@ typedef struct {
   const Asset *components[MAX_COMPONENTS];
   const char *component_archives[MAX_COMPONENTS];
   bool preserve;
+  bool requested[MAX_COMPONENTS], keeping[MAX_COMPONENTS];
 } Plan;
 
 void help(Presentation);

@@ -76,6 +76,30 @@ class Adoption(unittest.TestCase):
                          ["--installer-format=txz"], ["--libc=other"], ["--yes=1"]):
             self.command("--plan", *conflict, ok=False)
 
+    def test_requirements(self):
+        desc = self.home / "release"
+        header, base, overlay = desc.read_text().rsplit("\n", 2)
+        rows = [base, overlay] + [overlay.replace("component python ", f"component {name} ")
+                                 for name in ("jdk", "jvm", "tools")]
+        rules = ["requires jvm jdk", "requires python jdk", "requires tools jvm python",
+                 "requires all tools"]
+
+        def build(directives, distributions, ok=True):
+            self.exe.unlink(missing_ok=True)
+            desc.write_text("\n".join([header, *directives, *distributions]))
+            run(BUILDER, desc, self.exe, ok=ok)
+
+        build(rules, rows)
+        self.assertIn("--with-all", self.command("--help").stdout)
+        parts = self.plan("--with-all", "--with-python")["components"]
+        self.assertEqual([p["name"] for p in parts], ["jdk", "jvm", "python", "tools"])
+        self.assertEqual([p["requested"] for p in parts], [False, False, True, False])
+        self.command("--plan", "--only-base", "--with-all", ok=False)
+        build(["requires jvm missing"], rows, False)
+        build([*rules, "requires jdk tools"], rows, False)
+        build(rules, [*rows, base.replace("default", "small"),
+                      overlay.replace("default", "small")], False)
+
     def test_components(self):
         self.assertEqual(self.plan()["components"], [])
         online = self.plan("--with-python")

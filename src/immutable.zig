@@ -199,6 +199,24 @@ pub fn redirectAllowed(asset: *const a.Asset, expected: Origin, url: Bytes) bool
     return classify(asset, expected, url) != .conflict;
 }
 
+pub fn matchesVersion(tag: Bytes, version: Bytes) bool {
+    const base = mem.sliceTo(tag, '+');
+    if (!(eq(base, version) or (base.len > 1 and base[0] == 'v' and eq(base[1..], version)))) return false;
+    if (base.len == tag.len) return true;
+    var ids = mem.splitScalar(u8, tag[base.len + 1 ..], '.');
+    while (ids.next()) |id| {
+        if (id.len == 0) return false;
+        for (id) |ch| if (!std.ascii.isAlphanumeric(ch) and ch != '-') return false;
+    }
+    return true;
+}
+
+test "release metadata is a suffix of the exact version" {
+    try std.testing.expect(matchesVersion("v1.7.0+20261213", "1.7.0"));
+    for ([_]Bytes{ "1.7.01", "1.7.0+", "1.7.0+a..b", "1.7.0+x+y" }) |tag|
+        try std.testing.expect(!matchesVersion(tag, "1.7.0"));
+}
+
 fn bind(r: *a.Release, statement: Statement, policy: Policy) !void {
     const p = statement.predicate;
     const repo = p.repository;
@@ -206,7 +224,7 @@ fn bind(r: *a.Release, statement: Statement, policy: Policy) !void {
     const version = mem.sliceTo(&r.version, 0);
     if (!eq(statement._type, "https://in-toto.io/Statement/v1") or !eq(statement.predicateType, predicate) or
         repo.len >= r.release_repository.len or tag.len >= r.release_tag.len or !validName(tag) or
-        !(eq(tag, version) or (tag[0] == 'v' and eq(tag[1..], version)))) return invalid;
+        !matchesVersion(tag, version)) return invalid;
     const slash = mem.findScalar(u8, repo, '/') orelse return invalid;
     if (!validName(repo[0..slash]) or !validName(repo[slash + 1 ..])) return invalid;
     if (policy.expected) |origin| {

@@ -57,7 +57,7 @@ publisher's executable. Check the exit status before using stdout.
 
 | Record field | Meaning |
 | --- | --- |
-| `stage_version` | Runtime generation. The embedded generation is 0.9, including custom builds. |
+| `stage_version` | Runtime generation. The embedded generation is 0.10, including custom builds. |
 | `stage_bytes` | Length of the executable prefix before `elide.run`. |
 | `key_offsets` | Byte offsets of the two 608-byte key slots. |
 | `template_sha256` | SHA-256 of the original signed-stage template with both slots unpersonalized. |
@@ -71,6 +71,7 @@ The [pinned catalog](../src/trust.zig) records the following released templates.
 | --- | ---: | --- | --- |
 | 0.7 | 4,686,047 | `d0d72e4c0c1704e6bbd3e1a13b90de8386dbcc88eb2f4eb3adab715a963241af` | None |
 | 0.8 | 5,293,769 | `bf5ce5838220004754d6a5440d09eda7085a59ca6edb7135e597bb1537ab3414` | 1 |
+| 0.9 | 5,670,113 | `d52eabf93a5a0d581b17c05255592d85d8b3518b3377a514bd2d116bc6c2cfcc` | 1, 2 |
 
 Each personalized slot contains a 40-byte NUL-padded stamp, the 8-byte
 little-endian stage length and a 560-byte NUL-padded public key packet.
@@ -89,7 +90,7 @@ process could replace the file between commands.
 
 By default the authenticated installer runs with its own feature set.
 Rhun rejects newer CI policy flags on historical stages before launching
-them. Historical stages cannot pin components. Combining `--install-digest`
+them. Stages 0.7 and 0.8 cannot pin components. On those stages combining `--install-digest`
 with `--with-NAME` requires current policy and a
 [pin for every component](guide.md#pin-the-base-and-components).
 To apply the builder's current checks to an older signed portable
@@ -97,7 +98,7 @@ release, explicitly request `--current-policy` and pass `--strict-ci` to
 the installer.
 
 ```sh
-sh ./rhun.exe --run publisher.gpg setup.exe --trusted-stages 0.7,0.8,current \
+sh ./rhun.exe --run publisher.gpg setup.exe --trusted-stages 0.7,0.8,0.9,current \
   --current-policy -- --strict-ci --plan --json \
   --expect-release=elide-dev/elide@v1.6.4 --release-bundle release-bundle.json
 ```

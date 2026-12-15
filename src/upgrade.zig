@@ -1,5 +1,7 @@
 //! Publish complete, privately staged trees. Never enumerate or recursively
 //! remove the destination. Only names from the previous manifest may move.
+const a = @import("abi.zig");
+const components = @import("components.zig");
 const std = @import("std");
 const mem = std.mem;
 const c = @import("libc.zig");
@@ -25,6 +27,36 @@ const Entry = struct {
     directory: bool,
     changed: bool,
     path: [513]u8,
+};
+
+// A colon cannot occur in an archive path.
+const marker = ":component ";
+
+pub const Saved = struct {
+    names: [a.MAX_COMPONENTS][32]u8 = @splat(@splat(0)),
+    count: usize = 0,
+
+    fn add(self: *Saved, name: []const u8) !void {
+        if (!components.validName(name) or self.count == self.names.len) return error.InvalidInventory;
+        for (self.names[0..self.count]) |*prior| if (mem.eql(u8, mem.sliceTo(prior, 0), name)) return error.InvalidInventory;
+        @memcpy(self.names[self.count][0..name.len], name);
+        self.count += 1;
+    }
+
+    pub fn load(self: *Saved, prefix: Str, manifest: Str) !void {
+        var info: os.Stat = undefined;
+        if (!os.os_lstat(prefix, &info)) {
+            if (os.os_errno() == os.ENOENT) return;
+            return error.UnsafeDestination;
+        }
+        if (!info.directory or !trusted(info)) return error.UnsafeDestination;
+        const dest = os.os_open_dir(-1, prefix);
+        if (dest < 0) return error.UnsafeDestination;
+        defer _ = c.close(dest);
+        var inventory = Inventory{};
+        defer inventory.deinit();
+        try inventory.read(dest, manifest, self, false);
+    }
 };
 
 // Parent directories precede their children, so reverse order is suitable
@@ -82,13 +114,18 @@ const Inventory = struct {
         }
     }
 
-    fn write(self: *Inventory, root: Str, name: Str) !void {
+    fn write(self: *Inventory, root: Str, name: Str, plan: *const a.Plan) !void {
         var buf: [1800]u8 = undefined;
         const path = try std.fmt.bufPrintZ(&buf, "{s}/{s}", .{ c.span(root), c.span(name) });
         const fd = os.os_create_exclusive(path.ptr, 0o600);
         if (fd < 0) return error.ManifestConflict;
         {
             errdefer _ = c.close(fd);
+            for (plan.components[0..plan.component_count]) |asset| {
+                const component = c.span(asset[0].component[0..].ptr);
+                if (c.write(fd, marker.ptr, marker.len) != marker.len or c.write(fd, component.ptr, component.len) != component.len or
+                    c.write(fd, "\n", 1) != 1) return error.WriteManifest;
+            }
             var it = self.first;
             while (it) |e| : (it = e.next) {
                 const rel = c.span(&e.path);
@@ -100,7 +137,7 @@ const Inventory = struct {
         try self.add(c.span(name), false); // Publish the manifest last.
     }
 
-    fn read(self: *Inventory, dest: c_int, name: Str) !void {
+    fn read(self: *Inventory, dest: c_int, name: Str, saved: *Saved, collect_paths: bool) !void {
         var info: os.Stat = undefined;
         if (!os.os_lstatat(dest, name, &info)) {
             if (os.os_errno() == os.ENOENT) return;
@@ -125,9 +162,13 @@ const Inventory = struct {
         while (lines.next()) |line| {
             const rel = mem.trimEnd(u8, line, "\r");
             if (std.ascii.eqlIgnoreCase(mem.sliceTo(rel, '/'), c.span(name))) return error.UnsafeManifest;
-            try self.add(rel, false);
+            if (mem.startsWith(u8, rel, marker)) {
+                try saved.add(rel[marker.len..]);
+                continue;
+            }
+            if (collect_paths) try self.add(rel, false);
         }
-        try self.add(c.span(name), false);
+        if (collect_paths) try self.add(c.span(name), false);
     }
 };
 
@@ -135,8 +176,8 @@ fn trusted(st: os.Stat) bool {
     return c.isWindows() or (st.owner and st.mode & 0o022 == 0);
 }
 
-fn sameFile(a: os.Stat, b: os.Stat) bool {
-    return a.device == b.device and a.inode == b.inode;
+fn sameFile(left: os.Stat, b: os.Stat) bool {
+    return left.device == b.device and left.inode == b.inode;
 }
 
 // Resolve one component at a time with O_NOFOLLOW. Only a single basename
@@ -262,14 +303,14 @@ fn undo(tree: *Inventory, dest: c_int, src: c_int, restore: bool) bool {
     return ok;
 }
 
-fn commit(root: Str, prefix: Str, manifest: Str) !void {
+fn commit(root: Str, prefix: Str, manifest: Str, plan: *const a.Plan, expected: *const Saved) !void {
     if (!archivePath(c.span(manifest)) or c.strchr(manifest, '/') != null) return error.UnsafeManifest;
     const dest_name = c.span(prefix);
     if (dest_name.len == 0 or mem.findScalar(u8, "/\\", dest_name[dest_name.len - 1]) != null) return error.UnsafeDestination;
     var tree = Inventory{};
     defer tree.deinit();
     try tree.scan(root);
-    try tree.write(root, manifest);
+    try tree.write(root, manifest, plan);
     var st: os.Stat = undefined;
     if (!os.os_lstat(prefix, &st)) {
         if (os.os_errno() != os.ENOENT or c.rename(root, prefix) != 0) return error.PublishFailed;
@@ -285,7 +326,9 @@ fn commit(root: Str, prefix: Str, manifest: Str) !void {
 
     var old = Inventory{};
     defer old.deinit();
-    try old.read(dest, manifest);
+    var actual = Saved{};
+    try old.read(dest, manifest, &actual, true);
+    if (!mem.eql(u8, mem.asBytes(&actual.names), mem.asBytes(&expected.names))) return error.ComponentsChanged;
     const src = os.os_open_dir(-1, root);
     if (src < 0) return error.ReadDirectory;
     defer _ = c.close(src);
@@ -307,8 +350,8 @@ fn commit(root: Str, prefix: Str, manifest: Str) !void {
     try merge(&tree, src, dest, false);
 }
 
-pub fn publish(root: Str, prefix: Str, manifest: Str) bool {
-    commit(root, prefix, manifest) catch |err| {
+pub fn publish(root: Str, prefix: Str, manifest: Str, plan: *const a.Plan, expected: *const Saved) bool {
+    commit(root, prefix, manifest, plan, expected) catch |err| {
         ui_finish(false);
         const reason: Str = switch (err) {
             error.FileConflict => return false,

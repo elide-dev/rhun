@@ -14,7 +14,7 @@ must still be new. Use `--install-dir=/path/to/elide` or
 
 ## Ownership
 
-Rhun writes the same file list as `elide upgrade`. Each line is a path
+Rhun reads legacy file lists from `elide upgrade`. Each file entry is a path
 relative to the installation root, with forward slashes. For example,
 
 ```text
@@ -28,7 +28,15 @@ including selected components. It omits directories and the manifest
 itself. Upgrading replaces listed files, including local edits to those
 files, and removes listed files absent from the new release. Missing files
 are harmless. Files outside this list and existing directories remain in
-place. To retain a component, select it again on the next install.
+place.
+
+Rhun 0.10 adds a `:component NAME` record for each selected overlay.
+The colon cannot occur in an archive path. A subsequent managed install
+selects those components for the new version and stops if one is unavailable.
+Review the `keeping` flags with `--plan --json` or use `--only-base` to drop
+the saved set. Older installers cannot read these records. Repeat component
+flags once when migrating from a path-only manifest. Rhun leaves files
+installed independently by another client under that client's ownership.
 
 An existing directory without a manifest starts with no owned files.
 Collisions with unowned files stop the installation. Move any conflicting

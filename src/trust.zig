@@ -12,8 +12,9 @@ extern fn rhun_sha256_parts([*]const [*]const u8, [*]const usize, usize, [*]u8) 
 
 const common = [_]Bytes{ "plan-json", "require-attestation", "require-sandbox", "install-digest", "sha256", "zip", "tgz", "txz" };
 const eight = common ++ [_]Bytes{ "tzst", "github", "github-actions", "tool-cache", "events" };
-const latest = eight ++ [_]Bytes{ "blake3", "component-digest", "release-bundle", "require-release-attestation", "expect-release", "strict-ci", "allow-origin" };
+const nine = eight ++ [_]Bytes{ "blake3", "component-digest", "release-bundle", "require-release-attestation", "expect-release", "strict-ci", "allow-origin" };
 
+const latest = nine ++ [_]Bytes{ "only-base", "requires" };
 const Record = struct {
     stage_version: Bytes,
     stage_bytes: usize,
@@ -51,6 +52,15 @@ const historical = [_]Record{
         .capabilities = &eight,
         .event_schemas = &.{1},
     },
+    .{
+        .stage_version = "0.9",
+        .stage_bytes = 5670113,
+        .key_offsets = .{ 2861216, 5325584 },
+        .template_sha256 = "d52eabf93a5a0d581b17c05255592d85d8b3518b3377a514bd2d116bc6c2cfcc",
+        .builder_sha256 = "d26e64f0295a6338da3cf587bc0b182c6b4bff3e4d24c7ce9c4d8301f593f7f5",
+        .capabilities = &nine,
+        .event_schemas = &.{ 1, 2 },
+    },
 };
 const current = historical.len;
 const Catalog = [current + 1]Record;
@@ -84,7 +94,7 @@ fn hash(bytes: Bytes) [64]u8 {
 
 fn catalog(base: Bytes, pin: Bytes) Catalog {
     return historical ++ [1]Record{.{
-        .stage_version = "0.9",
+        .stage_version = "0.10",
         .stage_bytes = base.len,
         .key_offsets = offsets(base),
         .template_sha256 = pin,
@@ -188,6 +198,8 @@ fn matches(record: Record, data: Bytes, cfg: *a.Config, template: ?Bytes) bool {
 // contents. Keep the older descriptor limits even under --current-policy.
 fn legacyDescriptor(record: Record, data: Bytes, release: *const a.Release) void {
     const size = mem.readInt(u32, data[record.stage_bytes + 18 ..][0..4], .little);
+    if (release.rule_count != 0 or size >= 128 << 10) die("descriptor requires a newer stage");
+    if (record.supports("component-digest")) return;
     if (size >= 32768 or release.count > 64 or release.release_repository[0] != 0) die("descriptor requires a newer stage");
     for (release.assets[0..release.count]) |*asset| {
         if (asset.blake3 or (asset.github[0] != 0 and !record.supports("github")) or
@@ -210,7 +222,7 @@ fn compatible(record: Record, args: []const [*c]u8) void {
             if (mem.eql(u8, feature, name) and !record.supports(feature)) die("installer option requires a newer stage");
         }
         if ((mem.eql(u8, name, "no-summary") and !record.supports("github-actions")) or
-            (mem.eql(u8, name, "events") and !mem.eql(u8, full, "--events=jsonl"))) die("installer option requires a newer stage");
+            (mem.eql(u8, name, "events") and !mem.eql(u8, full, "--events=jsonl") and !(record.event_schemas.len >= 2 and mem.eql(u8, full, "--events=jsonl-v2")))) die("installer option requires a newer stage");
     }
     // Older stages clear the base digest before choosing each overlay.
     if (pinned and components and !record.supports("component-digest"))

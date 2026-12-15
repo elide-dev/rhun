@@ -125,7 +125,12 @@ class Immutable(unittest.TestCase):
     def test_both_proofs(self):
         example = Path("examples/elide.rhun").read_text()
         self.assertEqual(example.count("@github-v1 "), 1)
-        self.build(example.replace("@github-v1 ", directive(ELIDE) + "@github-v1 "), signed=True)
+        # Legal JSON whitespace takes the signed descriptor to its exact
+        # combined limit without changing the statement or its signature.
+        text = example.replace("@github-v1 ", directive(ELIDE, compressed=False) + "@github-v1 ")
+        text = text.replace("v1.7.0-rc.1 {", "v1.7.0-rc.1 " + " " * (262055 - len(text.encode())) + "{")
+        self.assertEqual(len(text.encode()), 262055)
+        self.build(text, signed=True)
         plan = self.plan("--require-attestation", REQUIRE, "--installer-format=zip")
         self.assertTrue(plan["trusted_attestation"])
         self.assertEqual(plan["verified_release"]["tag"], "v1.7.0-rc.1")

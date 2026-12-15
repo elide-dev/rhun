@@ -126,21 +126,29 @@ pub const Candidates = struct {
     fn cost(self: *const Candidates, asset: *const a.Asset, mbps: f64, jobs: c_int) f64 {
         const fmt = mem.sliceTo(&asset.format, 0);
         const wire: f64 = @floatFromInt(asset.size);
-        const expanded: f64 = if (asset.expanded > 0) @floatFromInt(asset.expanded) else wire;
+        // Competing formats unpack the same tree. Avoid rewarding a small
+        // archive twice when publishers omit the contents directive.
+        var fallback: u64 = 0;
+        for (self.assets[0..self.count]) |other| fallback = @max(fallback, other.expanded, other.size);
+        const expanded: f64 = @floatFromInt(if (asset.expanded > 0) asset.expanded else fallback);
         const workers: f64 = @floatFromInt(@min(@as(u32, @intCast(jobs)), if (asset.entries > 0) asset.entries else 8, 8));
         const cpu: f64 = if (self.accelerated) 1.15 else 1.0;
-        const rate: f64 = if (mem.eql(u8, fmt, "store")) 1800 * workers else if (mem.eql(u8, fmt, "zip")) 300 * workers * cpu else if (mem.eql(u8, fmt, "tgz")) 225 else if (mem.eql(u8, fmt, "tzst")) 750 * cpu else 135;
+        // Two-worker Elide extraction measured ~99 MB/s expanded on
+        // arm64. For missing inventories use the smaller wire-size proxy
+        // (~28 MB/s on the two-worker Linux CI run in #39).
+        const xz_rate: f64 = if (jobs >= 8) 135 else if (asset.expanded > 0) 90 else 30;
+        const rate: f64 = if (mem.eql(u8, fmt, "store")) 1800 * workers else if (mem.eql(u8, fmt, "zip")) 300 * workers * cpu else if (mem.eql(u8, fmt, "tgz")) 225 else if (mem.eql(u8, fmt, "tzst")) 750 * cpu else xz_rate;
         return wire * 8 / @max(mbps, 0.01) + expanded / rate;
     }
-    fn preference(asset: *const a.Asset) u8 {
+    fn preference(asset: *const a.Asset, jobs: c_int) u8 {
         const fmt = mem.sliceTo(&asset.format, 0);
         if (mem.eql(u8, fmt, "tzst")) return 0;
-        if (mem.eql(u8, fmt, "txz")) return 1;
+        if (mem.eql(u8, fmt, "txz")) return if (jobs >= 8) 1 else 4;
         if (mem.eql(u8, fmt, "tgz")) return 2;
         return 3; // Stored and compressed ZIPs compete on estimated time.
     }
 
-    fn pickByTime(self: *const Candidates, times: []const f64) ?*a.Asset {
+    fn pickByTime(self: *const Candidates, times: []const f64, jobs: c_int) ?*a.Asset {
         if (self.count == 0) return null;
         // Anchor the inclusive 15% window to the global minimum. Comparing
         // each candidate to the last winner would make row order matter.
@@ -150,8 +158,8 @@ pub const Candidates = struct {
             if (time * 100 > limit) continue;
             if (best) |j| {
                 const prior = self.assets[j];
-                const rank = preference(asset);
-                const previous = preference(prior);
+                const rank = preference(asset, jobs);
+                const previous = preference(prior, jobs);
                 if (rank > previous) continue;
                 if (rank == previous and (time > times[j] or
                     (time == times[j] and mem.order(u8, &asset.format, &prior.format) != .lt))) continue;
@@ -164,7 +172,7 @@ pub const Candidates = struct {
     pub fn pick(self: *const Candidates, mbps: f64, jobs: c_int) ?*a.Asset {
         var times: [5]f64 = undefined;
         for (self.assets[0..self.count], 0..) |asset, i| times[i] = self.cost(asset, mbps, jobs);
-        return self.pickByTime(times[0..self.count]);
+        return self.pickByTime(times[0..self.count], jobs);
     }
 };
 test "CPU selection precedes transfer estimate and ignores order" {
@@ -209,7 +217,7 @@ test "glibc version comparison and musl fallback are independent of row order" {
         asset.size = if (i == 0) 30 else 20;
     }
     for (0..2) |_| {
-        for ([_]Request{ .{}, .{ .glibc = version("2.16").? }, .{ .glibc = version("2.17").? }, .{ .libc = "glibc", .format = "zip" }, .{ .libc = "musl", .glibc = version("3.0").? } }, [_]usize{ 1, 1, 2, 0, 1 }) |request, index| {
+        for ([_]Request{ .{}, .{ .glibc = version("2.16").? }, .{ .glibc = version("2.17").? }, .{ .libc = "glibc", .format = "zip" }, .{ .libc = "musl", .glibc = version("3.0").? } }, [_]usize{ 1, 1, 0, 0, 1 }) |request, index| {
             const choice = Candidates.match(&assets, "linux", "amd64", "default", false, request).pick(100, 1);
             try expect(choice == &assets[if (assets[0].size == 30) index else 2 - index]);
         }
@@ -245,9 +253,25 @@ test "codec preference is bounded by 115 percent of the fastest estimate" {
     }
     const set = Candidates.match(&assets, "", "", "", false, .{});
     const expect = std.testing.expect;
-    try expect(set.pickByTime(&.{ 100, 105, 110, 115, 105 }).? == &assets[3]);
-    try expect(set.pickByTime(&.{ 100, 105, 110, 115.01, 105 }).? == &assets[2]);
-    try expect(set.pickByTime(&.{ 100, 110, 120, 130, 105 }).? == &assets[1]);
-    try expect(set.pickByTime(&.{ 100, 116, 120, 130, 105 }).? == &assets[0]);
-    try expect(set.pickByTime(&.{ 101, 116, 120, 130, 100 }).? == &assets[4]);
+    try expect(set.pickByTime(&.{ 100, 105, 110, 115, 105 }, 8).? == &assets[3]);
+    try expect(set.pickByTime(&.{ 100, 105, 110, 115.01, 105 }, 8).? == &assets[2]);
+    try expect(set.pickByTime(&.{ 100, 110, 120, 130, 105 }, 8).? == &assets[1]);
+    try expect(set.pickByTime(&.{ 100, 116, 120, 130, 105 }, 8).? == &assets[0]);
+    try expect(set.pickByTime(&.{ 101, 116, 120, 130, 100 }, 8).? == &assets[4]);
+}
+
+test "Elide without expanded sizes favors fast decode on small runners" {
+    var assets = mem.zeroes([3]a.Asset);
+    var set = Candidates{ .count = 3 };
+    for (&assets, [_][]const u8{ "txz", "tgz", "zip" }, [_]u64{ 472, 670, 672 }, 0..) |*asset, name, size, i| {
+        @memcpy(asset.format[0..3], name);
+        asset.size = size * 1000000;
+        set.assets[i] = asset;
+    }
+    for (1..8) |n| {
+        try std.testing.expect(set.pick(1000, @intCast(n)).? != &assets[0]);
+        try std.testing.expect(set.pick(10, @intCast(n)).? == &assets[0]);
+    }
+    try std.testing.expect(set.pickByTime(&.{ 100, 105, 108 }, 2).? == &assets[1]);
+    try std.testing.expect(set.pickByTime(&.{ 100, 105, 108 }, 8).? == &assets[0]);
 }

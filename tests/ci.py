@@ -68,7 +68,7 @@ def smoke(root, builder, installer):
     if target == "macos-amd64" and b"\nmacos amd64 base default " not in descriptor:
         run(elide, "--plan", "--json", error="unsupported host or variant")
     else:
-        plan = json.loads(run(elide, "--plan", "--json", "--prefix", "Elide preview"))
+        plan = json.loads(run(elide, "--plan", "--json", "--jobs=8", "--mbps=10", "--prefix", "Elide preview"))
         assert (plan["os"], plan["arch"], plan["variant"]) == (system, arch, "default"), plan
         fmt = "zip" if system == "windows" else "txz"
         assert plan["url"].endswith(f"/elide.{target}.{fmt}"), plan

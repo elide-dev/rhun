@@ -82,6 +82,18 @@ class Provenance(unittest.TestCase):
         self.desc.write_bytes((RELEASE + "\n" + " ".join(with_payload(payload)) + "\n").encode())
         run(BUILDER, self.desc, self.exe)
         self.exe.unlink()
+        ref = "refs/tags/v" + RELEASE.split()[1]
+        tagged = payload.replace(b"refs/heads/main", ref.encode()).replace(b"workflow_dispatch", b"push")
+        proof = with_payload(tagged)
+        self.reject(proof)
+        proof.insert(3, ref)
+        self.desc.write_text(RELEASE + "\n" + " ".join(proof) + "\n")
+        run(BUILDER, self.desc, self.exe)
+        self.assertEqual(json.loads(run(self.exe, "--plan", "--json", "--no-banner"))["ref"], ref)
+        self.exe.unlink()
+        wrong = with_payload(tagged.replace(ref.encode(), b"refs/tags/v9.9"))
+        wrong.insert(3, "refs/tags/v9.9")
+        self.reject(wrong)
         first = payload.split(b'"subject":[', 1)[1].split(b'}},', 1)[0] + b'}},'
         for bad in (payload.replace(first, first * 2),
                     payload.replace(b"github-hosted", b"self-hosted"),
