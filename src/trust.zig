@@ -14,7 +14,7 @@ const common = [_]Bytes{ "plan-json", "require-attestation", "require-sandbox", 
 const eight = common ++ [_]Bytes{ "tzst", "github", "github-actions", "tool-cache", "events" };
 const nine = eight ++ [_]Bytes{ "blake3", "component-digest", "release-bundle", "require-release-attestation", "expect-release", "strict-ci", "allow-origin" };
 
-const latest = nine ++ [_]Bytes{ "only-base", "requires" };
+const ten = nine ++ [_]Bytes{ "only-base", "requires" };
 const Record = struct {
     stage_version: Bytes,
     stage_bytes: usize,
@@ -61,6 +61,15 @@ const historical = [_]Record{
         .capabilities = &nine,
         .event_schemas = &.{ 1, 2 },
     },
+    .{
+        .stage_version = "0.10",
+        .stage_bytes = 5691644,
+        .key_offsets = .{ 2874080, 5346256 },
+        .template_sha256 = "3ea20e1a10d23db9c7ffc0a2604954b9247d8f6c83acb527d011c83d8ae8248c",
+        .builder_sha256 = "20e5074ca0a291e9145091e0b0bc8118192d29d52c054c979b45667c1f7c2450",
+        .capabilities = &ten,
+        .event_schemas = &.{ 1, 2 },
+    },
 };
 const current = historical.len;
 const Catalog = [current + 1]Record;
@@ -94,11 +103,11 @@ fn hash(bytes: Bytes) [64]u8 {
 
 fn catalog(base: Bytes, pin: Bytes) Catalog {
     return historical ++ [1]Record{.{
-        .stage_version = "0.10",
+        .stage_version = "0.11",
         .stage_bytes = base.len,
         .key_offsets = offsets(base),
         .template_sha256 = pin,
-        .capabilities = &latest,
+        .capabilities = &(ten ++ [_]Bytes{"chunks-sha256"}),
         .event_schemas = &.{ 1, 2 },
     }};
 }
@@ -198,6 +207,10 @@ fn matches(record: Record, data: Bytes, cfg: *a.Config, template: ?Bytes) bool {
 // contents. Keep the older descriptor limits even under --current-policy.
 fn legacyDescriptor(record: Record, data: Bytes, release: *const a.Release) void {
     const size = mem.readInt(u32, data[record.stage_bytes + 18 ..][0..4], .little);
+    for (release.assets[0..release.count]) |*asset| {
+        if (asset.chunk_start != 0) die("descriptor requires a newer stage");
+    }
+    if (record.supports("requires")) return;
     if (release.rule_count != 0 or size >= 128 << 10) die("descriptor requires a newer stage");
     if (record.supports("component-digest")) return;
     if (size >= 32768 or release.count > 64 or release.release_repository[0] != 0) die("descriptor requires a newer stage");
@@ -218,7 +231,7 @@ fn compatible(record: Record, args: []const [*c]u8) void {
         if (mem.startsWith(u8, name, "with-")) components = true;
         if (mem.eql(u8, name, "install-digest")) pinned = true;
         if (@import("cli.zig").lookup(name) == null) continue;
-        for (latest[common.len..]) |feature| {
+        for (ten[common.len..]) |feature| {
             if (mem.eql(u8, feature, name) and !record.supports(feature)) die("installer option requires a newer stage");
         }
         if ((mem.eql(u8, name, "no-summary") and !record.supports("github-actions")) or

@@ -17,6 +17,7 @@ pub const Hasher = struct {
     active: f64 = 0,
     started: bool = false,
     failed: bool = false,
+    window: ?*Window = null,
 
     pub fn init(asset: *const a.Asset, slot: c_uint) Hasher {
         return .{ .asset = asset, .slot = slot, .failed = !artifact_init(slot, asset.blake3) };
@@ -43,6 +44,12 @@ pub const Hasher = struct {
             return false;
         }
         if (events.enabled()) self.active += c.seconds() - start;
+        if (self.window) |window| {
+            if (!window.advance(self, bytes)) {
+                self.failed = true;
+                return false;
+            }
+        }
         self.bytes += bytes.len;
         events.progress(.verify, self.asset, self.bytes);
         return true;
@@ -58,5 +65,51 @@ pub const Hasher = struct {
             return if (self.asset.blake3) "BLAKE3 mismatch" else "SHA-256 mismatch";
         events.verified(self.asset, @intFromFloat(@max(0, self.active) * 1e6));
         return null;
+    }
+};
+
+// One producer writes the existing payload mapping in order. One tar reader
+// may see at most two verified chunks ahead of its current input position.
+pub const Window = struct {
+    pins: []const [32]u8,
+    ready: std.atomic.Value(usize) = .init(0),
+    consumed: std.atomic.Value(usize) = .init(0),
+    stopped: std.atomic.Value(bool) = .init(false),
+
+    fn advance(self: *Window, h: *Hasher, bytes: []const u8) bool {
+        var pos = h.bytes;
+        var rest = bytes;
+        while (rest.len != 0) {
+            const offset = pos % a.chunk_size;
+            const n = @min(rest.len, a.chunk_size - offset);
+            const start = c.seconds();
+            if (offset == 0 and !artifact_init(4, false)) return false;
+            if (!artifact_update(4, rest.ptr, n)) return false;
+            pos += n;
+            rest = rest[n..];
+            const boundary = pos % a.chunk_size == 0 or pos == h.asset.size;
+            if (boundary) {
+                var digest: [32]u8 = undefined;
+                if (!artifact_final(4, &digest) or !std.mem.eql(u8, &digest, &self.pins[(pos - 1) / a.chunk_size])) return false;
+            }
+            h.active += c.seconds() - start;
+            if (!boundary) continue;
+            while (pos > self.consumed.load(.acquire) + 2 * a.chunk_size) {
+                if (self.stopped.load(.acquire) or c.interrupted() != 0) return false;
+                _ = c.usleep(1000);
+            }
+            self.ready.store(pos, .release);
+        }
+        return true;
+    }
+
+    pub fn wait(self: *Window, pos: usize) !usize {
+        self.consumed.store(pos, .release);
+        while (c.interrupted() == 0 and !self.stopped.load(.acquire)) {
+            const end = self.ready.load(.acquire);
+            if (end > pos) return end;
+            _ = c.usleep(1000);
+        }
+        return error.InvalidArchive;
     }
 };

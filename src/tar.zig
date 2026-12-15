@@ -10,11 +10,15 @@ const invalid = error.InvalidArchive;
 
 pub const Codec = enum(c_int) { deflate, gzip, xz, zstd };
 extern fn archive_open([*]const u8, u32, Codec) ?*anyopaque;
+extern fn archive_extend(*anyopaque, u32) void;
 extern fn archive_close(*anyopaque) void;
 extern fn archive_read(*anyopaque, [*]u8, *u32, *u32) c_int;
 
 pub const Stream = struct {
     decoder: ?*anyopaque = null,
+    window: ?*@import("artifact.zig").Window = null,
+    available: usize = 0,
+    size: usize = 0,
     frames: @import("frames.zig").Frames = .{},
     buf: [65536]u8 = undefined,
     pending: Bytes = "",
@@ -29,6 +33,16 @@ pub const Stream = struct {
             if (try @import("xz.zig").Stream.open(data)) |index| return .{ .frames = .{ .indexed = index, .rest = data } };
         }
         return .{ .decoder = archive_open(data.ptr, @intCast(data.len), codec) orelse return invalid };
+    }
+
+    pub fn incremental(data: Bytes, window: *@import("artifact.zig").Window) !Stream {
+        const end = try window.wait(0);
+        return .{
+            .window = window,
+            .size = data.len,
+            .available = end,
+            .decoder = archive_open(data.ptr, @intCast(end), .zstd) orelse return invalid,
+        };
     }
 
     pub fn close(self: *Stream) void {
@@ -51,7 +65,17 @@ pub const Stream = struct {
         while (c.interrupted() == 0) {
             var len: u32 = self.buf.len;
             var remaining: u32 = undefined;
-            switch (archive_read(self.decoder.?, &self.buf, &len, &remaining)) {
+            const status = archive_read(self.decoder.?, &self.buf, &len, &remaining);
+            if (self.window) |window| {
+                // A frame boundary at the end of a chunk is not necessarily EOF.
+                if (status >= 0 and remaining == 0 and self.available < self.size) {
+                    self.available = try window.wait(self.available);
+                    archive_extend(self.decoder.?, @intCast(self.available));
+                    if (len == 0) continue;
+                    return self.buf[0..len];
+                }
+            }
+            switch (status) {
                 0 => if (len == 0) return invalid,
                 1 => {
                     if (remaining != 0) return invalid;

@@ -375,7 +375,7 @@ fn receive(data: [*]u8, size: usize, n: usize, ctx: *anyopaque) callconv(.c) usi
         if (request.hasher == null) return len;
         const old = done.fetchAdd(len, .monotonic);
         if (old >> 16 != (old + len) >> 16 or old + len == part.asset.size) {
-            a.ui_update(old + len);
+            if (request.hasher.?.window == null) a.ui_update(old + len);
             events.progress(.download, part.asset, old + len);
         }
         if (request.ready.load(.acquire) and !request.hashPrefix()) return 0;
@@ -586,7 +586,8 @@ pub fn fetch(asset: *const a.Asset, dst: [*c]u8, hasher: *Hasher) bool {
     if (asset.size == 0 or asset.size > std.math.maxInt(u32) or a.jobs < 1 or a.jobs > parts.len) return false;
     problem[0] = 0;
     const jobs: usize = @intCast(a.jobs);
-    var count: usize = if (asset.size >= jobs * 65536) jobs else 1;
+    // Never overwrite a prefix already released to a decoder on range retry.
+    var count: usize = if (hasher.window == null and asset.size >= jobs * 65536) jobs else 1;
     // Count the requested slices, even if one bad response cancels a
     // sibling. Keep that count when the final attempt is a full GET.
     var stats = events.Transfer{

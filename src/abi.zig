@@ -7,6 +7,7 @@ pub const SLOT = 256 << 10;
 pub const MAX_ASSETS = 128;
 pub const MAX_COMPONENTS = 64;
 pub const MAX_ARCHIVES = 1 + MAX_COMPONENTS;
+pub const chunk_size = 4 << 20;
 pub const MAX_SIG = 2048;
 pub const MAX_IMAGE = 64 << 20;
 pub const MAX_JOBS = 16;
@@ -32,6 +33,7 @@ pub const Asset = extern struct {
     libc: [24]u8,
     blake3: bool,
     release_subject: bool,
+    chunk_start: u16, // One-based index into Release.chunks.
 };
 pub const Question = c_uint;
 pub const METHOD = 0;
@@ -69,6 +71,7 @@ pub const Release = extern struct {
     rules: [MAX_COMPONENTS][512]u8,
     rule_count: usize,
     assets: [MAX_ASSETS]Asset,
+    chunks: [2048][32]u8,
 };
 pub const Terminal = extern struct {
     colors: c_int,

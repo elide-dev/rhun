@@ -13,6 +13,7 @@ extern fn archive_lock() void;
 extern fn archive_unlock() void;
 extern fn archive_makedirs(Str) bool;
 const Codec = tar.Codec;
+const Window = @import("artifact.zig").Window;
 extern fn archive_open([*]const u8, u32, Codec) ?*anyopaque;
 extern fn archive_read(*anyopaque, [*]u8, *u32, *u32) c_int;
 extern fn archive_close(*anyopaque) void;
@@ -85,12 +86,13 @@ const BlockDecoder = struct {
     }
 
     fn decode(self: *BlockDecoder, fd: c_int, m: zip.Member) ?bool {
-        if (m.size > 4 << 20 or m.data.len > 5 << 20) return null;
+        const cap = @min(192 << 20, (384 << 20) / @as(usize, @intCast(a.jobs)));
+        if (m.size > cap or m.data.len > cap + (1 << 20)) return null;
         if (self.decoder == null) self.decoder = libdeflate_alloc_decompressor() orelse return null;
         if (self.bytes.len == 0 or self.bytes.len < m.size) {
             if (self.bytes.len != 0) c.free(self.bytes.ptr);
             self.bytes = &.{};
-            const capacity = std.math.ceilPowerOfTwoAssert(usize, @max(65536, m.size));
+            const capacity = @min(cap, std.math.ceilPowerOfTwoAssert(usize, @max(65536, m.size)));
             const ptr: [*]u8 = @ptrCast(c.malloc(capacity) orelse return null);
             self.bytes = ptr[0..capacity];
         }
@@ -140,9 +142,9 @@ fn worker(_: ?*anyopaque) callconv(.c) ?*anyopaque {
     while (failed.load(.monotonic) == 0 and c.interrupted() == 0) {
         const i = cursor.fetchAdd(1, .monotonic);
         if (i >= entries.len) break;
-        const entry = &entries[i];
+        const entry = &entries[schedule[i]];
         if (entry.member.kind == .file and !extract(entry, &block)) {
-            failed.store(i + 1, .monotonic);
+            failed.store(schedule[i] + 1, .monotonic);
             break;
         }
         a.ui_update(completed.fetchAdd(1, .monotonic) + 1);
@@ -245,8 +247,8 @@ fn inventory(root: []const u8, asset: *const a.Asset, total: u64) bool {
 // A tar stream has no central directory. Keep only the inventory in memory,
 // stream regular files into a private empty tree and defer all links until
 // the final checksums, declared contents and link targets have been checked.
-fn readTar(bytes: []const u8, root: []const u8, asset: *const a.Asset, codec: Codec) bool {
-    var stream_reader = tar.Stream.open(bytes, codec) catch return false;
+fn readTar(bytes: []const u8, root: []const u8, asset: *const a.Asset, codec: Codec, window: ?*Window) bool {
+    var stream_reader = (if (window) |w| tar.Stream.incremental(bytes, w) else tar.Stream.open(bytes, codec)) catch return false;
     defer stream_reader.close();
     const capacity = if (asset.entries != 0) asset.entries else 30000;
     const ptr: [*]Entry = @ptrCast(@alignCast(c.calloc(capacity, @sizeOf(Entry)) orelse return false));
@@ -287,6 +289,10 @@ fn readTar(bytes: []const u8, root: []const u8, asset: *const a.Asset, codec: Co
 }
 
 export fn unpack(data: [*c]u8, len: usize, destination: Str, asset: *const a.Asset, list: bool) bool {
+    return unpackWithWindow(data, len, destination, asset, list, null);
+}
+
+pub fn unpackWithWindow(data: [*c]u8, len: usize, destination: Str, asset: *const a.Asset, list: bool, window: ?*Window) bool {
     extracting = asset;
     extracted.store(0, .monotonic);
     const codec: Codec = if (c.eq(&asset.format, "tzst"))
@@ -307,7 +313,7 @@ export fn unpack(data: [*c]u8, len: usize, destination: Str, asset: *const a.Ass
     }
     const root = c.span(destination);
     if (compressed_tar) {
-        if (!readTar(data[0..len], root, asset, codec)) return false;
+        if (!readTar(data[0..len], root, asset, codec, window)) return false;
     } else if (!inspectZip(data[0..len], root, asset)) return false;
     if (destination == null) {
         if (list) for (entries) |*e| {
@@ -325,7 +331,17 @@ export fn unpack(data: [*c]u8, len: usize, destination: Str, asset: *const a.Ass
     return true;
 }
 
+// Start long streams early so the final large member cannot leave the
+// other workers idle. Keep inventory order and borrowed path slices intact.
+var schedule: [30000]u16 = undefined;
+
+fn larger(_: void, lhs: u16, rhs: u16) bool {
+    return entries[lhs].member.size > entries[rhs].member.size;
+}
+
 fn extractZip() bool {
+    for (schedule[0..entries.len], 0..) |*slot, i| slot.* = @intCast(i);
+    if (a.jobs > 1) std.sort.heap(u16, schedule[0..entries.len], {}, larger);
     a.ui_phase(a.EXTRACT, entries.len);
     for (entries) |*e| if (!e.dirs()) return false;
     cursor.store(0, .monotonic);

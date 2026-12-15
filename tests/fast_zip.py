@@ -12,7 +12,7 @@ import zipfile
 from test import ARCH, BUILDER, OS, run
 
 
-CAP = 4 << 20
+CAP = 24 << 20  # 384 MiB shared by sixteen workers
 HOST = os.environ.get("RHUN_ZIP_HOST")
 
 
@@ -50,7 +50,7 @@ class FastZip(unittest.TestCase):
         desc.write_text(f"Test 1 39\n{OS} {ARCH} base default zip {len(payload)} "
                         f"{hashlib.sha256(payload).hexdigest()} https://example.invalid/app.zip\n")
         if HOST:
-            result = subprocess.run(["build/host/check", "extract", desc, dest, root / "second"],
+            result = subprocess.run(["build/host/check", "extract", desc, dest, root / "second", str(jobs)],
                                     input=payload, capture_output=True, timeout=30)
             self.assertEqual(result.returncode, int(not valid), result.stderr)
             self.assertNotIn(b"Sanitizer", result.stderr)
@@ -90,22 +90,22 @@ class FastZip(unittest.TestCase):
             self.assertIn(f"CRC-32 {level} VPCLMULQDQ", line)
 
     def test_parallel_blocks_and_stream(self):
-        sizes = (0, 10, 65536, 65537, 170001, 400002, CAP, CAP + 1)
+        sizes = (0, 10, 65536, 65537, 170001, 400002, (4 << 20) + 1, CAP, CAP + 1)
         files = {f"tree/file{i}": bytes([65 + i]) * size for i, size in enumerate(sizes)}
         files["stored"] = b"stored" * 8000
         payload = archive(files)
-        for jobs in ((4,) if HOST else (1, 8)):
+        for jobs in ((16,) if HOST else (2, 16)):
             with self.subTest(jobs=jobs):
                 dest = self.extract(payload, jobs=jobs)
                 for path, body in files.items():
                     self.assertEqual((dest / path).read_bytes(), body)
 
     def test_crc_and_exact_lengths(self):
-        for size in (65537, CAP + 1):
+        for size in (65537, (4 << 20) + 1, CAP + 1):
             payload = archive({"file": b"x" * size})
             for case in ("crc", "truncated", "trailing", "too short", "too long"):
                 with self.subTest(size=size, case=case):
-                    self.extract(damage(payload, case), valid=False)
+                    self.extract(damage(payload, case), jobs=16, valid=False)
 
 
 if __name__ == "__main__":

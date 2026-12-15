@@ -100,7 +100,8 @@ typedef struct {
   bool active, blake3, hardware;
 } Hash;
 
-enum { SLOTS = 4 };
+// Four archive digests and a dedicated foreground chunk digest.
+enum { SLOTS = 5 };
 static Hash slots[SLOTS];
 
 bool artifact_init(unsigned slot, bool blake3) {
