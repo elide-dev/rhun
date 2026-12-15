@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.9.0](https://github.com/elide-dev/rhun/compare/release-please-0.8.0...release-please-0.9.0) (2026-12-15)
+
+
+### Features
+
+* stream archive verification, pipeline offline installs and verify GitHub releases ([#26](https://github.com/elide-dev/rhun/issues/26)) ([27621b9](https://github.com/elide-dev/rhun/commit/27621b93718166218fa61a7b05cbe750f7804328))
+* verify trusted installer stages and enforce CI policy in one call ([#32](https://github.com/elide-dev/rhun/issues/32)) ([7112328](https://github.com/elide-dev/rhun/commit/7112328a0bc90402c1048604ba2f4efeaeda7b66))
+
+
+### Bug Fixes
+
+* fit 128 attested distributions and identify invalid proof rows ([#36](https://github.com/elide-dev/rhun/issues/36)) ([dae3756](https://github.com/elide-dev/rhun/commit/dae37560cb2ff2683e36038b4861d4c90fe24e8d))
+
 ## 0.8 (2026-12-14)
 
 **Rhun now overlaps downloads and verification with installation.** For example, `--with-python` can fetch Python while the base runtime downloads and unpacks. Rhun checks each archive before extraction, applies overlays in order and publishes the tree only when every required component succeeds. Use `--jobs 1` for lower memory and temporary disk use.
