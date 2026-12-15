@@ -197,10 +197,14 @@ fn legacyDescriptor(record: Record, data: Bytes, release: *const a.Release) void
 
 // A newer policy flag must never be interpreted as an older product variant.
 fn compatible(record: Record, args: []const [*c]u8) void {
+    var pinned = false;
+    var components = false;
     for (args) |arg| {
         const full = c.span(arg);
         if (!mem.startsWith(u8, full, "--")) continue;
         const name = mem.sliceTo(full[2..], '=');
+        if (mem.startsWith(u8, name, "with-")) components = true;
+        if (mem.eql(u8, name, "install-digest")) pinned = true;
         if (@import("cli.zig").lookup(name) == null) continue;
         for (latest[common.len..]) |feature| {
             if (mem.eql(u8, feature, name) and !record.supports(feature)) die("installer option requires a newer stage");
@@ -208,6 +212,9 @@ fn compatible(record: Record, args: []const [*c]u8) void {
         if ((mem.eql(u8, name, "no-summary") and !record.supports("github-actions")) or
             (mem.eql(u8, name, "events") and !mem.eql(u8, full, "--events=jsonl"))) die("installer option requires a newer stage");
     }
+    // Older stages clear the base digest before choosing each overlay.
+    if (pinned and components and !record.supports("component-digest"))
+        die("pinned components require --current-policy with --strict-ci and --component-digest");
 }
 
 pub fn verify(base: Bytes, data: Bytes, cfg: *a.Config, release: *a.Release, options: []const [*c]u8, run: ?[]const [*c]u8) bool {

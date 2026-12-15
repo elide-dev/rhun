@@ -11,6 +11,7 @@ from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
+import zipfile
 import zlib
 
 from native_descriptor import signing_key
@@ -164,6 +165,23 @@ class Immutable(unittest.TestCase):
             self.build(ZIP_DESC.replace(PY_ROW, row))
             self.plan(BUNDLE, ELIDE, REQUIRE)
             self.invoke("--plan", BUNDLE, ELIDE, "--with-python", error=MISMATCH)
+
+    def test_rejected_embedded_evidence_event(self):
+        # Change a covered subject in an unsigned installer, keeping the ZIP
+        # checksums valid so the embedded release check is what fails.
+        self.build(ZIP_DESC + directive(ELIDE))
+        with zipfile.ZipFile(self.app) as archive:
+            descriptor = archive.read("elide.run")
+        changed = descriptor.replace(SHA.encode(), b"1" * 64)
+        before = zlib.crc32(descriptor).to_bytes(4, "little")
+        after = zlib.crc32(changed).to_bytes(4, "little")
+        image = self.app.read_bytes().replace(descriptor, changed)
+        self.assertEqual(image.count(before), 2)
+        self.app.write_bytes(image.replace(before, after))
+        out = self.invoke("--events=jsonl-v2", error="invalid GitHub release attestation")
+        result, = [json.loads(line) for line in out.splitlines()]
+        self.assertEqual((result["event"], result["ok"], result["release_verification"]),
+                         ("result", False, "rejected"))
 
     def test_invalid_evidence_is_never_ignored(self):
         self.build(ZIP_DESC)

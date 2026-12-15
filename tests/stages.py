@@ -60,8 +60,11 @@ def check(root, history):
     with zipfile.ZipFile(archive, "w") as z:
         z.writestr("hello.txt", b"Rhun")
     payload = archive.read_bytes()
+    overlay = b"Python"
     source.write_bytes((f"App 1.2 39\n{OS} {ARCH} base default zip {len(payload)} {sha(payload)} "
-                        "https://example.invalid/app.zip\n").encode())
+                        "https://example.invalid/app.zip\n"
+                        f"component python {OS} {ARCH} base default zip {len(overlay)} {sha(overlay)} "
+                        "https://example.invalid/python.zip\n").encode())
     unsigned = root / "unsigned.exe"
     call(source, unsigned)
     with signing_key(root) as (key, sign):
@@ -104,6 +107,10 @@ def check(root, history):
             options = ["--plan", "--json", "--prefix", "a path with spaces"]
             plan = json.loads(call("--run", key, setup, ALL, "--", *options))
             assert plan["signed"] and plan["destination"] == options[-1]
+            pinned = ["--install-digest", sha(payload), "--with-python"]
+            call("--run", key, setup, ALL, "--", *options, *pinned, rejected=True)
+            call("--run-stdin", key, ALL, "--", "--with-python", f"--install-digest={sha(payload)}",
+                 *options, data=original, rejected=True)
             for mode in ("--run", "--run-stdin"):
                 args = [mode, key, setup] if mode == "--run" else [mode, key]
                 data = original if mode == "--run-stdin" else b""
@@ -111,6 +118,10 @@ def check(root, history):
                 call(*args, *options, data=data, rejected=True)
                 plan = json.loads(call(*args, "--strict-ci", *options, data=data))
                 assert plan["signed"] and plan["sha256"] == sha(payload)
+                call(*args, "--strict-ci", *options, *pinned, data=data, rejected=True)
+                plan = json.loads(call(*args, "--strict-ci", *options, *pinned,
+                                       f"--component-digest=python:sha256:{sha(overlay)}", data=data))
+                assert plan["components"][0]["sha256"] == sha(overlay)
             if version != "0.9":
                 for flag in ("--strict-ci", "--expect-release=a/b@v1.2", "--component-digest=x",
                              "--allow-origin=https://example.invalid", "--events=jsonl-v2"):

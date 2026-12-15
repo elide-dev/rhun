@@ -89,7 +89,10 @@ process could replace the file between commands.
 
 By default the authenticated installer runs with its own feature set.
 Rhun rejects newer CI policy flags on historical stages before launching
-them. To apply the builder's current checks to an older signed portable
+them. Historical stages cannot pin components. Combining `--install-digest`
+with `--with-NAME` requires current policy and a
+[pin for every component](guide.md#pin-the-base-and-components).
+To apply the builder's current checks to an older signed portable
 release, explicitly request `--current-policy` and pass `--strict-ci` to
 the installer.
 
