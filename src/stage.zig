@@ -8,6 +8,7 @@ const selection = @import("selection.zig");
 const events = @import("events.zig");
 const upgrade = @import("upgrade.zig");
 const immutable = @import("immutable.zig");
+const fetch = @import("fetch.zig");
 const artifact = @import("artifact.zig");
 const digest = @import("digest.zig");
 const pipeline = @import("pipeline.zig");
@@ -16,6 +17,11 @@ const Payload = @import("apple.zig").Payload;
 const Str = [*c]const u8;
 const eq = c.eq;
 const die = a.die;
+
+fn rejectRelease(message: Str) noreturn {
+    events.release(.rejected);
+    die(message);
+}
 
 extern const licenses: u8;
 extern fn stage_config(*a.Config) void;
@@ -182,10 +188,11 @@ const Flags = struct {
     no_reports: bool = false,
     require_sandbox: bool = false,
     release_bundle: Str = null,
+    network: fetch.Policy = .{},
     require_release: bool = false,
     allow_native: bool = false,
     json: bool = false,
-    jsonl: bool = false,
+    jsonl: ?events.Version = null,
     actions: bool = false,
     no_summary: bool = false,
     github: bool = false,
@@ -194,6 +201,7 @@ const Flags = struct {
     variant: Str = "default",
     request: selection.Request = .{},
     components: [64][]const u8 = @splat(""),
+    pins: digest.ComponentPins = .{},
     noninteractive: bool = false,
     debug: bool = false,
     trace: bool = false,
@@ -254,6 +262,7 @@ fn arguments(args: []const [*c]u8, plan: *a.Plan) Flags {
             .@"require-sandbox" => f.require_sandbox = true,
             .@"require-attestation" => plan.require_attestation = true,
             .@"require-release-attestation" => f.require_release = true,
+            .@"strict-ci" => f.network.strict_ci = true,
             .yes, .noninteractive => f.noninteractive = true,
             .plain, .@"no-color" => app.plain = true,
             .@"no-banner" => f.no_banner = true,
@@ -266,8 +275,9 @@ fn arguments(args: []const [*c]u8, plan: *a.Plan) Flags {
             .@"github-actions" => f.actions = true,
             .@"no-summary" => f.no_summary = true,
             .events => {
-                if (!eq(value, "jsonl")) die("use --events=jsonl");
-                f.jsonl = true;
+                const version: events.Version = if (eq(value, "jsonl")) .v1 else if (eq(value, "jsonl-v2")) .v2 else die("use --events=jsonl or --events=jsonl-v2");
+                if (f.jsonl != null and f.jsonl != version) die("choose one installation output mode");
+                f.jsonl = version;
                 continue;
             },
             .@"add-path", .@"no-path" => {
@@ -278,7 +288,7 @@ fn arguments(args: []const [*c]u8, plan: *a.Plan) Flags {
             },
             .register => plan.integration.reg = true,
             .@"no-proxy" => f.no_proxy = true,
-            .skin, .shell, .proxy, .prefix, .archive, .jobs, .mbps, .libc, .@"install-dir", .@"install-digest", .@"installer-format", .@"release-bundle" => {
+            .skin, .shell, .proxy, .prefix, .archive, .jobs, .mbps, .libc, .@"install-dir", .@"install-digest", .@"component-digest", .@"installer-format", .@"release-bundle", .@"expect-release", .@"allow-origin" => {
                 const v = value orelse blk: {
                     i += 1;
                     if (i >= args.len or args[i][0] == 0 or c.strncmp(args[i], "--", 2) == 0 or eq(args[i], "-h") or eq(args[i], "-y"))
@@ -302,6 +312,14 @@ fn arguments(args: []const [*c]u8, plan: *a.Plan) Flags {
                         if (f.release_bundle != null) die("duplicate --release-bundle");
                         f.release_bundle = v;
                     },
+                    .@"expect-release" => {
+                        if (f.network.expected != null) rejectRelease("duplicate --expect-release");
+                        f.network.expected = immutable.Origin.parse(c.span(v)) orelse rejectRelease("expected --expect-release=OWNER/REPO@TAG");
+                        f.require_release = true;
+                    },
+                    .@"allow-origin" => {
+                        if (!f.network.allowed.add(c.span(v))) die("expected up to 64 --allow-origin=https://HOST[:PORT] values");
+                    },
                     .libc => {
                         if (f.request.libc.len != 0 or (!eq(v, "glibc") and !eq(v, "musl"))) die("choose one --libc=glibc or --libc=musl");
                         f.request.libc = c.span(v);
@@ -309,6 +327,9 @@ fn arguments(args: []const [*c]u8, plan: *a.Plan) Flags {
                     .@"installer-format" => {
                         if (f.request.format.len != 0) die("choose one archive format");
                         f.request.format = selection.archiveFormat(c.span(v)) orelse die("choose one archive format");
+                    },
+                    .@"component-digest" => {
+                        if (!f.pins.add(c.span(v))) die("expected one --component-digest=NAME:sha256:HEX or NAME:blake3:HEX per component");
                     },
                     .@"install-digest" => {
                         if (f.request.digest.len != 0 or digest.parse(c.span(v)) == null) die("expected a single lowercase SHA-256 or blake3:HEX digest");
@@ -328,10 +349,26 @@ fn arguments(args: []const [*c]u8, plan: *a.Plan) Flags {
         }
         if (value != null) die("unexpected option value");
     }
+    if (f.pins.count != 0 or (f.request.digest.len != 0 and plan.component_count != 0)) {
+        if (f.request.digest.len == 0 or !f.pins.covers(f.components[0..plan.component_count]))
+            die("pin the base with --install-digest and every requested component with --component-digest");
+        if (!app.signed_stage) die("component pins require a signed installer");
+    }
+    if (options.builder and !f.network.strict_ci) die("--current-policy requires --strict-ci");
+    if (f.network.strict_ci) {
+        if (plan.interactive or f.allow_native or f.allow_reports or plan.preserve or f.proxy != null or
+            plan.integration.add_path or plan.integration.reg or plan.integration.shell != null)
+            die("--strict-ci conflicts with interactive, native, integration, telemetry, proxy or preserve options");
+        f.noninteractive = true;
+        f.no_reports = true;
+        plan.integration.path_explicit = true;
+        app.plain = true;
+    }
+    if (f.network.constrained() and f.proxy == null) f.no_proxy = true;
     if (f.trace) app.plain = true;
-    if (f.actions and f.jsonl) die("choose one installation output mode");
+    if (f.actions and f.jsonl != null) die("choose one installation output mode");
     if (f.no_summary and !f.actions) die("--no-summary requires --github-actions");
-    if (f.actions or f.jsonl) {
+    if (f.actions or f.jsonl != null) {
         if (f.mode != .install or plan.interactive) die("machine output requires a noninteractive installation");
         app.plain = true;
         f.no_banner = true;
@@ -345,16 +382,23 @@ fn arguments(args: []const [*c]u8, plan: *a.Plan) Flags {
     if (plan.interactive and f.mode != .install) die("--interactive is only for installation");
     if (plan.require_attestation and (!app.signed_stage or !r.attested)) die("--require-attestation needs a signed installer and verified upstream provenance");
     if (f.require_release or f.release_bundle != null) {
+        if (f.network.expected != null and !app.signed_stage) rejectRelease("--expect-release requires a signed installer");
         switch (f.mode) {
             .help, .licenses, .version, .list => die("release verification requires an archive selection"),
             else => {},
         }
         // Read the named file before the plan sandbox denies filesystem access.
         if (f.release_bundle != null) {
-            if (r.release_repository[0] != 0) die("cannot override an embedded GitHub release attestation");
-            immutable.load(&r, f.release_bundle) catch die("invalid GitHub release bundle");
+            if (r.release_repository[0] != 0) rejectRelease("cannot override an embedded GitHub release attestation");
+            immutable.load(&r, f.release_bundle, f.network.expected) catch rejectRelease("invalid GitHub release bundle");
         }
-        if (r.release_repository[0] == 0) die("missing GitHub release attestation");
+        if (r.release_repository[0] == 0) {
+            events.release(.absent);
+            die("missing GitHub release attestation");
+        }
+        if (f.network.expected) |expected| {
+            if (!expected.matches(&r)) rejectRelease("GitHub release does not match --expect-release");
+        }
     }
     // Record terminal eligibility before a sandbox closes stdin.
     if (f.mode == .install or f.mode == .plan) a.report_policy(plan, f.allow_reports, f.no_reports);
@@ -447,7 +491,7 @@ fn acquire(plan: *const a.Plan, archive: Str, asset: *const a.Asset, native: boo
     var hasher = artifact.Hasher.init(asset, 0);
     if (archive != null) {
         if (pipeline.readLocal(archive, buf[0..mapped], null, &hasher)) |reason| transferFailure(reason);
-    } else if (!@import("fetch.zig").fetch(asset, buf, &hasher)) transferFailure("download failed");
+    } else if (!fetch.fetch(asset, buf, &hasher)) transferFailure("download failed");
     events.complete(if (archive != null) .read else .download, asset);
     checkTransfer();
     a.report_phase(a.VERIFY_ERROR);
@@ -515,34 +559,54 @@ fn install(plan: *a.Plan, animated: bool, root: Str) c_int {
     return 0;
 }
 
-export fn main(argc: c_int, argv: [*c][*c]u8) c_int {
+comptime {
+    if (!options.builder) @export(&main, .{ .name = "main" });
+}
+fn main(argc: c_int, argv: [*c][*c]u8) callconv(.c) c_int {
+    return run(argv[0..@intCast(argc)], null);
+}
+
+// The trusted builder has already authenticated the exact stage, publisher
+// and envelope. Consume only its verified release, never the older code.
+pub fn runVerified(release: *const a.Release, args: []const [*c]u8) c_int {
+    if (!options.builder) @compileError("only the trusted builder can supply a verified release");
+    return run(args, release);
+}
+
+fn run(args: []const [*c]u8, verified: ?*const a.Release) c_int {
     // Open the requested stream before self-verification, so handled startup
     // failures also produce exactly one result. Full validation follows below.
-    const args = argv[0..@intCast(argc)];
-    var jsonl = false;
+    var jsonl: ?events.Version = null;
     var actions = false;
     var summary = true;
     for (args[1..]) |arg| {
-        if (eq(arg, "--events=jsonl")) jsonl = true;
+        if (eq(arg, "--events=jsonl")) jsonl = .v1;
+        if (eq(arg, "--events=jsonl-v2")) jsonl = .v2;
         if (eq(arg, "--github-actions")) actions = true;
         if (eq(arg, "--no-summary")) summary = false;
     }
-    if (actions or jsonl) {
+    if (actions or jsonl != null) {
         os_ignore_pipe();
         @import("report.zig").beforeRedirection();
-        events.open(actions and !jsonl, summary);
+        events.open(jsonl, summary);
     }
-    inspectSelf();
-    if (options.macos and ((argc == 2 and eq(argv[1], "--gui")) or ((argc == 1 or (argc == 2 and c.strncmp(argv[1], "-psn_", 5) == 0)) and bundle()))) return macos_gui(&r);
+    if (options.builder) {
+        r = verified.?.*;
+    } else {
+        inspectSelf();
+        if (options.macos and ((args.len == 2 and eq(args[1], "--gui")) or ((args.len == 1 or (args.len == 2 and c.strncmp(args[1], "-psn_", 5) == 0)) and bundle()))) return macos_gui(&r);
+    }
     var plan = mem.zeroes(a.Plan);
     const app = &plan.app;
     app.release = &r;
-    app.signed_stage = options.signed_stage;
+    app.signed_stage = options.signed_stage or options.builder;
+    events.inspected(app);
     const flags = arguments(args, &plan);
     if (jsonl != flags.jsonl or actions != flags.actions) die("unexpected output flag as option value");
-    @import("fetch.zig").github = flags.github;
+    fetch.github = flags.github;
+    fetch.policy = flags.network;
     if (!flags.no_banner) {
-        if (options.signed_stage) {
+        if (app.signed_stage) {
             _ = c.fputs("OpenPGP signature and stage SHA-256 verified\n", c.stderr());
             if (r.attested) _ = c.fputs("Upstream build signatures and GitHub provenance verified against signed keys\n", c.stderr());
         } else _ = c.fputs("Unsigned development installer\n", c.stderr());
@@ -599,7 +663,7 @@ fn execute(plan: *a.Plan, f: Flags) c_int {
         }
     }
     const choices = choicesFor(request, system, arch, f.variant, plan.archive);
-    const offline = mode == .plan or mode == .preview or plan.archive != null or plan.interactive or f.tool_cache or r.release_repository[0] != 0;
+    const offline = f.network.constrained() or f.pins.count != 0 or mode == .plan or mode == .preview or plan.archive != null or plan.interactive or f.tool_cache or r.release_repository[0] != 0;
     var mbps = f.mbps;
     if (choices.count > 1 and mbps == 0) {
         os_ignore_pipe();
@@ -609,7 +673,7 @@ fn execute(plan: *a.Plan, f: Flags) c_int {
     if (f.debug or f.trace) _ = c.fprintf(c.stderr(), "Selected %s-%s %s %s %s (%llu bytes), %d workers\n", system, arch, &best.flavor, &best.libc, &best.format, best.size, jobs);
     for (f.components[0..plan.component_count], 0..) |component, i| {
         request.component = component;
-        request.digest = "";
+        request.digest = f.pins.get(component) orelse "";
         request.libc = if (best.libc[0] == 'g') "glibc" else c.span(&best.libc);
         const archive = plan.component_archives[i];
         if ((plan.archive == null) != (archive == null)) die("supply --archive FILE and --with-NAME=FILE together for an offline installation");
@@ -618,9 +682,10 @@ fn execute(plan: *a.Plan, f: Flags) c_int {
             os_ignore_pipe();
             mbps = a.sample_mbps(candidates.pick(100, jobs).?);
         }
-        plan.components[i] = candidates.pick(if (mbps == 0) 100 else mbps, jobs) orelse die("unsupported component for selected distribution");
+        plan.components[i] = candidates.pick(if (mbps == 0) 100 else mbps, jobs) orelse die(if (request.digest.len != 0) "pinned digest does not match a compatible component" else "unsupported component for selected distribution");
     }
     const native = a.native_asset(best);
+    if (native and f.network.strict_ci) die("--strict-ci requires a portable archive");
     if (f.allow_native and !native) die("--allow-native requires a native distribution");
     if (native) {
         if (!options.signed_stage) die("native installers require a signed descriptor");
@@ -632,11 +697,13 @@ fn execute(plan: *a.Plan, f: Flags) c_int {
     app.asset = best;
     app.jobs = jobs;
     if (r.release_repository[0] != 0) {
-        if (!immutable.selected(plan)) die("selected archive does not match the GitHub release attestation");
+        if (!immutable.selected(plan)) rejectRelease("selected archive does not match the GitHub release attestation");
         if (!f.no_banner) _ = c.fprintf(c.stderr(), "GitHub release verified for %s @ %s\n", &r.release_repository, &r.release_tag);
     }
-    events.selected(plan);
+    events.release(if (r.release_repository[0] != 0) .verified else .absent);
+    if (!f.network.selected(plan)) die("selected archive origin is not allowed by --allow-origin");
     if (f.tool_cache) @import("tool_cache.zig").prepare(plan);
+    events.selected(plan, f.tool_cache);
     app.preview = mode == .preview;
     if (app.preview) {
         if (!a.ui_start(app.*)) _ = c.printf("%s %s | %s-%s | simulated preview\n", &r.name, &r.version, system, arch);

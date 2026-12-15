@@ -154,6 +154,21 @@ For portable archives where you control the checksum, **BLAKE3-256** can use SIM
 
 Rhun hashes the bytes it stages for extraction. The signed row selects one algorithm, even on a cache hit. Use `--trace` to see each backend. The JSON plan reports `sha256` or `blake3` for the base and each component. Installer signatures, stage checksums and native publisher checks retain their existing algorithms.
 
+### Pin the base and components
+
+For a signed installer, pass the approved base digest and one digest per requested component. The values can come from an independently checked plan.
+
+```sh
+sh ./installer.exe --with-python \
+  --install-digest="sha256:$BASE_SHA256" \
+  --component-digest="python:sha256:$PYTHON_SHA256" \
+  --no-path --no-telemetry --prefix "$HOME/tools/product"
+```
+
+Use `NAME:sha256:HEX` or `NAME:blake3:HEX` for each component. Repeat `--component-digest` for multiple names. A pinned install with components requires a signed installer and a complete set of pins. If you previously used only `--install-digest` with `--with-NAME`, add the component pins. Base-only and unpinned installs keep their existing behavior.
+
+A pin can only narrow the signed choices. The base and components can use different formats. Changing bandwidth, workers, mirrors or CPUs must still yield the approved digests. Rhun rejects missing, duplicate, extra and incompatible pins before probing a server or reading the cache. It checks the actual bytes even for local files and cache hits.
+
 ### Stable destinations and components
 
 Place these independent directives before the first distribution row to enable Elide's defaults.
@@ -399,6 +414,8 @@ sh build/rhun.exe --seal release.gpg elide.run elide.run.sig install.exe
 sh build/rhun.exe --verify release.gpg install.exe
 ```
 
+The builder trusts its own exact installer stage by default. See [trusted installer stages](stages.md) to verify older installers, inspect capabilities or enforce the current CI policy without launching an older stage.
+
 You can move the signing step to an offline machine. Return the exact descriptor and detached signature to the same builder. Use `unzip -p install.exe elide.run` to inspect what you are shipping.
 
 > **Verify the installer before first use.** A self-check starts after executable code is already running. Someone who replaces the entire installer can replace its verifier and key. Use `--verify` with an independently trusted matching builder and public key, or authenticate the final executable through your distribution channel.
@@ -426,7 +443,7 @@ sh build/elide-install.exe --release-bundle release.json \
   --require-release-attestation --plan --json
 ```
 
-Repeat both flags on install. Bundle verification needs no token or network call. Supply local archive files to keep the whole install offline. A local bundle must match the canonical `https://github.com/OWNER/REPO/releases/download/TAG/NAME` URL in each selected row or its `github` alternate. The tag must match exactly and correspond to the product version, allowing a leading `v`.
+Repeat both flags on install. Bundle verification needs no token or network call. Supply local archive files to keep the whole install offline. By default, a local bundle must match the canonical `https://github.com/OWNER/REPO/releases/download/TAG/NAME` URL in each selected row or its `github` alternate. The tag must match exactly and correspond to the product version, allowing a leading `v`.
 
 To embed the proof, add a line after the last distribution and before any `@github-v1` line. Replace the final placeholder with the compact single-line JSON bundle, or `zlib:` followed by standard base64 of its zlib-compressed bytes.
 
@@ -441,6 +458,28 @@ Rhun checks the GitHub signing chain, identity, timestamp, signed payload and re
 The plan reports `verified_release` with repository, tag, commit, issuer, identity and predicate type, and `release_subject` with name and SHA-256 on each selection. These fields are null when no proof is supplied. `--require-release-attestation` rejects that case. Combine it with `--require-attestation` to also require an OpenPGP-signed installer and upstream build provenance. Authenticate the installer separately in all cases.
 
 Rhun embeds [GitHub trust material](../src/github_roots.zig) for the [GitHub CLI release policy](https://github.com/cli/cli/blob/trunk/pkg/cmd/release/shared/attestation.go). Maintainers can refresh it from the [authenticated trusted root](https://cli.github.com/manual/gh_attestation_trusted-root) with [the generator](../scripts/github_roots.py). Review rotations before the last signing window expires in November 2027. Unknown signing windows fail closed.
+
+### Pin a release and install in one CI invocation
+
+Use a trusted builder and an independently authenticated publisher key. For example, to install Elide 1.6.4 from its CDN-only descriptor, save the raw release bundle and pass the signed installer on stdin. The wrapper supplies the expected identity and permitted archive origins from its own configuration.
+
+```sh
+gh release verify v1.6.4 --repo elide-dev/elide \
+  --format json --jq '.attestation.bundle' > release.json
+sh ./rhun.exe --run-stdin publisher.gpg --trusted-stages 0.8,current --current-policy -- \
+  --strict-ci --allow-origin=https://dl.elide.dev \
+  --expect-release=elide-dev/elide@v1.6.4 --require-release-attestation \
+  --release-bundle release.json --with-python --events=jsonl-v2 \
+  --prefix "$RUNNER_TEMP/elide" < installer.exe
+```
+
+The legacy installer predates these flags. `--trusted-stages` explicitly admits its stage and `--current-policy` applies the trusted builder's installer policy to the verified descriptor. For an installer built with this exact builder, omit both builder flags. Omit `--release-bundle` when the descriptor embeds the proof. No separate `--plan` is necessary.
+
+* `--expect-release` requires a signed installer and implies `--require-release-attestation`. The repository and tag are case-sensitive. A tag of `v1.6.4` may describe product version `1.6.4`, but a pin of `@1.6.4` cannot match that tag. The pin lets a sidecar authenticate a CDN-only descriptor. Each selected filename and SHA-256 must match a distinct GitHub subject, including every requested overlay. Conflicting GitHub release URLs are rejected.
+* Repeat `--allow-origin` for each allowed HTTPS origin, up to 64. Supply a hostname and optional decimal port, with no wildcard, credentials, path, query or fragment. Host matching ignores case and the default port is 443. Rhun checks the URL selected for the base and each component, including any `--github` preference, before transferring bytes. It checks each redirect before contacting its destination. A blocked hop ends the download. Without this option there is no host allowlist.
+* `--strict-ci` forces a portable, noninteractive install with direct connections. It disables reporting even when the descriptor or environment enables it, and skips PATH edits, launcher links and registry integration. It rejects conflicting options including `--interactive`, `--allow-native`, `--add-path`, `--shell`, `--register`, `--telemetry`, `--proxy` and `--preserve-installer`. Supply an explicit destination under a trusted parent.
+
+Any of these three options disables bandwidth probes and ignores ambient proxy settings and `GITHUB_TOKEN`. Fetch the raw proof separately if authentication is needed. The archive policy applies to Rhun downloads. Authenticate the builder and configure the wrapper's own downloads independently.
 
 ## Give users an install command
 
@@ -588,6 +627,9 @@ For a new version, independently review the runtime commit and update `VERSION` 
 | `--require-attestation` | Reject unsigned installers and missing upstream proof |
 | `--release-bundle FILE` | Verify a local GitHub release attestation |
 | `--require-release-attestation` | Require verified GitHub release subjects for the base and every selected component |
+| `--expect-release OWNER/REPO@TAG` | Require a signed installer and an exact [GitHub release identity](#pin-a-release-and-install-in-one-ci-invocation) |
+| `--allow-origin https://HOST[:PORT]` | Restrict archive requests and redirects. Repeat for additional hosts or ports |
+| `--strict-ci` | Install a portable archive without prompts, PATH or registry integration, proxy routing or telemetry |
 | `--add-path` · `--no-path` · `--shell NAME` | Enable or skip PATH integration. Select the Unix profile explicitly if needed |
 | `--register` | Register the launcher in Windows App Paths for the current user |
 | `--proxy URL` · `--no-proxy` | Override proxy routing or connect directly |
@@ -598,9 +640,10 @@ For a new version, independently review the runtime commit and update `VERSION` 
 | `--installer-format FMT` | Require a published `txz`, `tgz`, `tzst`, `zip` or `store` for the base and selected components |
 | `--github` | Prefer [GitHub release assets](distribution.md#github-release-assets) for rows that provide them |
 | `--tool-cache` | Reuse and reverify archive bytes under `RUNNER_TOOL_CACHE` during an online portable install |
-| `--events=jsonl` | Stream [versioned installation events](events.md) to stdout |
+| `--events=jsonl`, `--events=jsonl-v2` | Stream [installation events](events.md) to stdout. Version 2 adds archive choices, transfer details and verification status |
 | `--github-actions` · `--no-summary` | Emit [Actions workflow commands](actions.md). Add `--no-summary` to skip writing the job summary |
 | `--install-digest HASH` | Pin the base download to a specific descriptor digest |
+| `--component-digest PIN` | [Pin each selected component](#pin-the-base-and-components) by name, algorithm and digest |
 | `--preserve-installer` | Keep verified downloads by original filename in the current directory. Refuse to overwrite files |
 | `--debug` · `--trace` | Print selection details or include per-archive digests on stderr |
 | `--no-color` · `--no-banner` | Use plain output or skip the startup banner |

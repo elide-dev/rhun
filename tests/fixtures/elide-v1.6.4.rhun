@@ -1,0 +1,32 @@
+Elide 1.6.4 39 aurora #A58AFF #28BBFF #4EEBCD
+destination xdg elide ELIDE_HOME
+manifest .elide-manifest
+launcher elide
+interactive on
+question method How would you like to install Elide?
+question path Add Elide to your user PATH?
+question cleanup Archive a previous Elide installation?
+question confirm Install Elide with these settings?
+linux amd64 base default musl zip 273473488 db949aa9a9c36117d2d427373d39ac1554f037c5d1a18bd21011359444199786 https://dl.elide.dev/artifacts/release/1.6.4/elide.linux-amd64-musl.zip
+linux amd64 base default musl tgz 273001947 a62cf727a93dcf9f4e45922570a36ec447d439287d3b9d2ed093a288b00b20a8 https://dl.elide.dev/artifacts/release/1.6.4/elide.linux-amd64-musl.tgz
+linux amd64 base default musl txz 205231596 d1e8ac185239d100ee225c2c83cbf21f690e915748c90a0fcdf94b5c9565d3ee https://dl.elide.dev/artifacts/release/1.6.4/elide.linux-amd64-musl.txz
+linux amd64 base default glibc>=2.17 zip 671519713 1d20070b4df4e35c6aec828963e80966eaba4cbdc92dc89f544b4a63fb276a98 https://dl.elide.dev/artifacts/release/1.6.4/elide.linux-amd64.zip
+linux amd64 base default glibc>=2.17 tgz 669967918 daaf0e1db5b18ba0bfbb8193bbb2c2cb0f730a944e63fc19161fcf440d4339a1 https://dl.elide.dev/artifacts/release/1.6.4/elide.linux-amd64.tgz
+linux amd64 base default glibc>=2.17 txz 471950632 0eb9c2bb1dca1d0f4d4c457f0f227f2441193de56c0c0f4bd3aee6017a5e1fc9 https://dl.elide.dev/artifacts/release/1.6.4/elide.linux-amd64.txz
+linux arm64 base default zip 632307100 aa30aa86ab226f7a447251d2d037c993a635d4db297c85eb581bc1f62fc78da5 https://dl.elide.dev/artifacts/release/1.6.4/elide.linux-arm64.zip
+linux arm64 base default tgz 631075705 c43397e53859776841b8fd34fa0a16ae618a630be28ea2559c97c4ec7d58b139 https://dl.elide.dev/artifacts/release/1.6.4/elide.linux-arm64.tgz
+linux arm64 base default txz 435941988 ca717e10f2e4329bd880b719a1138934c4503e15991fc515e2d370bf8b7ef4fc https://dl.elide.dev/artifacts/release/1.6.4/elide.linux-arm64.txz
+macos arm64 base default zip 610998201 b26ebafc8a7a629e40ba55f7c68d16d29d398f5373feeeda6a1e0d71e0b86789 https://dl.elide.dev/artifacts/release/1.6.4/elide.macos-arm64.zip
+macos arm64 base default tgz 610141193 7f3301617e324db776e11639049f88d41ad6a9941d6b79b779c1b30d0274ca11 https://dl.elide.dev/artifacts/release/1.6.4/elide.macos-arm64.tgz
+macos arm64 base default txz 427873796 2055590026ceef911a7d606a50148cefcf5bde0fc32d6495ca78eccb328293bd https://dl.elide.dev/artifacts/release/1.6.4/elide.macos-arm64.txz
+windows amd64 base default zip 581727573 34ba8fb6f069ca98de633e6838d972e5108b2d53b8fb31b38116972de7182dfb https://dl.elide.dev/artifacts/release/1.6.4/elide.windows-amd64.zip
+component python linux amd64 base default glibc>=2.17 zip 478652832 c55b7bc027c92bb07edf364a0d0c4ef3b5107308897c5de262e6324cca581803 https://dl.elide.dev/artifacts/release/1.6.4/elide.python.linux-amd64.zip
+component python linux amd64 base default glibc>=2.17 tgz 477581151 65e40e055a3d26908be80b73eb2a8d90fe90997be7f098da55967844485781ab https://dl.elide.dev/artifacts/release/1.6.4/elide.python.linux-amd64.tgz
+component python linux amd64 base default glibc>=2.17 txz 345228392 19afbea0c562070e41664b25abb5ed898c0ba6ed3785698ff04f8943b5f0558e https://dl.elide.dev/artifacts/release/1.6.4/elide.python.linux-amd64.txz
+component python linux arm64 base default zip 413198308 d54a925b15723629b461e121fd509a9ddcb2a992676532434dc9d3aaa4b9e997 https://dl.elide.dev/artifacts/release/1.6.4/elide.python.linux-arm64.zip
+component python linux arm64 base default tgz 412122079 eac037c5c49d197a6e18dda7f9c61c4cd7afe0bedb27310d0bf96ed352d9fa4f https://dl.elide.dev/artifacts/release/1.6.4/elide.python.linux-arm64.tgz
+component python linux arm64 base default txz 293355316 90ded5d6e268a2eaabc7be2dfb74641fc0ecba7051f215eb93187963e8dde899 https://dl.elide.dev/artifacts/release/1.6.4/elide.python.linux-arm64.txz
+component python macos arm64 base default zip 400088199 a931737c3ac802823bb34bc6e61943f0eefe0d11a3db9ff0035128ee91267892 https://dl.elide.dev/artifacts/release/1.6.4/elide.python.macos-arm64.zip
+component python macos arm64 base default tgz 399022544 81a05c3973d063ddb7fddc4ed1b3c67cd30a306ee0c81024df905288b2329b8c https://dl.elide.dev/artifacts/release/1.6.4/elide.python.macos-arm64.tgz
+component python macos arm64 base default txz 283620920 2c8dee1ca29ebe1a230d92e1641c3a2fa19725255d6fad5aee0010b12e93d5e6 https://dl.elide.dev/artifacts/release/1.6.4/elide.python.macos-arm64.txz
+component python windows amd64 base default zip 397625463 8bb5c3840fe7244a6faae4b82dd45d62b4203ce885e782764cb08c042ce99148 https://dl.elide.dev/artifacts/release/1.6.4/elide.python.windows-amd64.zip

@@ -68,6 +68,8 @@ def exercise(root):
         out, err = stage(flag, "--preview", "--plain")
         assert "graphical installer" in out and "Extracting" not in err
         stage(flag, "--require-attestation", "--plan", error="provenance")
+        stage(flag, "--strict-ci", "--plan", error="requires a portable archive")
+        stage(flag, "--strict-ci", "--verify-only", "--archive", payload, error="requires a portable archive")
         stage(flag, "--archive", "absent", error="--allow-native")
         for options in (["--prefix", "dest"], ["--add-path"], ["--shell", "sh"], ["--register"],
                         ["--list-files"], ["--mbps", "2"]):

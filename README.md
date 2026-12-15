@@ -64,7 +64,8 @@ Rhun decodes independent [ZIP entries](docs/zip.md), [XZ blocks and Zstandard fr
 </picture>
 
 - [Brand the terminal](docs/guide.md#style-the-installer) with skins, colors and guided prompts. Replace the [animation or layout in Zig](docs/guide.md#custom-terminal-renderers).
-- Stream [JSON Lines events](docs/events.md) with `--events=jsonl` or render [Actions groups and a job summary](docs/actions.md) with `--github-actions`.
+- Stream [JSON Lines events](docs/events.md) with `--events=jsonl-v2` for archive choices, transfer details and timings. Use `--events=jsonl` for version 1 or `--github-actions` for [Actions groups and a job summary](docs/actions.md).
+- [Verify and run signed installers](docs/stages.md) from a file or stdin. Pin trusted stages, the release identity and [each component digest](docs/guide.md#pin-the-base-and-components).
 - [Prefer GitHub release assets](docs/distribution.md#github-release-assets) with `--github`. Reverify cached downloads with `--tool-cache`.
 
 [Cargo](cargo-rhun/README.md) · [GitHub Actions](.github/ACTION.md) · [Bazel](bazel/README.md) · [Docker](docs/docker.md) · [TUF](integrations/tuf/README.md) · [Mac signing and notarization](docs/macos.md) · [Build and test Rhun](docs/quality.md)

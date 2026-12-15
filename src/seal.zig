@@ -38,7 +38,10 @@ export fn parse_checked(text: [*c]u8, release: [*c]a.Release) void {
     const r: *a.Release = release;
     if (!a.parse(text, r)) a.die("invalid release descriptor");
     if (r.release_bundle != null) {
-        @import("immutable.zig").embedded(r) catch a.die("invalid GitHub release attestation");
+        @import("immutable.zig").embedded(r) catch {
+            if (!options.host and !options.builder) @import("events.zig").release(.rejected);
+            a.die("invalid GitHub release attestation");
+        };
         r.release_bundle = null;
     }
     if (r.proof != null) {

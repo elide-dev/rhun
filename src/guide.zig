@@ -73,6 +73,7 @@ export fn help(app: a.Presentation) void {
     p.row("--plan --json", "Write a machine-readable plan to stdout.");
     if (portable) {
         p.row("--events=jsonl", "Stream local installation events to stdout.");
+        p.row("--events=jsonl-v2", "Include archive selection, transport and proof status.");
         p.row("--github-actions", "Group logs and append a GitHub step summary.");
         p.row("--no-summary", "Let the calling action own its summary.");
         p.row("--tool-cache", "Reuse verified archives in RUNNER_TOOL_CACHE.");
@@ -109,11 +110,14 @@ export fn help(app: a.Presentation) void {
     p.row("Install", "");
     p.row("-y, --yes, --noninteractive", "Run without questions (default).");
     p.row("--install-digest HASH", "Pin the base archive by SHA-256 or blake3:HEX.");
+    if (portable) p.row("--component-digest PIN", "Pin each --with-NAME by NAME:sha256:HEX or NAME:blake3:HEX.");
     if (native) p.row("--allow-native", "Open the verified GUI. Admin approval may follow.");
     p.row("--archive FILE", "Use a local copy with the expected digest.");
     p.row("--require-attestation", "Require signed stage and upstream proof.");
     p.row("--release-bundle FILE", "Verify a local GitHub release bundle offline.");
     p.row("--require-release-attestation", "Require GitHub release proof for every selection.");
+    p.row("--expect-release OWNER/REPO@TAG", "Require a signed stage and this exact GitHub release.");
+    p.row("--strict-ci", "Portable, direct and noninteractive. No PATH, registry or telemetry.");
     if (r.interactive) p.row("--interactive", "Review choices and confirm in a human terminal.");
     if (portable) {
         if (native) p.row("Archive installs", "");
@@ -126,6 +130,7 @@ export fn help(app: a.Presentation) void {
         p.row("--register", "Register App Paths for this Windows user.");
     }
     p.row("Network  /  TLS 1.3", "");
+    p.row("--allow-origin https://HOST[:PORT]", "Restrict downloads and redirects. Repeat for each origin.");
     p.row("--jobs N", "Use 1 to 16 workers for transfers and extraction.");
     if (portable) p.row("--mbps N", "Estimate transfer and decoding at this speed in Mb/s.");
     p.row("--proxy URL", "Override environment routing with HTTP or HTTPS.");

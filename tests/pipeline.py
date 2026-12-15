@@ -81,7 +81,7 @@ class Pipeline(unittest.TestCase):
         certificates(cls.root)
         cls.builder = fixture_builder(cls.root)
 
-    def check_events(self, text, error):
+    def check_events(self, text, error, version):
         self.assertNotIn("SECRET", text)
         records = [json.loads(line) for line in text.splitlines()]
         self.assertEqual(sum(r["event"] == "result" for r in records), 1)
@@ -90,7 +90,17 @@ class Pipeline(unittest.TestCase):
         active, seen, order = {}, set(), []
         for row in records:
             op, phase = row["op_id"], (row["phase"], row["component"])
-            self.assertEqual(row["v"], 1)
+            self.assertEqual(row["v"], version)
+            if row["event"] == "selection":
+                self.assertEqual(version, 2)
+                self.assertEqual(row["source"], "cdn")
+                continue
+            if version == 2 and row["phase"] == "download" and row["event"] in ("complete", "failure"):
+                if row["component"] != "base":
+                    self.assertEqual(row["transfer_mode"], "full")
+                    self.assertEqual((row["range_count"], row["retries"]), (0, 0))
+                if row["error"] == "download":
+                    self.assertEqual(row["transport_error"], "http")
             if row["event"] == "start":
                 self.assertNotIn(op, seen)
                 seen.add(op)
@@ -110,7 +120,7 @@ class Pipeline(unittest.TestCase):
         return order
 
     def install(self, jobs=2, names=("base", "python"), *, error=None, hold=(),
-                corrupt=None, reject=None, delay=False, actions=False, range_mode=None, resize=None):
+                corrupt=None, reject=None, delay=False, actions=False, range_mode=None, resize=None, version=1):
         archives = {n: archive(n, error == "overlay" and n == "python") for n in names}
         with TemporaryDirectory(dir=self.root) as tmp, serve(
                 self.root, RequestHandlerClass=Origin, archives=archives, hold=hold,
@@ -131,7 +141,8 @@ class Pipeline(unittest.TestCase):
             desc.write_text("".join(rows))
             run(self.builder, desc, setup)
             output = root / "events.jsonl"
-            output_mode = ["--github-actions", "--no-summary"] if actions else ["--events=jsonl"]
+            schema = "--events=jsonl-v2" if version == 2 else "--events=jsonl"
+            output_mode = ["--github-actions", "--no-summary"] if actions else [schema]
             args = ["sh", setup, "--no-proxy", "--no-telemetry", *output_mode,
                     "--jobs", str(jobs), "--prefix", dest, *[f"--with-{n}" for n in names[1:]]]
             with output.open("w") as out:
@@ -178,7 +189,7 @@ class Pipeline(unittest.TestCase):
                 self.assertFalse(stderr)
                 self.assertEqual((dest / "version").read_text(), names[-1])
                 return output.read_text(), server.requests
-            order = self.check_events(output.read_text(), error)
+            order = self.check_events(output.read_text(), error, version)
             if error:
                 self.assertEqual((dest / "version").read_text(), "previous")
                 self.assertEqual(set(dest.iterdir()), {dest / ".owned", dest / "version"})
@@ -222,7 +233,7 @@ class Pipeline(unittest.TestCase):
 
     def test_ranges_share_worker_budget_and_overlays_reuse_slots(self):
         names = ("base", "python", "extra", "three", "four", "five")
-        _, requests = self.install(jobs=5, names=names, hold=names[1:], delay=True)
+        _, requests = self.install(jobs=5, names=names, hold=names[1:], delay=True, version=2)
         self.assertEqual(sum(bool(r) for n, r in requests if n == "base"), 2)
         self.assertCountEqual([n for n, _ in requests if n != "base"], names[1:])
 
@@ -230,7 +241,7 @@ class Pipeline(unittest.TestCase):
         for bad, stalled in (("base", "python"), ("python", "base")):
             for kind, key in (("verify", "corrupt"), ("download", "reject")):
                 with self.subTest(bad=bad, error=kind):
-                    order, _ = self.install(error=kind, hold=(stalled,), **{key: bad})
+                    order, _ = self.install(error=kind, hold=(stalled,), version=2, **{key: bad})
                     self.assertIn(("failure", kind, bad), order)
                     self.assertNotIn(("start", "extract", bad), order)
 
