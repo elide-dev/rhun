@@ -138,6 +138,23 @@ class CompressedTar(unittest.TestCase):
                 self.assertEqual(plan["format"], expected)
             run(exe, "--plan", "--installer-format=bzip2", ok=False)
 
+    @unittest.skipIf(os.environ.get("RHUN_TAR_HOST"), "requires the installer CLI")
+    def test_prefer_close_formats(self):
+        with TemporaryDirectory() as tmp:
+            desc = Path(tmp) / "example.rhun"
+            exe = Path(tmp) / "installer.exe"
+            rows = [f"{OS} {ARCH} base default {fmt} {size} {str(i) * 64} https://example.invalid/a.{fmt}"
+                    for i, (fmt, size) in enumerate((("zip", 1000), ("tgz", 1010), ("txz", 1020), ("tzst", 1100)))]
+            for order in (rows, rows[::-1]):
+                desc.write_text("Example 1 39\n" + "\n".join(order) + "\n")
+                run(BUILDER, desc, exe)
+                for flags, expected in (([], "tzst"), (["--archive", "local.zip"], "zip"),
+                                        (["--install-digest", "2" * 64], "txz"),
+                                        (["--installer-format=tgz"], "tgz")):
+                    plan = json.loads(run(exe, "--plan", "--json", "--no-banner", *flags))
+                    self.assertEqual(plan["format"], expected)
+                exe.unlink()
+
     def test_streams(self):
         link = None if os.name == "nt" else "../bin/tool"
         expanded = len(DATA) + 4 + len(link or "")

@@ -132,17 +132,39 @@ pub const Candidates = struct {
         const rate: f64 = if (mem.eql(u8, fmt, "store")) 1800 * workers else if (mem.eql(u8, fmt, "zip")) 300 * workers * cpu else if (mem.eql(u8, fmt, "tgz")) 225 else if (mem.eql(u8, fmt, "tzst")) 750 * cpu else 135;
         return wire * 8 / @max(mbps, 0.01) + expanded / rate;
     }
-    pub fn pick(self: *const Candidates, mbps: f64, jobs: c_int) ?*a.Asset {
-        var best: ?*a.Asset = null;
-        var lowest: f64 = std.math.inf(f64);
-        for (self.assets[0..self.count]) |asset| {
-            const time = self.cost(asset, mbps, jobs);
-            if (time < lowest or (time == lowest and mem.order(u8, &asset.format, &best.?.format) == .lt)) {
-                lowest = time;
-                best = asset;
+    fn preference(asset: *const a.Asset) u8 {
+        const fmt = mem.sliceTo(&asset.format, 0);
+        if (mem.eql(u8, fmt, "tzst")) return 0;
+        if (mem.eql(u8, fmt, "txz")) return 1;
+        if (mem.eql(u8, fmt, "tgz")) return 2;
+        return 3; // Stored and compressed ZIPs compete on estimated time.
+    }
+
+    fn pickByTime(self: *const Candidates, times: []const f64) ?*a.Asset {
+        if (self.count == 0) return null;
+        // Anchor the inclusive 15% window to the global minimum. Comparing
+        // each candidate to the last winner would make row order matter.
+        const limit = mem.min(f64, times) * 115;
+        var best: ?usize = null;
+        for (self.assets[0..self.count], times, 0..) |asset, time, i| {
+            if (time * 100 > limit) continue;
+            if (best) |j| {
+                const prior = self.assets[j];
+                const rank = preference(asset);
+                const previous = preference(prior);
+                if (rank > previous) continue;
+                if (rank == previous and (time > times[j] or
+                    (time == times[j] and mem.order(u8, &asset.format, &prior.format) != .lt))) continue;
             }
+            best = i;
         }
-        return best;
+        return self.assets[best.?];
+    }
+
+    pub fn pick(self: *const Candidates, mbps: f64, jobs: c_int) ?*a.Asset {
+        var times: [5]f64 = undefined;
+        for (self.assets[0..self.count], 0..) |asset, i| times[i] = self.cost(asset, mbps, jobs);
+        return self.pickByTime(times[0..self.count]);
     }
 };
 test "CPU selection precedes transfer estimate and ignores order" {
@@ -214,4 +236,18 @@ test "suffix aliases and bandwidth, CPU budget and inventory guide decoding" {
         try std.testing.expectEqualStrings("zip", mem.sliceTo(&set.pick(10000, 8).?.format, 0));
         mem.reverse(a.Asset, &assets);
     }
+}
+
+test "codec preference is bounded by 115 percent of the fastest estimate" {
+    var assets = mem.zeroes([5]a.Asset);
+    for (&assets, [_][]const u8{ "zip", "tgz", "txz", "tzst", "store" }) |*asset, name| {
+        @memcpy(asset.format[0..name.len], name);
+    }
+    const set = Candidates.match(&assets, "", "", "", false, .{});
+    const expect = std.testing.expect;
+    try expect(set.pickByTime(&.{ 100, 105, 110, 115, 105 }).? == &assets[3]);
+    try expect(set.pickByTime(&.{ 100, 105, 110, 115.01, 105 }).? == &assets[2]);
+    try expect(set.pickByTime(&.{ 100, 110, 120, 130, 105 }).? == &assets[1]);
+    try expect(set.pickByTime(&.{ 100, 116, 120, 130, 105 }).? == &assets[0]);
+    try expect(set.pickByTime(&.{ 101, 116, 120, 130, 100 }).? == &assets[4]);
 }
