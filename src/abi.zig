@@ -25,6 +25,7 @@ pub const Asset = extern struct {
     roots: [512]u8,
     component: [32]u8,
     libc: [24]u8,
+    blake3: bool,
 };
 pub const Question = c_uint;
 pub const METHOD = 0;
@@ -200,7 +201,6 @@ pub extern fn sandbox_plan(bool) [*c]const u8;
 pub extern fn native_run([*c]Asset, [*c]u8, bool) c_int;
 pub extern fn unpack([*c]u8, usize, [*c]const u8, [*c]const Asset, bool) bool;
 pub extern fn sample_mbps([*c]const Asset) f64;
-pub extern fn fetch([*c]const Asset, [*c]u8) bool;
 pub extern var jobs: c_int;
 pub const Worker = *const fn (?*anyopaque) callconv(.c) ?*anyopaque;
 pub extern fn parallel(Worker, c_int) bool;

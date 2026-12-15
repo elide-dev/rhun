@@ -10,7 +10,7 @@ extern fn rhun_machine_output(bool) ?*anyopaque;
 extern fn atexit(*const fn () callconv(.c) void) c_int;
 
 pub const Kind = enum { start, progress, complete, failure, result };
-pub const Phase = enum { download, read, verify, extract, overlay, install };
+pub const Phase = enum { download, read, verify, extract, overlay, install, stage, publish, cleanup };
 pub const Category = enum { setup, download, read, verify, extract, overlay, install, integration, cancelled };
 pub const Event = struct {
     kind: Kind,
@@ -22,6 +22,7 @@ pub const Event = struct {
     bytes: usize,
     total: usize,
     category: ?Category = null,
+    hash_us: ?u64 = null,
 };
 
 var stream: ?*anyopaque = null;
@@ -47,8 +48,8 @@ pub fn open(use_actions: bool, summarize: bool) void {
 }
 pub fn selected(plan: *const a.Plan) void {
     if (!enabled()) return;
-    slots[0].asset = plan.app.asset;
-    for (plan.components[0..plan.component_count], 1..) |ptr, i| slots[i].asset = ptr;
+    assets[0] = plan.app.asset;
+    for (plan.components[0..plan.component_count], 1..) |ptr, i| assets[i] = ptr;
     if (github) actions.init(plan, summary);
 }
 
@@ -61,9 +62,11 @@ fn emit(e: Event) void {
     } else {
         // Component identifiers are restricted to ASCII letters, digits, ._-.
         var buf: [512]u8 = undefined;
-        const line = std.fmt.bufPrint(&buf, "{{\"v\":1,\"event\":\"{s}\",\"op_id\":{d},\"phase\":\"{s}\",\"component\":\"{s}\",\"elapsed_ms\":{d},\"duration_ms\":{d},\"bytes\":{d},\"total\":{d},\"ok\":{s},\"error\":{s}{s}{s}}}\n", .{
+        var timing: [48]u8 = undefined;
+        const extra = if (e.hash_us) |us| std.fmt.bufPrint(&timing, ",\"hash_us\":{d}", .{us}) catch unreachable else "";
+        const line = std.fmt.bufPrint(&buf, "{{\"v\":1,\"event\":\"{s}\",\"op_id\":{d},\"phase\":\"{s}\",\"component\":\"{s}\",\"elapsed_ms\":{d},\"duration_ms\":{d},\"bytes\":{d},\"total\":{d},\"ok\":{s},\"error\":{s}{s}{s}{s}}}\n", .{
             @tagName(e.kind),                                                                                      e.id,                                 @tagName(e.phase),                           e.component,                          e.elapsed_ms, e.duration_ms, e.bytes, e.total,
-            if (e.category != null) "false" else if (e.kind == .complete or e.kind == .result) "true" else "null", if (e.category != null) "\"" else "", if (e.category) |v| @tagName(v) else "null", if (e.category != null) "\"" else "",
+            if (e.category != null) "false" else if (e.kind == .complete or e.kind == .result) "true" else "null", if (e.category != null) "\"" else "", if (e.category) |v| @tagName(v) else "null", if (e.category != null) "\"" else "", extra,
         }) catch unreachable;
         _ = c.fwrite(line.ptr, 1, line.len, stream);
     }
@@ -78,32 +81,39 @@ const Operation = struct {
     last_ms: ?u64 = null,
     bytes: usize = 0,
     total: usize = 0,
+    hash_us: ?u64 = null,
 
     fn send(self: *Operation, kind: Kind, ms: u64, category: ?Category) void {
         const component = if (self.asset) |asset| (if (asset.component[0] == 0) "base" else c.span(&asset.component)) else "";
-        emit(.{ .id = self.id, .kind = kind, .phase = self.phase, .component = component, .elapsed_ms = ms, .duration_ms = ms -| self.start_ms, .bytes = self.bytes, .total = self.total, .category = category });
+        emit(.{ .id = self.id, .kind = kind, .phase = self.phase, .component = component, .elapsed_ms = ms, .duration_ms = ms -| self.start_ms, .bytes = self.bytes, .total = self.total, .category = category, .hash_us = self.hash_us });
     }
 };
-var slots: [65]Operation = @splat(.{});
-fn operation(asset: ?*const a.Asset) *Operation {
-    if (asset == null) return &slots[64];
-    for (&slots) |*op| if (op.asset == asset) return op;
-    unreachable;
+// An archive can have a transfer and a verification in flight together.
+// The final four operations use the whole-installation row.
+const phases = std.meta.fields(Phase).len;
+var assets: [64]?*const a.Asset = @splat(null);
+var slots: [(assets.len + 1) * phases]Operation = @splat(.{});
+
+fn operation(phase: Phase, asset: ?*const a.Asset) *Operation {
+    const index = if (asset == null) assets.len else for (assets, 0..) |ptr, i| {
+        if (ptr == asset) break i;
+    } else unreachable;
+    return &slots[index * phases + @intFromEnum(phase)];
 }
 pub fn begin(phase: Phase, asset: ?*const a.Asset, total: usize) void {
     if (!enabled()) return;
     ui_lock();
     defer ui_unlock();
-    const op = operation(asset);
+    const op = operation(phase, asset);
     const index = (@intFromPtr(op) - @intFromPtr(&slots)) / @sizeOf(Operation);
-    op.* = .{ .asset = asset, .active = true, .id = index * 6 + @as(usize, @intFromEnum(phase)) + 1, .phase = phase, .start_ms = now(), .total = total };
+    op.* = .{ .asset = asset, .active = true, .id = index + 1, .phase = phase, .start_ms = now(), .total = total };
     op.send(.start, op.start_ms, null);
 }
 pub fn progress(phase: Phase, asset: *const a.Asset, n: usize) void {
     if (!enabled()) return;
     ui_lock();
     defer ui_unlock();
-    const op = operation(asset);
+    const op = operation(phase, asset);
     if (!op.active or op.phase != phase or n <= op.bytes) return;
     op.bytes = n;
     if (github) return;
@@ -113,11 +123,18 @@ pub fn progress(phase: Phase, asset: *const a.Asset, n: usize) void {
     op.send(.progress, ms, null);
 }
 pub fn complete(phase: Phase, asset: ?*const a.Asset) void {
+    completed(phase, asset, null);
+}
+pub fn verified(asset: *const a.Asset, hash_us: u64) void {
+    completed(.verify, asset, hash_us);
+}
+fn completed(phase: Phase, asset: ?*const a.Asset, hash_us: ?u64) void {
     if (!enabled()) return;
     ui_lock();
     defer ui_unlock();
-    const op = operation(asset);
+    const op = operation(phase, asset);
     if (op.phase != phase or !op.active) return;
+    op.hash_us = hash_us;
     if (op.total != 0) op.bytes = op.total;
     op.send(.complete, now(), null);
     op.active = false;
@@ -127,7 +144,7 @@ pub fn fail(phase: Phase, asset: ?*const a.Asset, category: Category) void {
     ui_lock();
     defer ui_unlock();
     if (result == null) result = category;
-    const op = operation(asset);
+    const op = operation(phase, asset);
     if (op.phase != phase or !op.active) return;
     op.send(.failure, now(), category);
     op.active = false;
@@ -146,6 +163,7 @@ fn finish() callconv(.c) void {
     for (&slots) |*op| {
         if (!op.active) continue;
         const category: Category = if (result != null) .cancelled else switch (op.phase) {
+            .stage, .publish, .cleanup => .install,
             inline else => |phase| @field(Category, @tagName(phase)),
         };
         if (result == null) result = category;

@@ -76,7 +76,7 @@ pub fn rewrite(base: Str, prefix: Str, data: []const u8, output: Str) void {
             const name = filename(e);
             if (!component(name)) die("CDN assets require portable filenames");
             for (release.assets[0..index]) |*prior| {
-                if (mem.eql(u8, name, filename(prior)) and (e.size != prior.size or !c.eq(&e.sha, &prior.sha))) die("conflicting CDN asset filenames");
+                if (mem.eql(u8, name, filename(prior)) and (e.size != prior.size or e.blake3 != prior.blake3 or !c.eq(&e.sha, &prior.sha))) die("conflicting CDN asset filenames");
             }
             if (e.github[0] == 0 and @import("github.zig").kind(c.span(&e.url)) == .browser) mirror = e;
             index += 1;

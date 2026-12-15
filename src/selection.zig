@@ -109,7 +109,7 @@ pub const Candidates = struct {
             if (glibc and !result.preferred) result = .{ .preferred = true };
             const format = mem.sliceTo(&asset.format, 0);
             if (request.format.len != 0 and !mem.eql(u8, request.format, format)) continue;
-            if (request.digest.len != 0 and !mem.eql(u8, request.digest, mem.sliceTo(&asset.sha, 0))) continue;
+            if (request.digest.len != 0 and !@import("digest.zig").matches(asset, request.digest)) continue;
             if (!optimized and result.tuned) continue;
             if (optimized and !result.tuned) result = .{ .tuned = true, .preferred = glibc };
             result.assets[result.count] = asset;

@@ -19,6 +19,7 @@ typedef struct {
   unsigned entries;
   unsigned long long expanded;
   char roots[512], component[32], libc[24];
+  bool blake3;
 } Asset;
 enum Question { METHOD, PATH_CHANGE, CLEANUP, CONFIRM, REPORT, QUESTION_COUNT };
 typedef struct {

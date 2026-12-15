@@ -259,7 +259,7 @@ fn stats(canvas: *Canvas, frame: *const a.Frame) void {
             canvas.text(c.span(&left));
         },
         else => {
-            if (frame.phase == a.VERIFY) canvas.text("SHA-256  ");
+            if (frame.phase == a.VERIFY) canvas.text(if (frame.app.asset.*.blake3) "BLAKE3   " else "SHA-256  ");
             if (frame.total < 100000) {
                 _ = c.snprintf(&left, left.len, "%zu / %zu B", frame.done, frame.total);
             } else {

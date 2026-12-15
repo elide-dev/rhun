@@ -351,7 +351,7 @@ fn reviewAsset(asset: *const a.Asset, local: Str) void {
         _ = c.snprintf(&line, line.len, "TLS 1.3  /  %s", a.transport_policy());
         detail("Network", &line);
     }
-    detail("SHA-256", &asset.sha);
+    detail(@import("digest.zig").label(asset), &asset.sha);
 }
 
 fn review(plan: *const a.Plan) void {

@@ -105,7 +105,8 @@ static NSAttributedString *review(NSDictionary *plan) {
   section([NSString stringWithFormat:@"%@ download  ·  %@", bytes(plan[@"bytes"]),
                                      plan[@"transport"]],
           plan[@"url"]);
-  section(@"Required SHA-256", plan[@"sha256"]);
+  section(plan[@"blake3"] ? @"Required BLAKE3" : @"Required SHA-256",
+          plan[@"blake3"] ?: plan[@"sha256"]);
   if ([plan[@"trusted_attestation"] boolValue])
     section(@"Verified source",
             [NSString stringWithFormat:@"%@\n%@", plan[@"source"], plan[@"commit"]]);
@@ -363,7 +364,7 @@ static NSAttributedString *review(NSDictionary *plan) {
   if (![plan isKindOfClass:NSDictionary.class] || ![plan[@"signed"] isEqual:@YES] ||
       ![plan[@"variant"] isEqual:_variant.titleOfSelectedItem] ||
       [plan[@"native"] isKindOfClass:NSDictionary.class] != self.native ||
-      ![plan[@"sha256"] isKindOfClass:NSString.class] ||
+      ![(plan[@"blake3"] ?: plan[@"sha256"]) isKindOfClass:NSString.class] ||
       ![plan[@"url"] isKindOfClass:NSString.class] ||
       ![plan[@"bytes"] isKindOfClass:NSNumber.class] ||
       (!self.native && ![plan[@"destination"] isKindOfClass:NSString.class])) {
@@ -417,7 +418,9 @@ static NSAttributedString *review(NSDictionary *plan) {
   } else if (self.native && [log containsString:@"Checking native publisher."])
     [self statusMessage:@"Validating the publisher…"];
   // The stage signature diagnostic also mentions SHA-256 before any download.
-  else if (!self.native && ([log isEqual:@"SHA-256 verified\n"] ||
+  else if (!self.native && ([log isEqual:@"BLAKE3 verified\n"] ||
+                            [log containsString:@"\nBLAKE3 verified\n"] ||
+                            [log isEqual:@"SHA-256 verified\n"] ||
                             [log containsString:@"\nSHA-256 verified\n"]))
     [self statusMessage:@"Extracting files…"];
 }

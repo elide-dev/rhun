@@ -3,6 +3,7 @@
 const std = @import("std");
 const a = @import("abi.zig");
 const c = @import("libc.zig");
+const Hasher = @import("artifact.zig").Hasher;
 const Str = [*c]const u8;
 const Handle = opaque {};
 const Url = opaque {};
@@ -274,7 +275,7 @@ pub const Spool = struct {
     received: std.atomic.Value(usize) = .init(0),
     problem: [160]u8 = @splat(0),
 
-    fn append(self: *Spool, data: []const u8, limit: usize) bool {
+    pub fn append(self: *Spool, data: []const u8, limit: usize) bool {
         const pos = self.received.load(.monotonic);
         if (data.len > limit - pos) return false;
         var left = data;
@@ -293,7 +294,21 @@ pub const Spool = struct {
 const Request = struct {
     part: Part,
     spool: ?*Spool = null,
-    probe: bool = false,
+    hasher: ?*Hasher = null, // Speed probes never contribute to an artifact.
+    ready: std.atomic.Value(bool) = .init(false),
+    hashed: usize = 0,
+
+    // Hash only bytes already copied into this worker's private slice.
+    // An earlier range may have finished after this entire slice arrived.
+    fn hashPrefix(self: *Request) bool {
+        while (self.hashed < self.part.written) {
+            if (c.interrupted() != 0 or retry_range.load(.monotonic)) return false;
+            const end = @min(self.part.written, self.hashed + (1 << 20));
+            if (!self.hasher.?.update(self.part.bytes[self.hashed..end])) return false;
+            self.hashed = end;
+        }
+        return true;
+    }
 
     fn describe(self: *Request, comptime fmt: []const u8, args: anytype) void {
         // Ranges can fail concurrently. Only a failed single GET is final.
@@ -325,14 +340,16 @@ fn receive(data: [*]u8, size: usize, n: usize, ctx: *anyopaque) callconv(.c) usi
     if (request.spool) |spool| {
         if (!spool.append(data[0..len], part.asset.size)) return 0;
         events.progress(.download, part.asset, spool.received.load(.monotonic));
+        if (!request.hasher.?.update(data[0..len])) return 0;
     } else {
         if (!part.append(data[0..len])) return 0;
-        if (request.probe) return len;
+        if (request.hasher == null) return len;
         const old = done.fetchAdd(len, .monotonic);
         if (old >> 16 != (old + len) >> 16 or old + len == part.asset.size) {
             a.ui_update(old + len);
             events.progress(.download, part.asset, old + len);
         }
+        if (request.ready.load(.acquire) and !request.hashPrefix()) return 0;
     }
     return len;
 }
@@ -353,7 +370,7 @@ fn download(client: *Client, request: *Request) ConfigError!void {
     const headers = try assetHeaders(client, part.asset);
     defer if (headers) |list| curl_slist_free_all(list);
     try client.set(.URL, assetUrl(part.asset));
-    try client.set(.XFERINFOFUNCTION, if (part.full or request.probe) progress else rangeProgress);
+    try client.set(.XFERINFOFUNCTION, if (part.full or request.hasher == null) progress else rangeProgress);
     try client.set(.NOPROGRESS, 0);
     try client.set(.FOLLOWLOCATION, 1);
     try client.set(.MAXREDIRS, 5);
@@ -408,10 +425,27 @@ fn perform(request: *Request) void {
     };
 }
 
+// Two events meet at each range: its transfer completes and the preceding
+// range hands off the digest. The second arrival alone hashes the remaining
+// bytes and continues in order. Before transfer completion, only that range's
+// write callback can observe a handoff and stream bytes into the digest.
+fn completeRanges(start: usize) bool {
+    for (parts[start..]) |*request| {
+        if (!request.ready.swap(true, .acq_rel)) break;
+        if (!request.hashPrefix()) return false;
+        if (request.part.last() + 1 == request.part.asset.size) break;
+    }
+    return true;
+}
+
 fn transfer(idx: ?*anyopaque) callconv(.c) ?*anyopaque {
-    const request = &parts[@intFromPtr(idx)];
+    const index = @intFromPtr(idx);
+    const request = &parts[index];
     perform(request);
-    if (!request.probe and !request.part.full and !request.part.ok) retry_range.store(true, .monotonic);
+    if (request.hasher != null and !request.part.full) {
+        if (request.part.ok and !completeRanges(index)) request.part.ok = false;
+        if (!request.part.ok) retry_range.store(true, .monotonic);
+    }
     return null;
 }
 
@@ -424,17 +458,17 @@ pub fn endBatch() void {
     curl_global_cleanup();
 }
 
-pub fn prefetch(asset: *const a.Asset, spool: *Spool) bool {
+pub fn prefetch(asset: *const a.Asset, spool: *Spool, hasher: *Hasher) bool {
     var request = Request{
         .part = .{ .asset = asset, .bytes = &.{}, .start = 0, .full = true },
         .spool = spool,
+        .hasher = hasher,
     };
     perform(&request);
     return request.part.ok;
 }
 
-pub export fn fetch(raw: [*c]const a.Asset, dst: [*c]u8) bool {
-    const asset: *const a.Asset = raw;
+pub fn fetch(asset: *const a.Asset, dst: [*c]u8, hasher: *Hasher) bool {
     if (asset.size == 0 or asset.size > std.math.maxInt(u32) or a.jobs < 1 or a.jobs > parts.len) return false;
     problem[0] = 0;
     const jobs: usize = @intCast(a.jobs);
@@ -445,12 +479,16 @@ pub export fn fetch(raw: [*c]const a.Asset, dst: [*c]u8) bool {
         for (parts[0..count], 0..) |*part, i| {
             const start = asset.size * i / count;
             const end = asset.size * (i + 1) / count;
-            part.* = .{ .part = .{ .asset = asset, .bytes = dst[start..end], .start = start, .full = count == 1 } };
+            part.* = .{
+                .part = .{ .asset = asset, .bytes = dst[start..end], .start = start, .full = count == 1 },
+                .hasher = hasher,
+                .ready = .init(i == 0),
+            };
         }
         var ok = a.parallel(transfer, @intCast(count));
         for (parts[0..count]) |request| ok = ok and request.part.ok;
         if (ok) return true;
-        if (count == 1 or c.interrupted() != 0) break;
+        if (count == 1 or c.interrupted() != 0 or !hasher.reset()) break;
         a.ui_retry();
         count = 1;
     }
@@ -470,7 +508,7 @@ pub export fn sample_mbps(raw: [*c]const a.Asset) f64 {
     defer c.free(data);
     if (curl_global_init(rhun_curl_global_default) != 0) return 100;
     defer curl_global_cleanup();
-    parts[0] = .{ .probe = true, .part = .{ .asset = asset, .bytes = @as([*]u8, @ptrCast(data))[0..n], .start = 0 } };
+    parts[0] = .{ .part = .{ .asset = asset, .bytes = @as([*]u8, @ptrCast(data))[0..n], .start = 0 } };
     const start = c.seconds();
     _ = transfer(null);
     const seconds = c.seconds() - start;

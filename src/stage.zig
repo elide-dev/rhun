@@ -7,6 +7,8 @@ const options = @import("options");
 const selection = @import("selection.zig");
 const events = @import("events.zig");
 const upgrade = @import("upgrade.zig");
+const artifact = @import("artifact.zig");
+const digest = @import("digest.zig");
 const pipeline = @import("pipeline.zig");
 extern fn archive_makedirs(Str) bool;
 const Payload = @import("apple.zig").Payload;
@@ -20,11 +22,7 @@ extern fn stage_open_self() c_int;
 extern fn stage_cores() c_int;
 extern fn stage_avx2() bool;
 extern fn stage_remove_tree(Str) void;
-extern fn stage_open_input(Str) c_int;
 extern fn stage_open_payload(Str) c_int;
-extern fn stage_fifo(c_int) bool;
-extern fn stage_again() bool;
-extern fn stage_readable(c_int, c_int) c_int;
 extern fn stage_map(c_int, usize, bool) [*c]u8;
 extern fn stage_start(c_uint, a.Worker) bool;
 extern fn stage_join(c_uint) void;
@@ -103,6 +101,7 @@ fn removeNative() bool {
 }
 fn cleanup() callconv(.c) void {
     _ = pipeline.finish();
+    events.begin(.cleanup, null, 0);
     if (buf != null) _ = munmap(buf, mapped);
     if (fd >= 0) _ = c.close(fd);
     if (tmp[0] != 0 and !upgrade.keep_backup) {
@@ -110,6 +109,7 @@ fn cleanup() callconv(.c) void {
             _ = removeNative();
         } else stage_remove_tree(&tmp);
     }
+    events.complete(.cleanup, null);
 }
 fn bundle() bool {
     var path: [4096]u8 = undefined;
@@ -134,36 +134,6 @@ fn inspectSelf() void {
     if (image == null) die("cannot map installer");
     defer _ = munmap(image, info.size);
     a.inspect(image, info.size, &cfg, &r);
-}
-// Poll FIFOs at a bounded interval so a signal between reads cannot strand
-// the main thread with a live staging directory.
-fn readChunk(src: c_int, fifo: bool, out: []u8) isize {
-    while (true) {
-        checkTransfer();
-        if (fifo) {
-            const ready = stage_readable(src, 100);
-            if (ready == 0 or (ready < 0 and os.os_errno() == os.EINTR)) continue;
-            if (ready < 0) return -1;
-        }
-        const n = c.read(src, out.ptr, out.len);
-        if (n >= 0 or (os.os_errno() != os.EINTR and !(fifo and stage_again()))) return n;
-    }
-}
-fn readLocal(path: Str, bytes: []u8, asset: *const a.Asset) void {
-    const src = stage_open_input(path);
-    if (src < 0) transferFailure("cannot open local archive");
-    defer _ = c.close(src);
-    const fifo = !c.isWindows() and stage_fifo(src);
-    var i: usize = 0;
-    while (i < bytes.len) {
-        const n = readChunk(src, fifo, bytes[i..@min(i + (1 << 20), bytes.len)]);
-        if (n <= 0) transferFailure("wrong archive length or read error");
-        i += @intCast(n);
-        a.ui_update(i);
-        events.progress(.read, asset, i);
-    }
-    var extra: [1]u8 = undefined;
-    if (readChunk(src, fifo, &extra) != 0) transferFailure("wrong archive length or read error");
 }
 fn handoff(asset: *a.Asset, readonly: bool) c_int {
     if (munmap(buf, mapped) != 0) failure("cannot release payload mapping");
@@ -332,7 +302,7 @@ fn arguments(args: []const [*c]u8, plan: *a.Plan) Flags {
                         f.request.format = selection.archiveFormat(c.span(v)) orelse die("choose one archive format");
                     },
                     .@"install-digest" => {
-                        if (f.request.digest.len != 0 or c.strlen(v) != 64 or c.strspn(v, "0123456789abcdef") != 64) die("expected a single lowercase SHA-256 digest");
+                        if (f.request.digest.len != 0 or digest.parse(c.span(v)) == null) die("expected a single lowercase SHA-256 or blake3:HEX digest");
                         f.request.digest = c.span(v);
                     },
                     .jobs => jobs = cli.number(c.span(v)) orelse die("invalid positive number"),
@@ -449,20 +419,20 @@ fn acquire(plan: *const a.Plan, archive: Str, asset: *const a.Asset, native: boo
     if (first and !pipeline.start(plan, &tmp)) transferFailure("cannot start downloads");
     _ = c.snprintf(&payload_path, payload_path.len, "%s/payload", &tmp);
     fd = stage_open_payload(if (native) &native_path else &payload_path);
-    if (fd < 0 or ftruncate(fd, @intCast(mapped)) != 0) transferFailure("cannot allocate payload");
+    if (fd < 0 or (!native and !c.isWindows() and c.unlink(&payload_path) != 0) or ftruncate(fd, @intCast(mapped)) != 0) transferFailure("cannot allocate payload");
     buf = stage_map(fd, mapped, true);
     if (buf == null) transferFailure("cannot map payload");
     checkTransfer();
+    var hasher = artifact.Hasher.init(asset, 0);
     if (archive != null) {
-        readLocal(archive, buf[0..mapped], asset);
-    } else if (!a.fetch(asset, buf)) transferFailure("download failed");
+        if (pipeline.readLocal(archive, buf[0..mapped], null, &hasher)) |reason| transferFailure(reason);
+    } else if (!@import("fetch.zig").fetch(asset, buf, &hasher)) transferFailure("download failed");
     events.complete(if (archive != null) .read else .download, asset);
     checkTransfer();
     a.report_phase(a.VERIFY_ERROR);
-    events.begin(.verify, asset, mapped);
     a.ui_phase(a.VERIFY, mapped);
-    if (pipeline.verify(asset, buf[0..mapped], 0)) |reason| transferFailure(reason);
-    events.complete(.verify, asset);
+    if (hasher.finish()) |reason| transferFailure(reason);
+    a.ui_update(mapped);
 }
 fn preserve(asset: *const a.Asset) void {
     const url = c.span(&asset.url)["https://".len..];
@@ -493,18 +463,22 @@ fn releasePayload() void {
     if (closed != 0 or !removeFile(&payload_path)) transferFailure("cannot remove staged archive");
 }
 fn install(plan: *a.Plan, animated: bool, root: Str) c_int {
-    events.begin(.install, null, 0);
+    events.begin(.stage, null, 0);
     a.report_phase(a.INSTALL_ERROR);
     if (!@import("integration.zig").validateLauncher(&plan.integration, root)) failure("missing or invalid launcher executable");
     if (!a.record_install(plan, root)) failure("cannot record installation");
+    events.complete(.stage, null);
     a.ui_phase(a.INSTALL, 1);
     // Finish requested integration steps once publication has begun.
     checkInterrupt();
+    events.begin(.publish, null, 0);
     if (r.manifest[0] != 0) {
         if (!upgrade.publish(root, plan.prefix, &r.manifest)) failure("cannot publish installation");
     } else if (!absent(plan.prefix) or c.rename(root, plan.prefix) != 0) failure("cannot publish installation");
+    events.complete(.publish, null);
+    events.begin(.install, null, 0);
     a.ui_finish(true);
-    if (animated) _ = c.puts("SHA-256 verified");
+    if (animated) _ = c.printf("%s verified\n", digest.algorithms(plan).ptr);
     _ = c.printf("Installed %s %s in %s\n", &r.name, &r.version, plan.prefix);
     a.report_phase(a.INTEGRATION_ERROR);
     if (!a.integration_apply(&plan.integration) or !a.archive_previous(plan)) {
@@ -705,7 +679,7 @@ fn execute(plan: *a.Plan, f: Flags) c_int {
         const asset: *const a.Asset = if (i == 0) best else plan.components[i - 1];
         const archive = if (i == 0) plan.archive else plan.component_archives[i - 1];
         if (i != 0) @import("ui.zig").component(asset);
-        if (f.trace) _ = c.fprintf(c.stderr(), "Archive %zu of %zu | SHA-256 %s\n", i + 1, plan.component_count + 1, &asset.sha);
+        if (f.trace) _ = c.fprintf(c.stderr(), "Archive %zu of %zu | %s %s | backend %s\n", i + 1, plan.component_count + 1, digest.label(asset), &asset.sha, artifact.artifact_backend(asset.blake3));
         if (f.trace and (eq(&asset.format, "zip") or eq(&asset.format, "store"))) @import("unpack.zig").traceZip();
         acquire(plan, archive, asset, native, i == 0);
         checkTransfer();
@@ -717,10 +691,10 @@ fn execute(plan: *a.Plan, f: Flags) c_int {
             if (!a.unpack(buf, asset.size, null, asset, mode == .files)) transferFailure("invalid archive or inventory mismatch");
             checkTransfer();
             const codec: Str = if (eq(&asset.format, "tgz")) "TGZ" else if (eq(&asset.format, "txz")) "TXZ" else if (eq(&asset.format, "tzst")) "TZST" else "ZIP";
-            _ = c.fprintf(c.stderr(), "SHA-256 and %s inventory verified\n", codec);
+            _ = c.fprintf(c.stderr(), "%s and %s inventory verified\n", digest.label(asset), codec);
         } else {
             if (!animated and !events.enabled()) {
-                _ = c.puts("SHA-256 verified");
+                _ = c.printf("%s verified\n", digest.label(asset));
                 _ = c.fflush(c.stdout());
             }
             var tree: [1100]u8 = undefined;

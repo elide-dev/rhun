@@ -37,7 +37,7 @@ def fixture_builder(root, *make_args, serial=False):
         (root / "src").symlink_to(repo / "src")
     (root / "scripts").symlink_to(repo / "scripts")
     for path in [repo / "build/tls", repo / "build/xz", repo / "build/zstd",
-                 repo / "build/deflate", *repo.glob("build/curl-*/")]:
+                 repo / "build/deflate", repo / "build/hash", *repo.glob("build/curl-*/")]:
         (build / path.name).symlink_to(path)
     subprocess.run(["make", "-s", "MACOS=0", "-f", repo / "Makefile", "-o", "build/deps",
                     *make_args, "build/rhun.exe"], cwd=root, check=True)

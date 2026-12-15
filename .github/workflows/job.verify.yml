@@ -118,6 +118,7 @@ jobs:
         id: template
         run: |
           make build/macos-stage.z
+          make test-hash-macos
           echo "artifact=macos-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
           echo "digest=$(shasum -a 256 build/macos-stage.z | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -166,6 +167,8 @@ jobs:
           printf '%s  build/macos-stage.z\n' "$TEMPLATE_DIGEST" | sha256sum --check --strict
           test "$(uname -sm)" = 'Linux x86_64'
           mise run build
+      - name: Check accelerated and portable artifact hashing
+        run: make test-hash
       - name: Verify static linkage of both CPUs in the builder and installer stages
         run: python3 tests/static_link.py
       - name: Record the exact build under test
