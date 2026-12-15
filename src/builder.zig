@@ -3,6 +3,7 @@ const a = @import("abi.zig");
 const c = @import("libc.zig");
 const os = @import("os.zig");
 const cdn = @import("cdn.zig");
+const seal_format = @import("seal.zig");
 const trust = @import("trust.zig");
 const options = @import("options");
 const Str = [*c]const u8;
@@ -24,13 +25,20 @@ pub fn allocate(size: usize) []u8 {
     return p[0..size];
 }
 fn readfile(name: Str, buffer: []u8) []u8 {
+    return readBounded(name, buffer, "oversized input");
+}
+fn readDescriptor(name: Str) []u8 {
+    return readBounded(name, raw[0..seal_format.max_descriptor], seal_format.descriptor_limit);
+}
+fn readBounded(name: Str, buffer: []u8, overflow: Str) []u8 {
     const file = if (name != null) c.fopen(name, "rb") else c.stdin();
     if (file == null) die("cannot open input");
     defer if (name != null) {
         _ = c.fclose(file);
     };
     const n = c.fread(buffer.ptr, 1, buffer.len, file);
-    if (n == 0 or c.fgetc(file) != -1 or c.ferror(file) != 0) die("empty, unreadable or oversized input");
+    if (c.fgetc(file) != -1) die(overflow);
+    if (n == 0 or c.ferror(file) != 0) die("empty or unreadable input");
     return buffer[0..n];
 }
 pub fn writeNew(path: Str, data: []const u8, mode: c_uint) bool {
@@ -218,7 +226,7 @@ export fn main(argc: c_int, argv: [*c][*c]u8) c_int {
         return 0;
     }
     if (argc == 6 and eq(args[1], "--cdn")) {
-        cdn.rewrite(args[2], args[3], readfile(args[4], raw[0 .. raw.len - 1]), args[5]);
+        cdn.rewrite(args[2], args[3], readDescriptor(args[4]), args[5]);
         return 0;
     }
     if (argc == 6 and eq(args[1], "--bootstrap")) {
@@ -268,10 +276,10 @@ export fn main(argc: c_int, argv: [*c][*c]u8) c_int {
         unreachable;
     }
     if (seal) {
-        envelope.n = readfile(args[3], envelope.run[0 .. a.SLOT - 1]).len;
+        envelope.n = readBounded(args[3], envelope.run[0 .. a.SLOT - 1], std.fmt.comptimePrint("prepared descriptor exceeds {d} bytes", .{a.SLOT - 1})).len;
         envelope.s = readfile(args[4], &envelope.sig).len;
     } else {
-        const data = readfile(args[if (prep) @as(usize, 3) else 1], raw[0 .. raw.len - 1]);
+        const data = readDescriptor(args[if (prep) @as(usize, 3) else 1]);
         a.prepare(image.ptr, &cfg, &envelope, data.ptr, data.len);
         if (prep) {
             if (std.mem.findScalar(u8, data, 0) != null) die("invalid release descriptor");

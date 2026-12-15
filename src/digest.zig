@@ -39,7 +39,7 @@ pub fn algorithms(plan: *const a.Plan) [:0]const u8 {
 // add candidates. Bind by name so flag order cannot change overlay order.
 pub const ComponentPins = struct {
     const Entry = struct { name: []const u8, value: []const u8 };
-    entries: [64]Entry = undefined,
+    entries: [a.MAX_COMPONENTS]Entry = undefined,
     count: usize = 0,
 
     pub fn get(self: *const ComponentPins, name: []const u8) ?[]const u8 {

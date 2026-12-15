@@ -7,7 +7,7 @@ const os = @import("os.zig");
 const Str = [*c]const u8;
 extern fn mkdir(Str, c_uint) c_int;
 var directory: [1024]u8 = @splat(0);
-var paths: [64][1100]u8 = undefined;
+var paths: [a.MAX_ARCHIVES][1100]u8 = undefined;
 
 fn path(buf: *[1100]u8, asset: *const a.Asset) Str {
     _ = c.snprintf(buf, buf.len, if (asset.blake3) "%s/blake3-%s" else "%s/%s", &directory, &asset.sha);

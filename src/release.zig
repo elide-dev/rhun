@@ -194,7 +194,6 @@ fn destination(r: *a.Release, line: Bytes) bool {
 }
 
 fn distribution(r: *a.Release, line: Bytes) bool {
-    if (r.count == r.assets.len) return false;
     const asset = &r.assets[r.count];
     var fields = mem.tokenizeAny(u8, line, " \t");
     if (mem.startsWith(u8, line, "component ")) {
@@ -254,7 +253,7 @@ const Lines = struct {
     rest: []u8,
 
     // Keep the proof borrowed from the descriptor and NUL-terminated for
-    // verify_provenance, including when it was followed by blank lines.
+    // provenance verification, including when followed by blank lines.
     fn next(self: *Lines) ?[]u8 {
         while (self.rest.len != 0) {
             const n = mem.findScalar(u8, self.rest, '\n') orelse self.rest.len;
@@ -272,7 +271,7 @@ const Lines = struct {
     }
 };
 
-fn descriptor(data: []u8, r: *a.Release) bool {
+fn descriptor(data: []u8, r: *a.Release) error{TooManyDistributions}!bool {
     @memset(mem.asBytes(r), 0);
     var lines = Lines{ .rest = data };
     if (!branding(r, lines.next() orelse return false)) return false;
@@ -307,6 +306,8 @@ fn descriptor(data: []u8, r: *a.Release) bool {
             for (r.assets[0..r.count]) |asset| if (asset.blake3) return false;
             r.proof = line.ptr;
         } else {
+            // The final row can still have contents, mirrors and proofs.
+            if (r.count == r.assets.len) return error.TooManyDistributions;
             if (!distribution(r, line)) return false;
             const asset = &r.assets[r.count - 1];
             if (native(asset) and !publisher(asset, lines.next() orelse return false)) return false;
@@ -326,7 +327,7 @@ fn descriptor(data: []u8, r: *a.Release) bool {
     return r.count != 0;
 }
 
-export fn parse(data: [*c]u8, r: [*c]a.Release) bool {
+fn parseBounded(data: [*c]u8, r: [*c]a.Release) error{TooManyDistributions}!bool {
     if (data == null or r == null) return false;
     for (0..a.SLOT) |n| {
         if (data[n] == 0) return descriptor(data[0..n], r);
@@ -334,15 +335,47 @@ export fn parse(data: [*c]u8, r: [*c]a.Release) bool {
     return false;
 }
 
+// The host parser remains a nonfatal boolean API. Production callers also
+// need to distinguish a full distribution table from a malformed row.
+export fn parse(data: [*c]u8, r: [*c]a.Release) bool {
+    return parseBounded(data, r) catch false;
+}
+
+pub fn parseChecked(data: [*c]u8, r: *a.Release) void {
+    const valid = parseBounded(data, r) catch
+        a.die(std.fmt.comptimePrint("release exceeds {d} distribution rows", .{a.MAX_ASSETS}));
+    if (!valid) a.die("invalid release descriptor");
+}
+
 const sample_sha = "a" ** 64;
 const row = "linux amd64 base default zip 1 " ++ sample_sha ++ " https://example.org/tool.zip\n";
 
 fn accepts(bytes: Bytes) bool {
-    var r: a.Release = undefined;
-    var data: [a.SLOT]u8 = undefined;
-    @memcpy(data[0..bytes.len], bytes);
-    if (bytes.len < data.len) data[bytes.len] = 0;
-    return parse(&data, &r);
+    const allocator = std.testing.allocator;
+    const r = allocator.create(a.Release) catch unreachable;
+    defer allocator.destroy(r);
+    const data = allocator.dupeZ(u8, bytes) catch unreachable;
+    defer allocator.free(data);
+    return parse(data.ptr, r);
+}
+
+test "large descriptors count distributions independently of metadata lines" {
+    const storage = try std.testing.allocator.alloc(u8, a.SLOT);
+    defer std.testing.allocator.free(storage);
+    var out = std.Io.Writer.fixed(storage);
+    try out.writeAll("App 1 39\n");
+    for (0..128) |i| {
+        try out.print("linux amd64 base variant{d} zip 1 {s} https://example.org/{s}/tool.zip\n", .{ i, sample_sha, "x" ** 450 });
+        try out.writeAll("contents 1 1 bin\n");
+    }
+    try std.testing.expect(out.buffered().len > 64 << 10);
+    try std.testing.expect(accepts(out.buffered()));
+    try out.writeAll(row);
+    try std.testing.expect(!accepts(out.buffered()));
+    try out.writeByte(0);
+    const r = try std.testing.allocator.create(a.Release);
+    defer std.testing.allocator.destroy(r);
+    try std.testing.expectError(error.TooManyDistributions, parseBounded(storage.ptr, r));
 }
 
 test "numbers are unsigned, delimited decimal and bounded before narrowing" {

@@ -250,6 +250,8 @@ jobs:
               -o "build/rhun-$tag.exe"
           done
           python tests/stages.py --history build
+      - name: Verify large signed descriptors and distribution limits
+        run: python tests/capacity.py
       - name: Verify immutable GitHub release attestations offline
         run: python tests/immutable.py
       - name: Render a GitHub Actions installation and check failure annotations

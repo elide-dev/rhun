@@ -292,11 +292,11 @@ pub fn embedded(r: *a.Release) !void {
     if (!mem.startsWith(u8, contents, "zlib:")) return verify(r, contents, policy);
     // Large release statements may exceed the descriptor slot even before
     // adding its own distributions. Accept one bounded zlib stream only.
-    var compressed: [a.SLOT]u8 = undefined;
-    const stream = try signature.decode(contents[5..], &compressed);
-    const data: [*]u8 = @ptrCast(c.malloc(max_bundle) orelse return invalid);
+    const data: [*]u8 = @ptrCast(c.malloc(max_bundle + a.SLOT) orelse return invalid);
     defer c.free(data);
-    const size = rhun_release_inflate(&compressed, @intCast(stream.len), data, max_bundle);
+    const compressed = data[max_bundle .. max_bundle + a.SLOT];
+    const stream = try signature.decode(contents[5..], compressed);
+    const size = rhun_release_inflate(compressed, @intCast(stream.len), data, max_bundle);
     if (size == 0) return invalid;
     try verify(r, data[0..size], policy);
 }

@@ -173,7 +173,9 @@ linux arm64 base default zip 627381691 6914f1433bad00fea5b4b36c78f63d831bbe3a740
 </tr>
 </tbody>
 </table></div>
-<p>Fields are whitespace-delimited. Use letters, digits, dots, underscores and hyphens in the name, version and variant. Variant names cannot collide with installer options. Keep the descriptor under 32 KiB including its generated header and terminating NUL. Up to 64 distributions are supported. Each combination of component, OS, architecture, CPU, variant, libc and format must be unique. The <code>with-</code> flag prefix is reserved for components.</p>
+<p>Fields are whitespace-delimited. Use letters, digits, dots, underscores and hyphens in the name, version and variant. Variant names cannot collide with installer options. Each combination of component, OS, architecture, CPU, variant, libc and format must be unique. The <code>with-</code> flag prefix is reserved for components.</p>
+<p>Rhun 0.9 accepts up to 128 distribution rows and 130,983 input bytes, including all embedded proofs. The 128 KiB buffer also holds the 88-byte stage header and a terminating NUL. Each platform, component and format combination takes one row. One install can select a base and up to 64 components.</p>
+<p>When a build signature or publication subject fails, Rhun reports the distribution row starting at 1. Count only distribution rows. Mirrors, contents and proof lines do not increment the row number.</p>
 <p>An optional <code>contents</code> line directly after a ZIP records the number of central directory entries, total expanded bytes and comma-separated top-level names. For the Linux arm64 row above, the line is <code>contents 1882 1713889874 LICENSE.txt,README.txt,bin,conf,doc,include,lib,release</code>. Rhun compares all three fields with the verified ZIP before extracting it.</p>
 <h3 id="stable-destinations-and-components">Stable destinations and components</h3>
 <p>Place these independent directives before the first distribution row to enable Elide's defaults.</p>

@@ -62,8 +62,8 @@ GET and the server returned an HTTP error. Cleanup ran before the final result.
 {"v":2,"event":"selection","op_id":1,"phase":"download","component":"base","elapsed_ms":21,"duration_ms":0,"bytes":0,"total":524288,"ok":null,"error":null,"format":"zip","digest_algorithm":"sha256","jobs":2,"source":"cdn"}
 {"v":2,"event":"start","op_id":1,"phase":"download","component":"base","elapsed_ms":22,"duration_ms":0,"bytes":0,"total":524288,"ok":null,"error":null}
 {"v":2,"event":"failure","op_id":1,"phase":"download","component":"base","elapsed_ms":184,"duration_ms":162,"bytes":0,"total":524288,"ok":false,"error":"download","transfer_mode":"full","range_count":2,"retries":1,"transport_error":"http"}
-{"v":2,"event":"start","op_id":585,"phase":"cleanup","component":"","elapsed_ms":184,"duration_ms":0,"bytes":0,"total":0,"ok":null,"error":null}
-{"v":2,"event":"complete","op_id":585,"phase":"cleanup","component":"","elapsed_ms":185,"duration_ms":1,"bytes":0,"total":0,"ok":true,"error":null}
+{"v":2,"event":"start","op_id":594,"phase":"cleanup","component":"","elapsed_ms":184,"duration_ms":0,"bytes":0,"total":0,"ok":null,"error":null}
+{"v":2,"event":"complete","op_id":594,"phase":"cleanup","component":"","elapsed_ms":185,"duration_ms":1,"bytes":0,"total":0,"ok":true,"error":null}
 {"v":2,"event":"result","op_id":0,"phase":"install","component":"","elapsed_ms":185,"duration_ms":185,"bytes":0,"total":0,"ok":false,"error":"download","release_verification":"verified","trusted_attestation":false}
 ```
 

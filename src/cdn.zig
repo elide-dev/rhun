@@ -58,12 +58,17 @@ pub fn rewrite(base: Str, prefix: Str, data: []const u8, output: Str) void {
     var root: [1024]u8 = undefined;
     location(&root, base, prefix);
     if (data.len >= a.SLOT or mem.findScalar(u8, data, 0) != null) die("invalid descriptor");
-    var text: [a.SLOT]u8 = undefined;
+    // Parsing borrows and mutates the input. Keep both full-sized copies
+    // off the stack while verifying the original and rewritten proofs.
+    const scratch = b.allocate(2 * a.SLOT);
+    defer c.free(scratch.ptr);
+    const text = scratch[0..a.SLOT];
+    const seal = @import("seal.zig");
+    const result = scratch[a.SLOT..][0 .. seal.max_descriptor + 1];
     @memcpy(text[0..data.len], data);
     text[data.len] = 0;
-    a.parse_checked(&text, &release);
+    a.parse_checked(text, &release);
     // Revalidate the rewritten proof and subject binding before publishing.
-    var result: [a.SLOT]u8 = undefined;
     var lines = mem.tokenizeScalar(u8, data, '\n');
     var index: usize = 0;
     var used: usize = 0;
@@ -83,21 +88,20 @@ pub fn rewrite(base: Str, prefix: Str, data: []const u8, output: Str) void {
             const start = mem.find(u8, line, c.span(&e.url)) orelse die("missing distribution URL");
             len = c.snprintf(result[used..].ptr, result.len - used, "%.*s%s/assets/%s\n", @as(c_int, @intCast(start)), line.ptr, &root, name.ptr);
         } else len = c.snprintf(result[used..].ptr, result.len - used, "%.*s\n", @as(c_int, @intCast(line.len)), line.ptr);
-        if (len < 0 or len >= result.len - used) die("CDN descriptor too long");
+        if (len < 0 or len >= result.len - used) die(seal.descriptor_limit);
         used += @intCast(len);
         // Native assets must keep their publisher row immediately after the URL.
         if (mirror) |e| {
             if (a.native_asset(e) and !mem.startsWith(u8, line, "publisher ")) continue;
             const extra = c.snprintf(result[used..].ptr, result.len - used, "github %s\n", &e.url);
-            if (extra < 0 or extra >= result.len - used) die("CDN descriptor too long");
+            if (extra < 0 or extra >= result.len - used) die(seal.descriptor_limit);
             used += @intCast(extra);
             mirror = null;
         }
     }
     if (index != release.count) die("use space-separated distribution rows");
     @memcpy(text[0 .. used + 1], result[0 .. used + 1]);
-    release = std.mem.zeroes(a.Release);
-    a.parse_checked(&text, &release);
+    a.parse_checked(text, &release);
     if (!b.writeNew(output, result[0..used], 0o600)) die("cannot create new release file");
 }
 fn render(dir: Str, name: Str, src: Str, root: Str, digest: Str) void {
@@ -107,8 +111,9 @@ fn render(dir: Str, name: Str, src: Str, root: Str, digest: Str) void {
     const url = mem.find(u8, s, "@RHUN_URL@") orelse die("invalid launcher template");
     const rest = s[url + "@RHUN_URL@".len ..];
     const hash = mem.find(u8, rest, "@RHUN_SHA256@") orelse die("invalid launcher template");
-    var out: [a.SLOT]u8 = undefined;
-    const n = c.snprintf(&out, out.len, "%.*s%s/installer.exe%.*s%s%s", @as(c_int, @intCast(url)), s.ptr, root, @as(c_int, @intCast(hash)), rest.ptr, digest, rest[hash + "@RHUN_SHA256@".len ..].ptr);
+    const out = b.allocate(a.SLOT);
+    defer c.free(out.ptr);
+    const n = c.snprintf(out.ptr, out.len, "%.*s%s/installer.exe%.*s%s%s", @as(c_int, @intCast(url)), s.ptr, root, @as(c_int, @intCast(hash)), rest.ptr, digest, rest[hash + "@RHUN_SHA256@".len ..].ptr);
     if (n < 0 or n >= out.len or !b.writeNew(&path, out[0..@intCast(n)], 0o600)) die("cannot create new release file");
 }
 pub fn bootstrap(base: Str, prefix: Str, data: []const u8, dir: Str) void {

@@ -8,6 +8,9 @@ const options = @import("options");
 const Bytes = []const u8;
 const prefix = "# rhun-v1 stage-sha256=";
 const header_len = prefix.len + 64 + 1;
+// Reserve the personalized stage header and the parser's terminating NUL.
+pub const max_descriptor = a.SLOT - header_len - 1;
+pub const descriptor_limit = std.fmt.comptimePrint("release descriptor exceeds {d} bytes before the stage header", .{max_descriptor});
 
 extern fn mbedtls_sha256([*]const u8, usize, [*]u8, c_int) c_int;
 
@@ -28,7 +31,8 @@ fn header(stage: Bytes) [header_len]u8 {
 
 export fn prepare(stage: [*c]const u8, cfg: [*c]const a.Config, envelope: [*c]a.Envelope, raw: [*c]const u8, n: usize) void {
     const e: *a.Envelope = envelope;
-    check(raw != null and n != 0 and n < a.SLOT - header_len);
+    if (n > max_descriptor) a.die(descriptor_limit);
+    check(raw != null and n != 0);
     e.run[0..header_len].* = header(stageBytes(stage, cfg));
     @memcpy(e.run[header_len..][0..n], raw[0..n]);
     e.n = header_len + n;
@@ -36,7 +40,7 @@ export fn prepare(stage: [*c]const u8, cfg: [*c]const a.Config, envelope: [*c]a.
 
 export fn parse_checked(text: [*c]u8, release: [*c]a.Release) void {
     const r: *a.Release = release;
-    if (!a.parse(text, r)) a.die("invalid release descriptor");
+    @import("release.zig").parseChecked(text, r);
     if (r.release_bundle != null) {
         @import("immutable.zig").embedded(r) catch {
             if (!options.host and !options.builder) @import("events.zig").release(.rejected);
@@ -45,7 +49,16 @@ export fn parse_checked(text: [*c]u8, release: [*c]a.Release) void {
         r.release_bundle = null;
     }
     if (r.proof != null) {
-        if (!a.verify_provenance(r)) a.die("invalid build signature or GitHub provenance");
+        var bad_row: ?usize = null;
+        if (!@import("provenance.zig").verify(r, &bad_row)) {
+            const reason = "invalid build signature or GitHub provenance";
+            if (bad_row) |index| {
+                var buf: [128]u8 = undefined;
+                const message = std.fmt.bufPrintZ(&buf, reason ++ " at distribution row {d}", .{index + 1}) catch a.die(reason);
+                a.die(message.ptr);
+            }
+            a.die(reason);
+        }
         r.proof = null;
         r.attested = true;
     }
@@ -62,11 +75,12 @@ export fn validate(stage: [*c]const u8, cfg: [*c]const a.Config, envelope: [*c]c
     if (options.signed_stage or options.builder) {
         if (signed) a.check_signature(cfg, e);
     }
-    var text: [a.SLOT]u8 = undefined;
     const n = e.n - header_len;
+    const text: [*]u8 = @ptrCast(c.malloc(n + 1) orelse a.die("out of memory"));
+    defer c.free(text);
     @memcpy(text[0..n], e.run[header_len..e.n]);
     text[n] = 0;
-    parse_checked(&text, r);
+    parse_checked(text, r);
     // This is compile-time policy in the unsigned stage. Altering the key
     // slot alone must never enable a native handoff.
     if (!signed) {
@@ -193,7 +207,8 @@ export fn inspect(image: [*c]const u8, len: usize, cfg: [*c]const a.Config, r: [
     check(config.length < len and len <= a.MAX_IMAGE);
     const stage = stageBytes(image, cfg);
     const bytes = image[0..len];
-    var e: a.Envelope = undefined;
+    const e: *a.Envelope = @ptrCast(@alignCast(c.malloc(@sizeOf(a.Envelope)) orelse a.die("out of memory")));
+    defer c.free(e);
     e.s = 0;
     var off = stage.len;
     const count: usize = if (config.key[0] == 0) 1 else 2;
@@ -207,9 +222,9 @@ export fn inspect(image: [*c]const u8, len: usize, cfg: [*c]const a.Config, r: [
         if (i == 0) e.n = n else e.s = n;
         off = start + n;
     }
-    validate(image, cfg, &e, r);
+    validate(image, cfg, e, r);
     // Reject alternate names, extra directories, and trailing data.
-    const archive = Archive.init(stage, &e);
+    const archive = Archive.init(stage, e);
     check(archive.len == len);
     var sink = Sink{ .target = .{ .verify = bytes }, .pos = stage.len };
     archive.append(&sink);
