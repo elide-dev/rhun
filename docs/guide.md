@@ -144,7 +144,7 @@ linux arm64 base default zip 627381691 6914f1433bad00fea5b4b36c78f63d831bbe3a740
 
 Fields are whitespace-delimited. Use letters, digits, dots, underscores and hyphens in the name, version and variant. Variant names cannot collide with installer options. Each combination of component, OS, architecture, CPU, variant, libc and format must be unique. The `with-` flag prefix is reserved for components.
 
-Rhun 0.9 accepts up to 128 distribution rows and 130,983 input bytes, including all embedded proofs. The 128 KiB buffer also holds the 88-byte stage header and a terminating NUL. Each platform, component and format combination takes one row. One install can select a base and up to 64 components.
+Rhun 0.10 accepts up to 128 distribution rows. The descriptor can contain 130,983 bytes outside the embedded proof lines and 262,055 bytes in total. Each platform, component and format combination takes one row. One install can select a base and up to 64 components.
 
 When a build signature or publication subject fails, Rhun reports the distribution row starting at 1. Count only distribution rows. Mirrors, contents and proof lines do not increment the row number.
 
@@ -187,14 +187,18 @@ The destination order is `--prefix` or `--install-dir`, then the optional absolu
 
 For Linux, put `glibc>=MAJOR.MINOR` or `musl` between the variant and format. Use the same variant for both rows. Rhun reads the version from a system libc in common library directories without executing host tools. If no sufficiently new glibc is found it selects the static musl row or fails if unavailable. Use `--libc=musl` (also `--musl` in the Elide example) or `--libc=glibc` to override detection.
 
-Prefix an additional archive row with `component NAME ` to expose `--with-NAME`. Components match the base platform, variant and libc. Each has an independent length, digest, optional inventory and, when present, build proof. A component may replace regular files such as the base executable. The installer applies components in command-line order to private staging before publishing. A missing or incompatible component fails the request. The static Elide build has no Python component.
+Prefix an additional archive row with `component NAME ` to expose `--with-NAME`. Components match the base platform, variant and libc. Each has an independent length, digest, optional inventory and, when present, build proof. A component may replace regular files such as the base executable. The installer applies each prerequisite once before its dependents in private staging. A missing or incompatible component fails the request. The static Elide build has no Python component.
+
+Before the first distribution, add one `requires NAME DEPENDENCY ...` line per component with prerequisites. For example, `requires jvm jdk` and `requires tools jvm` make `--with-tools` install jdk before jvm. Without its own row, tools acts as a group. Rhun accepts 64 rules of up to 511 bytes each after the directive. The builder rejects cycles, unknown dependencies and missing platform rows.
+
+Managed upgrades reselect components saved by Rhun 0.10. Use `--only-base` to remove them. In `--plan --json`, each component reports `requested` for an explicit flag and `keeping` for an existing selection. Pin every archive in the resulting list, including prerequisites. With `--archive`, supply `--with-NAME=FILE` for every selected archive.
 
 ```sh
 sh build/elide-install.exe --plan --with-python --installer-format=txz
 sh build/elide-install.exe --archive ./elide.macos-arm64.zip --with-python=./elide.python.macos-arm64.zip --no-path
 ```
 
-Use either all local files or all downloads. For local archives, a matching filename suffix selects the format unless explicitly overridden. Rhun recognizes case-insensitive aliases such as `.txz`, `.tar.xz`, `.tgz`, `.tar.gz`, `.tzst`, `.tar.zst` and `.tar.zstd` in filenames, descriptors and `--installer-format`. Online, Rhun estimates total download and extraction time for compatible formats. Among formats within 15% of the fastest estimate, Rhun prefers Zstandard, then XZ, gzip and ZIP. Stored and compressed ZIPs share the same priority. `--install-digest` additionally pins the base archive to an algorithm and digest already in the descriptor. Bare hex pins SHA-256. It cannot disable signature or digest checks. To offer other versions, channels or classic builds, serve the launcher for the requested release from a versioned URL. Each signed executable covers one release.
+Use either all local files or all downloads. For local archives, a matching filename suffix selects the format unless explicitly overridden. Rhun recognizes case-insensitive aliases such as `.txz`, `.tar.xz`, `.tgz`, `.tar.gz`, `.tzst`, `.tar.zst` and `.tar.zstd` in filenames, descriptors and `--installer-format`. Online, Rhun estimates total download and extraction time for compatible formats. Among formats within 15% of the fastest estimate, Rhun prefers Zstandard, gzip, ZIP and then XZ. With eight or more workers, XZ moves ahead of gzip. On slower links XZ can still win outright. When expanded sizes are missing, the estimate uses the largest known size among compatible archives. Stored and compressed ZIPs share the same priority. `--install-digest` additionally pins the base archive to an algorithm and digest already in the descriptor. Bare hex pins SHA-256. It cannot disable signature or digest checks. To offer other versions, channels or classic builds, serve the launcher for the requested release from a versioned URL. Each signed executable covers one release.
 
 ## Mac packaging
 
@@ -430,6 +434,8 @@ The signed stage checks the signature and stage digest before processing even `-
 
 The [Elide release generator](../scripts/elide.py) verifies the Sigstore build bundle for every archive and the GitHub SLSA publication statement. It checks the workflow identities, source repository and commit, signed timestamps, and signed artifact names and digests. The generator emits a final `@github-v1` line with the publication payload, original ECDSA signatures and public keys. The release signer authenticates these pins when signing `elide.run`.
 
+For a tag publication, insert the full ref after the commit in `@github-v1 OWNER/REPO COMMIT refs/tags/v1.2.3 KEY SIGNATURE PAYLOAD ...`. Omitting the ref selects `refs/heads/main`. The workflow, dependency and builder refs must agree. The plan reports `ref` alongside `commit`. For recovery runs the commit identifies the publication statement. Archive signatures bind the archive digests and can come from an earlier build.
+
 At launch, Rhun verifies the original signatures offline and matches every archive to the signed publication statement. This verifier supports the compact GitHub-hosted SLSA v1 profile used by Elide. Certificate identities, trust roots, timestamps and transparency evidence are checked during release generation. The installer relies on the release signer for those checks.
 
 Use `--require-attestation` to require **both** a signed installer and valid upstream proof. The JSON plan distinguishes a valid embedded proof (`attested`) from a proof with signed key pins (`trusted_attestation`). Unsigned development builds fail this policy. A malformed proof fails even without the flag. Generic descriptors may omit upstream proof.
@@ -447,7 +453,7 @@ sh build/elide-install.exe --release-bundle release.json \
   --require-release-attestation --plan --json
 ```
 
-Repeat both flags on install. Bundle verification needs no token or network call. Supply local archive files to keep the whole install offline. By default, a local bundle must match the canonical `https://github.com/OWNER/REPO/releases/download/TAG/NAME` URL in each selected row or its `github` alternate. The tag must match exactly and correspond to the product version, allowing a leading `v`.
+Repeat both flags on install. Bundle verification needs no token or network call. Supply local archive files to keep the whole install offline. By default, a local bundle must match the canonical `https://github.com/OWNER/REPO/releases/download/TAG/NAME` URL in each selected row or its `github` alternate. The tag must match exactly and correspond to the product version, allowing a leading `v` and a build metadata suffix such as `+20261213`. An explicit release pin must include the entire tag.
 
 To embed the proof, add a line after the last distribution and before any `@github-v1` line. Replace the final placeholder with the compact single-line JSON bundle, or `zlib:` followed by standard base64 of its zlib-compressed bytes.
 
@@ -455,7 +461,7 @@ To embed the proof, add a line after the last distribution and before any `@gith
 @github-release-v1 OWNER/REPO TAG BUNDLE
 ```
 
-Embedded evidence covers every distribution. The declared repository and tag also allow CDN mirrors that keep the asset filename. Keep the raw bundle within 512 KiB. Use a sidecar if embedding it would exceed the 130,983-byte descriptor limit. A sidecar cannot override embedded evidence.
+Embedded evidence covers every distribution. The declared repository and tag also allow CDN mirrors that keep the asset filename. Keep the raw bundle within 512 KiB. Use a sidecar if embedding it would exceed the 262,055-byte combined limit. A sidecar cannot override embedded evidence.
 
 Rhun checks the GitHub signing chain, identity, timestamp, signed payload and release predicate, then binds each selected filename and SHA-256. Duplicate or missing subjects, wrong tags and invalid proofs stop the operation. Archive length and digest must still pass before extraction.
 
@@ -470,7 +476,7 @@ Use a trusted builder and an independently authenticated publisher key. For exam
 ```sh
 gh release verify v1.6.4 --repo elide-dev/elide \
   --format json --jq '.attestation.bundle' > release.json
-sh ./rhun.exe --run-stdin publisher.gpg --trusted-stages 0.8,current --current-policy -- \
+sh ./rhun.exe --run-stdin publisher.gpg --trusted-stages 0.8,0.9,current --current-policy -- \
   --strict-ci --allow-origin=https://dl.elide.dev \
   --expect-release=elide-dev/elide@v1.6.4 --require-release-attestation \
   --release-bundle release.json --with-python --events=jsonl-v2 \
@@ -640,6 +646,7 @@ For a new version, independently review the runtime commit and update `VERSION` 
 | `--prefix DIR` · `--install-dir=DIR` | Override the destination, normally `$HOME/.NAME-VERSION-VARIANT` unless the descriptor specifies a stable location |
 | `-y` · `--yes` · `--noninteractive` | Skip questions. Conflicts with `--interactive` |
 | `--libc=glibc\|musl` | Override detection for a Linux build with a declared libc |
+| `--only-base` | Drop previously selected components on a managed upgrade |
 | `--with-NAME[=FILE]` | Add a component. Specify its local file when using `--archive` |
 | `--installer-format FMT` | Require a published `txz`, `tgz`, `tzst`, `zip` or `store` for the base and selected components |
 | `--github` | Prefer [GitHub release assets](distribution.md#github-release-assets) for rows that provide them |

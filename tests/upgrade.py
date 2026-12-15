@@ -1,5 +1,6 @@
 """Exercise publication with and without a previous Elide ownership manifest."""
 import hashlib
+import json
 import os
 import subprocess
 import unittest
@@ -118,8 +119,15 @@ class Upgrade(unittest.TestCase):
                      component={"bin/elide": "extended", "lib/python": "extra"})
         self.install(self.component)
         self.assertEqual((self.dest / "bin/elide").read_text(), "extended")
-        self.assertCountEqual(self.manifest.read_text().splitlines(), ["bin/elide", "lib/python"])
-        self.install()
+        self.assertCountEqual(self.manifest.read_text().splitlines(), ["bin/elide", "lib/python", ":component python"])
+        plan = json.loads(fixture.run(self.exe, "--plan", "--json", "--no-banner", "--prefix", self.dest))
+        self.assertTrue(plan["components"][0]["keeping"])
+        self.assertFalse(plan["components"][0]["requested"])
+        self.assertIn("Keeping component python", self.install(self.component))
+        self.package({"bin/elide": "base"})
+        self.assertIn("python", self.install(ok=False))
+        self.assertEqual((self.dest / "bin/elide").read_text(), "extended")
+        self.install("--only-base")
         self.assertEqual((self.dest / "bin/elide").read_text(), "base")
         self.assertFalse((self.dest / "lib/python").exists())
         self.assertEqual(self.manifest.read_bytes(), b"bin/elide\n")

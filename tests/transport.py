@@ -534,7 +534,7 @@ class Transport(unittest.TestCase):
                 return (f"{component}{OS} {ARCH} base default {name} {len(data)} "
                         f"{hashlib.sha256(data).hexdigest()} {server.url}/app.{name}\n")
 
-            desc.write_text("Example 1 39\n" + row(base, "zip") +
+            desc.write_text("Example 1 39\nmanifest .owned\n" + row(base, "zip") +
                             row(overlay, "tgz", "component python ") +
                             row(alternate, "zip", "component python ") +
                             row(alternate, "zip", "component tools "))
@@ -580,6 +580,9 @@ class Transport(unittest.TestCase):
             attempt("online", [*fast, *locked, "--tool-cache"], True)
             hits = attempt("cached", [*locked, "--tool-cache", "--jobs=1"], True)
             self.assertFalse(any(e["phase"] == "download" for e in hits))
+            # Repair a missing overlay without repeating --with-python.
+            (root / "online/python").unlink()
+            attempt("online", [part, base_pin, "--tool-cache"], True)
             entry = cache / plan["components"][0]["sha256"]
             entry.write_bytes(b"x" * entry.stat().st_size)
             events = attempt("corrupt", [*locked, "--tool-cache"], False)

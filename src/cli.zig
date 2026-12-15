@@ -26,6 +26,7 @@ pub const Option = enum {
     @"install-dir",
     @"install-digest",
     @"component-digest",
+    @"only-base",
     @"installer-format",
     @"preserve-installer",
     @"allow-native",

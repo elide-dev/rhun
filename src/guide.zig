@@ -107,6 +107,14 @@ export fn help(app: a.Presentation) void {
         _ = c.snprintf(&flag, flag.len, "--with-%s[=FILE]", &asset.component);
         p.row(&flag, "Install a component. Supply FILE with --archive.");
     }
+    for (r.rules[0..r.rule_count]) |*rule| {
+        const name = std.mem.sliceTo(rule, ' ');
+        if (@import("components.zig").concrete(r, name)) continue;
+        var flag: [48]u8 = undefined;
+        const label = std.fmt.bufPrintZ(&flag, "--with-{s}", .{name}) catch unreachable;
+        p.row(label.ptr, "Install this group and its requirements.");
+    }
+    if (r.manifest[0] != 0) p.row("--only-base", "Drop previously installed components.");
     p.row("Install", "");
     p.row("-y, --yes, --noninteractive", "Run without questions (default).");
     p.row("--install-digest HASH", "Pin the base archive by SHA-256 or blake3:HEX.");
@@ -220,6 +228,7 @@ fn writePlan(plan: *const a.Plan, route: Str, native: bool) !void {
         .verified_release = immutable.identity(r),
         .release_subject = immutable.subject(asset),
         .source = if (r.attested) c.span(&r.source) else null,
+        .ref = if (r.attested) c.span(&r.publishing_ref) else null,
         .commit = if (r.attested) c.span(&r.commit) else null,
         .url = c.span(assetUrl(asset)),
         .archive = optional(plan.archive),
@@ -243,6 +252,8 @@ fn writePlan(plan: *const a.Plan, route: Str, native: bool) !void {
         try json.write(c.span(&component.sha));
         try fields(&json, .{
             .name = c.span(&component.component),
+            .requested = plan.requested[i],
+            .keeping = plan.keeping[i],
             .format = c.span(&component.format),
             .bytes = component.size,
             .release_subject = immutable.subject(component),
@@ -310,6 +321,7 @@ export fn describe(plan: *const a.Plan, json: bool) void {
     if (asset.libc[0] != 0) _ = c.printf("Linux libc: %s\n", &asset.libc);
     for (plan.components[0..plan.component_count], 0..) |ptr, i| {
         const part: *const a.Asset = ptr;
+        if (plan.keeping[i]) _ = c.printf("Keeping component %s\n", &part.component);
         _ = c.printf("Component %s: %s (%llu bytes)\n%s\n%s %s\n", &part.component, &part.format, part.size, plan.component_archives[i] orelse assetUrl(part), @import("digest.zig").label(part), &part.sha);
     }
     if (plan.preserve) _ = c.puts("Keep verified downloads in the current directory.");
@@ -318,7 +330,7 @@ export fn describe(plan: *const a.Plan, json: bool) void {
     _ = c.puts(if (app.signed_stage) "Installer: OpenPGP signature verified" else "Installer: unsigned development build");
     if (r.attested) {
         const trust: Str = if (app.signed_stage) "" else " (untrusted keys)";
-        _ = c.printf("GitHub provenance: %s @ %s%s\n", &r.source, &r.commit, trust);
+        _ = c.printf("GitHub provenance: %s @ %s (%s)%s\n", &r.source, &r.commit, &r.publishing_ref, trust);
     } else _ = c.puts("Upstream provenance: absent");
     if (r.release_repository[0] != 0) {
         _ = c.printf("Verified GitHub release %s @ %s\n", &r.release_repository, &r.release_tag);

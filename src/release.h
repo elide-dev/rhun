@@ -10,7 +10,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define SLOT (128u << 10)
+#define SLOT (256u << 10)
 #define MAX_ASSETS 128
 #define MAX_COMPONENTS 64
 typedef struct {
@@ -38,6 +38,9 @@ typedef struct {
   unsigned rgb[3];
   bool palette;
   char directory[64], home_env[64], manifest[64], launcher[64];
+  char publishing_ref[144];
+  char rules[MAX_COMPONENTS][512];
+  size_t rule_count;
   Asset assets[MAX_ASSETS];
 } Release;
 

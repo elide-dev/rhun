@@ -62,7 +62,7 @@ fn rejectRow(bad_row: ?*?usize, index: usize) bool {
 // Match the entire compact, ordered GitHub v1 statement. Reject duplicate
 // names, escapes, unknown fields and alternate spellings. Extra published
 // subjects may exist, but every asset must match by filename and digest.
-fn statement(assets: []const a.Asset, bytes: Bytes, source: Bytes, commit: Bytes, bad_row: ?*?usize) bool {
+fn statement(assets: []const a.Asset, bytes: Bytes, source: Bytes, commit: Bytes, ref: Bytes, bad_row: ?*?usize) bool {
     var p = Cursor{ .rest = bytes };
     if (!p.take("{\"_type\":\"https://in-toto.io/Statement/v1\",\"subject\":[")) return false;
     var found: [a.MAX_ASSETS]bool = @splat(false);
@@ -86,7 +86,7 @@ fn statement(assets: []const a.Asset, bytes: Bytes, source: Bytes, commit: Bytes
     const complete = p.take("],\"predicateType\":\"https://slsa.dev/provenance/v1\"," ++
         "\"predicate\":{\"buildDefinition\":{\"buildType\":" ++
         "\"https://actions.github.io/buildtypes/workflow/v1\"," ++
-        "\"externalParameters\":{\"workflow\":{\"ref\":\"refs/heads/main\"," ++
+        "\"externalParameters\":{\"workflow\":{\"ref\":\"") and p.take(ref) and p.take("\"," ++
         "\"repository\":\"https://github.com/") and
         p.take(source) and p.take("\",\"path\":\".github/workflows/") and
         p.field(names).len != 0 and
@@ -96,11 +96,11 @@ fn statement(assets: []const a.Asset, bytes: Bytes, source: Bytes, commit: Bytes
         p.field(digits).len != 0 and
         p.take("\",\"runner_environment\":\"github-hosted\"}}," ++
             "\"resolvedDependencies\":[{\"uri\":\"git+https://github.com/") and
-        p.take(source) and p.take("@refs/heads/main\",\"digest\":{\"gitCommit\":\"") and
+        p.take(source) and p.take("@") and p.take(ref) and p.take("\",\"digest\":{\"gitCommit\":\"") and
         p.take(commit) and
         p.take("\"}}]},\"runDetails\":{\"builder\":{\"id\":\"https://github.com/") and
         p.take(source) and p.take("/.github/workflows/") and p.field(names).len != 0 and
-        p.take("@refs/heads/main\"},\"metadata\":{\"invocationId\":\"https://github.com/") and
+        p.take("@") and p.take(ref) and p.take("\"},\"metadata\":{\"invocationId\":\"https://github.com/") and
         p.take(source) and p.take("/actions/runs/") and p.field(digits).len != 0 and
         p.take("/attempts/") and p.field(digits).len != 0 and p.take("\"}}}}") and
         p.rest.len == 0;
@@ -109,7 +109,7 @@ fn statement(assets: []const a.Asset, bytes: Bytes, source: Bytes, commit: Bytes
     return true;
 }
 
-fn publication(assets: []const a.Asset, source: Bytes, commit: Bytes, key: Bytes, sig: Bytes, payload: Bytes, bad_row: ?*?usize) bool {
+fn publication(assets: []const a.Asset, source: Bytes, commit: Bytes, ref: Bytes, key: Bytes, sig: Bytes, payload: Bytes, bad_row: ?*?usize) bool {
     // The complete descriptor is already bounded by SLOT. The decoded
     // payload is smaller and need not occupy a second slot on the stack.
     if (payload.len == 0) return false;
@@ -127,7 +127,7 @@ fn publication(assets: []const a.Asset, source: Bytes, commit: Bytes, key: Bytes
     const lengths = [_]usize{ prefix.len, bytes.len };
     var digest: [32]u8 = undefined;
     return rhun_sha256_parts(&inputs, &lengths, inputs.len, &digest) and
-        signature(key, sig, &digest) and statement(assets, bytes, source, commit, bad_row);
+        signature(key, sig, &digest) and statement(assets, bytes, source, commit, ref, bad_row);
 }
 
 const BuildProof = struct {
@@ -163,11 +163,17 @@ pub fn verify(r: *a.Release, bad_row: ?*?usize) bool {
     if (source.len >= r.source.len or repo.field(names).len == 0 or !repo.take("/") or
         repo.field(names).len == 0 or repo.rest.len != 0 or
         commit.len != 40 or mem.findNone(u8, commit, hex) != null) return false;
-    const key = fields.next() orelse return false;
+    const next = fields.next() orelse return false;
+    const explicit = mem.startsWith(u8, next, "refs/");
+    const ref = if (explicit) next else "refs/heads/main";
+    const prefix = "refs/tags/";
+    if (ref.len >= r.publishing_ref.len or (!mem.eql(u8, ref, "refs/heads/main") and
+        !(mem.startsWith(u8, ref, prefix) and @import("immutable.zig").matchesVersion(ref[prefix.len..], mem.sliceTo(&r.version, 0))))) return false;
+    const key = if (explicit) fields.next() orelse return false else next;
     const sig = fields.next() orelse return false;
     const payload = fields.next() orelse return false;
     const assets = r.assets[0..r.count];
-    if (!publication(assets, source, commit, key, sig, payload, bad_row)) return false;
+    if (!publication(assets, source, commit, ref, key, sig, payload, bad_row)) return false;
     var proofs: [a.MAX_ASSETS]BuildProof = undefined;
     var failed: [a.MAX_ASSETS]bool = @splat(false);
     for (assets, proofs[0..assets.len], 0..) |*asset, *row, i| {
@@ -183,6 +189,8 @@ pub fn verify(r: *a.Release, bad_row: ?*?usize) bool {
         if (mem.findScalar(bool, failed[0..assets.len], true)) |i| return rejectRow(bad_row, i);
         return false;
     }
+    @memcpy(r.publishing_ref[0..ref.len], ref);
+    r.publishing_ref[ref.len] = 0;
     @memcpy(r.source[0..source.len], source);
     r.source[source.len] = 0;
     @memcpy(r.commit[0..commit.len], commit);
@@ -217,28 +225,33 @@ test "offline statement binds repository, commit and every subject in strict ord
     @memcpy(assets[1].url[0.."https://example.org/src.zip".len], "https://example.org/src.zip");
     for (&assets) |*asset| @memcpy(asset.sha[0..64], sha);
     const expect = std.testing.expect;
-    try expect(statement(&assets, valid, repo, commit, null));
-    try expect(statement(assets[0..1], valid, repo, commit, null));
-    try expect(!statement(&assets, valid, "owner/other", commit, null));
-    try expect(!statement(&assets, valid, repo, "b" ** 40, null));
-    try expect(!statement(&assets, start ++ first ++ end, repo, commit, null));
-    try expect(!statement(&assets, start ++ second ++ "," ++ first ++ end, repo, commit, null));
-    try expect(!statement(&assets, start ++ first ++ "," ++ first ++ "," ++ second ++ end, repo, commit, null));
-    try expect(!statement(&assets, valid ++ "\x00", repo, commit, null));
-    for (0..valid.len) |n| try expect(!statement(&assets, valid[0..n], repo, commit, null));
+    try expect(statement(&assets, valid, repo, commit, "refs/heads/main", null));
+    const tag = "refs/tags/v1.2";
+    const tagged = try mem.replaceOwned(u8, std.testing.allocator, valid, "refs/heads/main", tag);
+    defer std.testing.allocator.free(tagged);
+    try expect(statement(&assets, tagged, repo, commit, tag, null));
+    try expect(!statement(&assets, tagged, repo, commit, "refs/heads/main", null));
+    try expect(statement(assets[0..1], valid, repo, commit, "refs/heads/main", null));
+    try expect(!statement(&assets, valid, "owner/other", commit, "refs/heads/main", null));
+    try expect(!statement(&assets, valid, repo, "b" ** 40, "refs/heads/main", null));
+    try expect(!statement(&assets, start ++ first ++ end, repo, commit, "refs/heads/main", null));
+    try expect(!statement(&assets, start ++ second ++ "," ++ first ++ end, repo, commit, "refs/heads/main", null));
+    try expect(!statement(&assets, start ++ first ++ "," ++ first ++ "," ++ second ++ end, repo, commit, "refs/heads/main", null));
+    try expect(!statement(&assets, valid ++ "\x00", repo, commit, "refs/heads/main", null));
+    for (0..valid.len) |n| try expect(!statement(&assets, valid[0..n], repo, commit, "refs/heads/main", null));
 
     const rows = try std.testing.allocator.alloc(a.Asset, a.MAX_ASSETS);
     defer std.testing.allocator.free(rows);
     @memset(rows, assets[0]);
     rows[rows.len - 1] = assets[1];
     var bad: ?usize = null;
-    try expect(statement(rows, valid, repo, commit, &bad));
-    try expect(!statement(rows, start ++ first ++ end, repo, commit, &bad));
+    try expect(statement(rows, valid, repo, commit, "refs/heads/main", &bad));
+    try expect(!statement(rows, start ++ first ++ end, repo, commit, "refs/heads/main", &bad));
     try expect(bad == rows.len - 1);
     bad = null;
     rows[rows.len - 1].sha[0] = '2';
-    try expect(!statement(rows, valid ++ "trailing", repo, commit, &bad));
+    try expect(!statement(rows, valid ++ "trailing", repo, commit, "refs/heads/main", &bad));
     try expect(bad == null);
-    try expect(!statement(rows, valid, repo, commit, &bad));
+    try expect(!statement(rows, valid, repo, commit, "refs/heads/main", &bad));
     try expect(bad == rows.len - 1);
 }

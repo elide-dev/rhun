@@ -241,10 +241,10 @@ jobs:
           python tests/upgrade.py
           python tests/fast_zip.py
           python tests/events.py
-      - name: Verify and run signed installers from the pinned 0.7, 0.8 and current builders
+      - name: Verify and run signed installers from the pinned 0.7, 0.8, 0.9 and current builders
         shell: bash
         run: |
-          for tag in 0.7 0.8; do
+          for tag in 0.7 0.8 0.9; do
             curl -q --proto '=https' --proto-redir '=https' -fsSL --retry 3 \
               "https://github.com/elide-dev/rhun/releases/download/$tag/rhun.exe" \
               -o "build/rhun-$tag.exe"

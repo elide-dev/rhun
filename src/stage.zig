@@ -201,6 +201,7 @@ const Flags = struct {
     variant: Str = "default",
     request: selection.Request = .{},
     components: [a.MAX_COMPONENTS][]const u8 = @splat(""),
+    only_base: bool = false,
     pins: digest.ComponentPins = .{},
     noninteractive: bool = false,
     debug: bool = false,
@@ -232,7 +233,7 @@ fn arguments(args: []const [*c]u8, plan: *a.Plan) Flags {
         if (mem.startsWith(u8, name, "with-")) {
             const component = name[5..];
             if (plan.component_count == f.components.len) die(std.fmt.comptimePrint("select at most {d} components", .{a.MAX_COMPONENTS}));
-            if (component.len == 0 or plan.component_count >= r.count) die("unknown or duplicate component");
+            if (component.len == 0) die("unknown or duplicate component");
             for (f.components[0..plan.component_count]) |previous| {
                 if (mem.eql(u8, previous, component)) die("duplicate component");
             }
@@ -256,6 +257,7 @@ fn arguments(args: []const [*c]u8, plan: *a.Plan) Flags {
             continue;
         };
         switch (option) {
+            .@"only-base" => f.only_base = true,
             .telemetry => f.allow_reports = true,
             .@"no-telemetry" => f.no_reports = true,
             .interactive => plan.interactive = true,
@@ -350,8 +352,10 @@ fn arguments(args: []const [*c]u8, plan: *a.Plan) Flags {
         }
         if (value != null) die("unexpected option value");
     }
+    // Reject incomplete pin requests before printing a verification banner.
+    // The exact set also includes dependencies and saved selections.
     if (f.pins.count != 0 or (f.request.digest.len != 0 and plan.component_count != 0)) {
-        if (f.request.digest.len == 0 or !f.pins.covers(f.components[0..plan.component_count]))
+        if (f.request.digest.len == 0 or f.pins.count == 0)
             die("pin the base with --install-digest and every requested component with --component-digest");
         if (!app.signed_stage) die("component pins require a signed installer");
     }
@@ -421,29 +425,30 @@ fn verificationDirectory(native: bool, best: *a.Asset) void {
     if (n < 0 or n >= tmp.len or c.mkdtemp(&tmp) == null) die("cannot create private verification directory");
     if (native) _ = c.snprintf(&native_path, native_path.len, "%s/payload.%s", &tmp, &best.format);
 }
-fn destination(plan: *a.Plan, dest: *[901]u8, variant: Str) void {
+fn destination(plan: *a.Plan, dest: *[901]u8, variant: Str) ?Str {
     if (plan.prefix == null) {
         plan.home = c.getenv("HOME");
         if (c.span(plan.home).len == 0) plan.home = c.getenv("USERPROFILE");
         const override = if (r.home_env[0] != 0) c.getenv(&r.home_env) else null;
         const xdg = c.getenv("XDG_DATA_HOME");
         if (c.span(override).len != 0) {
-            if (!absoluteTemp(c.span(override))) die("install home override must be absolute");
+            if (!absoluteTemp(c.span(override))) return "install home override must be absolute";
             plan.prefix = override;
         } else {
             const use_xdg = r.directory[0] != 0 and absoluteTemp(c.span(xdg));
-            if (!use_xdg and c.span(plan.home).len == 0) die("specify --prefix");
+            if (!use_xdg and c.span(plan.home).len == 0) return "specify --prefix";
             const n = if (use_xdg) c.snprintf(dest, dest.len, "%s/%s", xdg, &r.directory) else if (r.directory[0] != 0) c.snprintf(dest, dest.len, "%s/.local/share/%s", plan.home, &r.directory) else c.snprintf(dest, dest.len, "%s/.%s-%s-%s", plan.home, &r.name, &r.version, variant);
-            if (n < 0 or n >= dest.len) die("specify --prefix");
+            if (n < 0 or n >= dest.len) return "specify --prefix";
             plan.prefix = dest;
         }
     }
     const prefix = mem.trimEnd(u8, c.span(plan.prefix), if (c.isWindows()) "/\\" else "/");
-    if (prefix.len == 0 or prefix.len > 900 or (c.isWindows() and prefix[prefix.len - 1] == ':')) die("invalid prefix");
-    for (prefix) |ch| if (std.ascii.isControl(ch)) die("control character in prefix");
+    if (prefix.len == 0 or prefix.len > 900 or (c.isWindows() and prefix[prefix.len - 1] == ':')) return "invalid prefix";
+    for (prefix) |ch| if (std.ascii.isControl(ch)) return "control character in prefix";
     if (plan.prefix != dest.ptr) @memcpy(dest[0..prefix.len], prefix);
     dest[prefix.len] = 0;
     plan.prefix = dest;
+    return null;
 }
 fn ensureParent(prefix: Str) void {
     var path: [901]u8 = undefined;
@@ -528,7 +533,7 @@ fn releasePayload() void {
     fd = -1;
     if (closed != 0 or (c.isWindows() and !removeFile(&payload_path))) transferFailure("cannot remove staged archive");
 }
-fn install(plan: *a.Plan, animated: bool, root: Str) c_int {
+fn install(plan: *a.Plan, animated: bool, root: Str, saved: *const upgrade.Saved) c_int {
     events.begin(.stage, null, 0);
     a.report_phase(a.INSTALL_ERROR);
     if (!@import("integration.zig").validateLauncher(&plan.integration, root)) failure("missing or invalid launcher executable");
@@ -539,13 +544,16 @@ fn install(plan: *a.Plan, animated: bool, root: Str) c_int {
     checkInterrupt();
     events.begin(.publish, null, 0);
     if (r.manifest[0] != 0) {
-        if (!upgrade.publish(root, plan.prefix, &r.manifest)) failure("cannot publish installation");
+        if (!upgrade.publish(root, plan.prefix, &r.manifest, plan, saved)) failure("cannot publish installation");
     } else if (!absent(plan.prefix) or c.rename(root, plan.prefix) != 0) failure("cannot publish installation");
     events.complete(.publish, null);
     events.begin(.install, null, 0);
     a.ui_finish(true);
     if (animated) _ = c.printf("%s verified\n", digest.algorithms(plan).ptr);
     _ = c.printf("Installed %s %s in %s\n", &r.name, &r.version, plan.prefix);
+    for (plan.components[0..plan.component_count], 0..) |asset, i| {
+        if (plan.keeping[i]) _ = c.printf("Keeping component %s\n", asset[0].component[0..].ptr);
+    }
     a.report_phase(a.INTEGRATION_ERROR);
     if (!a.integration_apply(&plan.integration) or !a.archive_previous(plan)) {
         events.fail(.install, null, .integration);
@@ -647,7 +655,48 @@ fn choicesFor(request: selection.Request, system: Str, arch: Str, variant: Str, 
     return match(assets, c.span(system), c.span(arch), c.span(variant), avx2, query);
 }
 
-fn execute(plan: *a.Plan, f: Flags) c_int {
+fn blocked(name: []const u8) noreturn {
+    var message_buf: [192]u8 = undefined;
+    const msg = std.fmt.bufPrintZ(&message_buf, "cannot keep component {s} for this distribution (use --only-base to drop saved components)", .{name}) catch die("unsupported component");
+    die(msg.ptr);
+}
+
+fn resolve(plan: *a.Plan, f: *Flags, saved: *const upgrade.Saved) void {
+    const components = @import("components.zig");
+    var closure = components.Closure{};
+    const requested = f.components;
+    const archives = plan.component_archives;
+    const count = plan.component_count;
+    if (f.only_base and count != 0) die("--only-base conflicts with --with-NAME");
+    if (!f.only_base) for (saved.names[0..saved.count]) |*prior| {
+        const name = mem.sliceTo(prior, 0);
+        if (!components.concrete(&r, name) or !closure.include(&r, name)) blocked(name);
+    };
+    for (requested[0..count], 0..) |name, i| {
+        if (!closure.include(&r, name)) die("unsupported component for selected distribution or too many components");
+        if (archives[i] != null and !components.concrete(&r, name)) die("component groups have no archive");
+    }
+    plan.component_count = closure.count;
+    for (closure.names[0..closure.count], 0..) |name, i| {
+        f.components[i] = name;
+        plan.component_archives[i] = null;
+        for (requested[0..count], 0..) |item, j| {
+            if (!mem.eql(u8, name, item)) continue;
+            plan.requested[i] = true;
+            plan.component_archives[i] = archives[j];
+        }
+        for (saved.names[0..saved.count]) |*prior| {
+            if (mem.eql(u8, name, mem.sliceTo(prior, 0))) plan.keeping[i] = true;
+        }
+    }
+    if (f.pins.count != 0 or (f.request.digest.len != 0 and plan.component_count != 0)) {
+        if (!f.pins.covers(f.components[0..plan.component_count]))
+            die("pin the base with --install-digest and every requested component with --component-digest");
+    }
+}
+
+fn execute(plan: *a.Plan, flags: Flags) c_int {
+    var f = flags;
     const app = &plan.app;
     const mode = f.mode;
     const system: Str = if (c.isWindows()) "windows" else if (c.isXnu()) "macos" else if (c.isLinux()) "linux" else "unsupported";
@@ -665,7 +714,7 @@ fn execute(plan: *a.Plan, f: Flags) c_int {
         }
     }
     const choices = choicesFor(request, system, arch, f.variant, plan.archive);
-    const offline = f.network.constrained() or f.pins.count != 0 or mode == .plan or mode == .preview or plan.archive != null or plan.interactive or f.tool_cache or r.release_repository[0] != 0;
+    const offline = f.network.constrained() or f.pins.count != 0 or f.request.digest.len != 0 or mode == .plan or mode == .preview or plan.archive != null or plan.interactive or f.tool_cache or r.release_repository[0] != 0;
     var mbps = f.mbps;
     if (choices.count > 1 and mbps == 0) {
         os_ignore_pipe();
@@ -673,13 +722,25 @@ fn execute(plan: *a.Plan, f: Flags) c_int {
     }
     const best = choices.pick(mbps, jobs) orelse die(if (request.digest.len != 0) "pinned digest does not match a compatible distribution" else "unsupported host or variant, libc or format (see --help)");
     if (f.debug or f.trace) _ = c.fprintf(c.stderr(), "Selected %s-%s %s %s %s (%llu bytes), %d workers\n", system, arch, &best.flavor, &best.libc, &best.format, best.size, jobs);
+    var dest: [901]u8 = undefined;
+    var saved = upgrade.Saved{};
+    // Resolve saved selections before verification. Report destination errors
+    // only after recording the release verification result for CI.
+    var destination_error: ?Str = null;
+    if (!readonly and !a.native_asset(best) and mode != .preview) {
+        destination_error = destination(plan, &dest, f.variant);
+        if (destination_error == null and r.manifest[0] != 0) saved.load(plan.prefix, &r.manifest) catch die("invalid or unsafe ownership manifest or destination");
+    }
+    resolve(plan, &f, &saved);
     for (f.components[0..plan.component_count], 0..) |component, i| {
         request.component = component;
         request.digest = f.pins.get(component) orelse "";
         request.libc = if (best.libc[0] == 'g') "glibc" else c.span(&best.libc);
         const archive = plan.component_archives[i];
+        if (plan.keeping[i] and plan.archive != null and archive == null) blocked(component);
         if ((plan.archive == null) != (archive == null)) die("supply --archive FILE and --with-NAME=FILE together for an offline installation");
         const candidates = choicesFor(request, system, arch, f.variant, archive);
+        if (plan.keeping[i] and candidates.count == 0) blocked(component);
         if (mbps == 0 and !offline and candidates.count > 1) {
             os_ignore_pipe();
             mbps = a.sample_mbps(candidates.pick(100, jobs).?);
@@ -704,6 +765,7 @@ fn execute(plan: *a.Plan, f: Flags) c_int {
     }
     events.release(if (r.release_repository[0] != 0) .verified else .absent);
     if (!f.network.selected(plan)) die("selected archive origin is not allowed by --allow-origin");
+    if (destination_error) |reason| die(reason);
     if (f.tool_cache) @import("tool_cache.zig").prepare(plan);
     events.selected(plan, f.tool_cache);
     app.preview = mode == .preview;
@@ -725,13 +787,12 @@ fn execute(plan: *a.Plan, f: Flags) c_int {
         a.report_begin(plan);
     }
     var animated = false;
-    var dest: [901]u8 = undefined;
+
     if (readonly or native) {
         verificationDirectory(native, best);
         if (readonly) app.plain = true;
         _ = a.ui_start(app.*);
     } else {
-        destination(plan, &dest, f.variant);
         plan.integration.command = &r.launcher;
         if (!plan.integration.path_explicit) plan.integration.add_path = r.launcher[0] != 0 and !c.isWindows();
         if (plan.interactive) {
@@ -811,5 +872,5 @@ fn execute(plan: *a.Plan, f: Flags) c_int {
     if (pipeline.finish()) |reason| failure(reason);
     checkInterrupt();
     if (readonly) return @intFromBool(c.fflush(c.stdout()) != 0 or c.ferror(c.stdout()) != 0);
-    return install(plan, animated, &root);
+    return install(plan, animated, &root, &saved);
 }

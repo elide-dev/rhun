@@ -273,11 +273,16 @@ const Lines = struct {
 
 fn descriptor(data: []u8, r: *a.Release) error{TooManyDistributions}!bool {
     @memset(mem.asBytes(r), 0);
+    // Preserve the original space for rows and allow embedded proofs to
+    // use the additional 128 KiB. Count both signed lines in full.
+    var row_bytes = data.len;
     var lines = Lines{ .rest = data };
     if (!branding(r, lines.next() orelse return false)) return false;
     while (lines.next()) |line| {
         if (r.proof != null or (r.release_bundle != null and !mem.startsWith(u8, line, "@github-v1 "))) return false;
-        if (mem.startsWith(u8, line, "destination xdg ")) {
+        if (mem.startsWith(u8, line, "requires ")) {
+            if (!@import("components.zig").add(r, line["requires ".len..])) return false;
+        } else if (mem.startsWith(u8, line, "destination xdg ")) {
             if (!destination(r, line["destination xdg ".len..])) return false;
         } else if (mem.startsWith(u8, line, "launcher ") or mem.startsWith(u8, line, "manifest ")) {
             const field = if (line[0] == 'l') &r.launcher else &r.manifest;
@@ -301,9 +306,11 @@ fn descriptor(data: []u8, r: *a.Release) error{TooManyDistributions}!bool {
             if (r.count == 0 or !contents(&r.assets[r.count - 1], line["contents ".len..])) return false;
         } else if (mem.startsWith(u8, line, "@github-release-v1 ")) {
             if (r.count == 0) return false;
+            row_bytes -= line.len;
             r.release_bundle = line["@github-release-v1 ".len..].ptr;
         } else if (mem.startsWith(u8, line, "@github-v1 ")) {
             for (r.assets[0..r.count]) |asset| if (asset.blake3) return false;
+            row_bytes -= line.len;
             r.proof = line.ptr;
         } else {
             // The final row can still have contents, mirrors and proofs.
@@ -313,6 +320,7 @@ fn descriptor(data: []u8, r: *a.Release) error{TooManyDistributions}!bool {
             if (native(asset) and !publisher(asset, lines.next() orelse return false)) return false;
         }
     }
+    if (row_bytes > 130983) return false;
     if (r.questions[a.REPORT][0] != 0 and r.endpoint[0] == 0) return false;
     if (r.interactive and r.questions[a.CONFIRM][0] == 0) return false;
     const assets = r.assets[0..r.count];
@@ -324,7 +332,7 @@ fn descriptor(data: []u8, r: *a.Release) error{TooManyDistributions}!bool {
                 mem.eql(u8, &component.flavor, &base.flavor) and mem.eql(u8, &component.libc, &base.libc)) break;
         } else return false;
     }
-    return r.count != 0;
+    return r.count != 0 and @import("components.zig").validate(r);
 }
 
 fn parseBounded(data: [*c]u8, r: [*c]a.Release) error{TooManyDistributions}!bool {
