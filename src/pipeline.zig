@@ -43,18 +43,13 @@ pub fn aborted() bool {
 
 // Poll named pipes even for the EOF check. A signal or a failure in
 // another slot must stop a stalled reader without waiting for its writer.
-fn readChunk(src: c_int, fifo: bool, first: bool, out: []u8) isize {
-    // Before the first writer connects a nonblocking read can report EOF.
-    // Once connected, read first: Darwin poll may omit the final hangup.
-    var wait = fifo and first;
+fn readChunk(src: c_int, fifo: bool, out: []u8) isize {
     while (c.interrupted() == 0) {
-        if (wait) {
+        if (fifo) {
             const ready = stage_readable(src, 100);
-            if (ready == 0 and first) continue;
-            if (ready < 0 and os.os_errno() == os.EINTR) continue;
+            if (ready == 0 or (ready < 0 and os.os_errno() == os.EINTR)) continue;
             if (ready < 0) return -1;
         }
-        wait = fifo;
         const n = c.read(src, out.ptr, out.len);
         if (n >= 0 or (os.os_errno() != os.EINTR and !(fifo and stage_again()))) return n;
     }
@@ -73,7 +68,7 @@ pub fn readLocal(path: Str, bytes: []u8, spool: ?*fetch.Spool, hasher: *Hasher) 
     var i: usize = 0;
     while (i < asset.size) {
         const dest = if (spool != null) scratch[0..@min(scratch.len, asset.size - i)] else bytes[i..@min(i + (1 << 20), bytes.len)];
-        const n = readChunk(src, fifo, i == 0, dest);
+        const n = readChunk(src, fifo, dest);
         if (n <= 0) return "wrong archive length or read error";
         const chunk = dest[0..@intCast(n)];
         if (spool) |file| {
@@ -85,7 +80,7 @@ pub fn readLocal(path: Str, bytes: []u8, spool: ?*fetch.Spool, hasher: *Hasher) 
         events.progress(.read, asset, i);
     }
     var extra: [1]u8 = undefined;
-    if (readChunk(src, fifo, false, &extra) != 0) return "wrong archive length or read error";
+    if (readChunk(src, fifo, &extra) != 0) return "wrong archive length or read error";
     return null;
 }
 

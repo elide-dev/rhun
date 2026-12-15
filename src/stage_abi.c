@@ -1,7 +1,7 @@
 // The native C compiler owns target-dependent macros, intrinsics and
 // opaque libc data structures. Installer policy lives in stage.zig.
 #include "seal.h"
-#include <poll.h>
+#include <sys/select.h>
 #include <pthread.h>
 #include <sys/mman.h>
 #ifdef RHUN_MACOS
@@ -68,8 +68,16 @@ bool stage_fifo(int fd) {
 }
 bool stage_again(void) { return errno == EAGAIN; }
 int stage_readable(int fd, int ms) {
-  struct pollfd input = {fd, POLLIN, 0};
-  return poll(&input, 1, ms);
+  // Darwin poll can miss a writer disconnect on an empty named pipe.
+  if (fd < 0 || fd >= FD_SETSIZE) {
+    errno = EINVAL;
+    return -1;
+  }
+  fd_set input;
+  FD_ZERO(&input);
+  FD_SET(fd, &input);
+  struct timeval timeout = {ms / 1000, (ms % 1000) * 1000};
+  return select(fd + 1, &input, NULL, NULL, &timeout);
 }
 unsigned char *stage_map(int fd, size_t size, bool writable) {
   void *p = mmap(NULL, size, writable ? PROT_READ | PROT_WRITE : PROT_READ,

@@ -155,7 +155,7 @@ class Events(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", "POSIX named pipes")
     def test_fifo(self):
-        for error, payload in ((None, "ok"), ("read", "short"), ("read", "extra"),
+        for error, payload in ((None, "ok"), ("read", "empty"), ("read", "short"), ("read", "extra"),
                                ("verify", "corrupt"), ("cancelled", "cancel"),
                                ("install", "publish")):
             with self.subTest(payload=payload):
@@ -211,12 +211,13 @@ class Events(unittest.TestCase):
                             "corrupt": b"x" + base[1:]}.get(payload, base)
                     with os.fdopen(fd, "wb", buffering=0) as writer:
                         fd = None
-                        writer.write(data[:17])
-                        wait_for("progress", "verify", "base")
+                        if payload != "empty":
+                            writer.write(data[:17])
+                            wait_for("progress", "verify", "base")
                         if payload == "cancel":
                             os.killpg(proc.pid, signal.SIGTERM)
                             proc.wait(timeout=5)
-                        else:
+                        elif payload != "empty":
                             writer.write(data[17:])
                     _, stderr = proc.communicate(timeout=10)
                     self.assertEqual(proc.returncode == 0, error is None, stderr)

@@ -157,8 +157,10 @@ pub fn outcome(category: ?Category) void {
         result = category;
     }
 }
-// Runs after staging cleanup and worker joins, including on die()/exit().
-fn finish() callconv(.c) void {
+// Close failed work as soon as the last worker joins. Cleanup time belongs
+// to its own interval, even when the installer exits in the middle of a read.
+pub fn closePending() void {
+    if (!enabled()) return;
     const ms = now();
     for (&slots) |*op| {
         if (!op.active) continue;
@@ -168,7 +170,12 @@ fn finish() callconv(.c) void {
         };
         if (result == null) result = category;
         op.send(.failure, ms, category);
+        op.active = false;
     }
+}
+fn finish() callconv(.c) void {
+    closePending();
+    const ms = now();
     if (!success and result == null) result = .setup;
     emit(.{ .kind = .result, .id = 0, .phase = .install, .component = "", .elapsed_ms = ms, .duration_ms = ms, .bytes = 0, .total = 0, .category = result });
     _ = c.fclose(stream);
