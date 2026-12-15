@@ -47,8 +47,8 @@ const Group = enum {
     }
 };
 
-// A release holds at most 64 distributions. Each may transfer, verify,
-// extract and overlay once, followed by four final operations.
+// Each selected archive may transfer, verify, extract and overlay once,
+// followed by four final operations for the installation.
 const Row = struct {
     phase: events.Phase,
     component: [32]u8,
@@ -67,7 +67,7 @@ const Row = struct {
     }
 };
 
-var rows: [4 * 64 + 4]Row = undefined;
+var rows: [4 * a.MAX_ARCHIVES + 4]Row = undefined;
 var count: usize = 0;
 var current: ?Group = null;
 var write_summary = false;

@@ -12,8 +12,8 @@ typedef struct {
   uint64_t device;
   uint64_t inode;
   size_t component_count;
-  const Asset *components[64];
-  const char *component_archives[64];
+  const Asset *components[MAX_COMPONENTS];
+  const char *component_archives[MAX_COMPONENTS];
   bool preserve;
 } Plan;
 

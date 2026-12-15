@@ -142,7 +142,11 @@ linux arm64 base default zip 627381691 6914f1433bad00fea5b4b36c78f63d831bbe3a740
 | Digest | 64 lowercase hexadecimal digits for SHA-256, or an explicit `sha256:HEX` or `blake3:HEX` |
 | URL | Direct HTTPS URL without credentials or spaces |
 
-Fields are whitespace-delimited. Use letters, digits, dots, underscores and hyphens in the name, version and variant. Variant names cannot collide with installer options. Keep the descriptor under 64 KiB including its generated header and terminating NUL. Up to 64 distributions are supported. Each combination of component, OS, architecture, CPU, variant, libc and format must be unique. The `with-` flag prefix is reserved for components.
+Fields are whitespace-delimited. Use letters, digits, dots, underscores and hyphens in the name, version and variant. Variant names cannot collide with installer options. Each combination of component, OS, architecture, CPU, variant, libc and format must be unique. The `with-` flag prefix is reserved for components.
+
+Rhun 0.9 accepts up to 128 distribution rows and 130,983 input bytes, including all embedded proofs. The 128 KiB buffer also holds the 88-byte stage header and a terminating NUL. Each platform, component and format combination takes one row. One install can select a base and up to 64 components.
+
+When a build signature or publication subject fails, Rhun reports the distribution row starting at 1. Count only distribution rows. Mirrors, contents and proof lines do not increment the row number.
 
 An optional `contents` line directly after a ZIP records the number of central directory entries, total expanded bytes and comma-separated top-level names. For the Linux arm64 row above, the line is `contents 1882 1713889874 LICENSE.txt,README.txt,bin,conf,doc,include,lib,release`. Rhun compares all three fields with the verified ZIP before extracting it.
 
@@ -451,7 +455,7 @@ To embed the proof, add a line after the last distribution and before any `@gith
 @github-release-v1 OWNER/REPO TAG BUNDLE
 ```
 
-Embedded evidence covers every distribution. The declared repository and tag also allow CDN mirrors that keep the asset filename. Keep the raw bundle within 512 KiB and the complete descriptor under 64 KiB. A sidecar cannot override embedded evidence.
+Embedded evidence covers every distribution. The declared repository and tag also allow CDN mirrors that keep the asset filename. Keep the raw bundle within 512 KiB. Use a sidecar if embedding it would exceed the 130,983-byte descriptor limit. A sidecar cannot override embedded evidence.
 
 Rhun checks the GitHub signing chain, identity, timestamp, signed payload and release predicate, then binds each selected filename and SHA-256. Duplicate or missing subjects, wrong tags and invalid proofs stop the operation. Archive length and digest must still pass before extraction.
 

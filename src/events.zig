@@ -196,7 +196,7 @@ const Operation = struct {
 // An archive can have a transfer and a verification in flight together.
 // The final four operations use the whole-installation row.
 const phases = std.meta.fields(Phase).len;
-var assets: [64]?*const a.Asset = @splat(null);
+var assets: [a.MAX_ARCHIVES]?*const a.Asset = @splat(null);
 var slots: [(assets.len + 1) * phases]Operation = @splat(.{});
 
 fn operation(phase: Phase, asset: ?*const a.Asset) *Operation {

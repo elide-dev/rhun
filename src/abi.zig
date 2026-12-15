@@ -1,7 +1,12 @@
 // Shared value types and C calling conventions for the independently linked
 // builder, portable stages, native app, and host tests.
 pub const STAMP = "Rhun-v1-keyslot-19e72d642e5b4eea";
-pub const SLOT = 65536;
+// A descriptor covers all platforms and formats. One installation selects
+// a single base and up to MAX_COMPONENTS overlays from those distributions.
+pub const SLOT = 128 << 10;
+pub const MAX_ASSETS = 128;
+pub const MAX_COMPONENTS = 64;
+pub const MAX_ARCHIVES = 1 + MAX_COMPONENTS;
 pub const MAX_SIG = 2048;
 pub const MAX_IMAGE = 64 << 20;
 pub const MAX_JOBS = 16;
@@ -60,7 +65,7 @@ pub const Release = extern struct {
     home_env: [64]u8,
     manifest: [64]u8,
     launcher: [64]u8,
-    assets: [64]Asset,
+    assets: [MAX_ASSETS]Asset,
 };
 pub const Terminal = extern struct {
     colors: c_int,
@@ -141,8 +146,8 @@ pub const Plan = extern struct {
     device: u64,
     inode: u64,
     component_count: usize,
-    components: [64][*c]const Asset,
-    component_archives: [64][*c]const u8,
+    components: [MAX_COMPONENTS][*c]const Asset,
+    component_archives: [MAX_COMPONENTS][*c]const u8,
     preserve: bool,
 };
 pub const Outcome = c_uint;
@@ -167,7 +172,6 @@ pub extern fn parse_checked([*c]u8, [*c]Release) void;
 pub extern fn validate([*c]const u8, [*c]const Config, [*c]const Envelope, [*c]Release) void;
 pub extern fn package([*c]const u8, [*c]const Config, [*c]const Envelope, [*c]usize) [*c]u8;
 pub extern fn inspect([*c]const u8, usize, [*c]const Config, [*c]Release) void;
-pub extern fn verify_provenance([*c]Release) bool;
 pub extern fn terminal_detect(c_int) Terminal;
 pub extern fn choose_skin(Presentation) Skin;
 pub extern fn paint([*c]const Frame, c_int) c_int;

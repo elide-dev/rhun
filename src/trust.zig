@@ -188,7 +188,7 @@ fn matches(record: Record, data: Bytes, cfg: *a.Config, template: ?Bytes) bool {
 // contents. Keep the older descriptor limits even under --current-policy.
 fn legacyDescriptor(record: Record, data: Bytes, release: *const a.Release) void {
     const size = mem.readInt(u32, data[record.stage_bytes + 18 ..][0..4], .little);
-    if (size >= 32768 or release.release_repository[0] != 0) die("descriptor requires a newer stage");
+    if (size >= 32768 or release.count > 64 or release.release_repository[0] != 0) die("descriptor requires a newer stage");
     for (release.assets[0..release.count]) |*asset| {
         if (asset.blake3 or (asset.github[0] != 0 and !record.supports("github")) or
             (c.eq(&asset.format, "tzst") and !record.supports("tzst"))) die("descriptor requires a newer stage");

@@ -200,7 +200,7 @@ const Flags = struct {
     no_proxy: bool = false,
     variant: Str = "default",
     request: selection.Request = .{},
-    components: [64][]const u8 = @splat(""),
+    components: [a.MAX_COMPONENTS][]const u8 = @splat(""),
     pins: digest.ComponentPins = .{},
     noninteractive: bool = false,
     debug: bool = false,
@@ -231,6 +231,7 @@ fn arguments(args: []const [*c]u8, plan: *a.Plan) Flags {
         }
         if (mem.startsWith(u8, name, "with-")) {
             const component = name[5..];
+            if (plan.component_count == f.components.len) die(std.fmt.comptimePrint("select at most {d} components", .{a.MAX_COMPONENTS}));
             if (component.len == 0 or plan.component_count >= r.count) die("unknown or duplicate component");
             for (f.components[0..plan.component_count]) |previous| {
                 if (mem.eql(u8, previous, component)) die("duplicate component");
@@ -591,7 +592,8 @@ fn run(args: []const [*c]u8, verified: ?*const a.Release) c_int {
         events.open(jsonl, summary);
     }
     if (options.builder) {
-        r = verified.?.*;
+        // Avoid a second, stack-resident Release in the generated C.
+        @memcpy(mem.asBytes(&r), mem.asBytes(verified.?));
     } else {
         inspectSelf();
         if (options.macos and ((args.len == 2 and eq(args[1], "--gui")) or ((args.len == 1 or (args.len == 2 and c.strncmp(args[1], "-psn_", 5) == 0)) and bundle()))) return macos_gui(&r);
