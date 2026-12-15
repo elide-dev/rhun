@@ -23,7 +23,7 @@ from recognizing the command. The installer keeps its process exit status.
 
 * **📦 Download** shows transfer results. Local archives use **📦 Read archives**.
 * **🔏 Verify** distinguishes the installer's OpenPGP signature, the number of
-  archive SHA-256 digests checked successfully and verified upstream provenance.
+  archive digests checked successfully, verified upstream provenance and GitHub release verification.
   A publisher signature alone does not establish upstream provenance.
 * **⚡ Install** groups extraction, component overlays and final publication.
   Work may overlap. The result reports wall time for the whole attempt.

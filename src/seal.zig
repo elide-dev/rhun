@@ -37,6 +37,10 @@ export fn prepare(stage: [*c]const u8, cfg: [*c]const a.Config, envelope: [*c]a.
 export fn parse_checked(text: [*c]u8, release: [*c]a.Release) void {
     const r: *a.Release = release;
     if (!a.parse(text, r)) a.die("invalid release descriptor");
+    if (r.release_bundle != null) {
+        @import("immutable.zig").embedded(r) catch a.die("invalid GitHub release attestation");
+        r.release_bundle = null;
+    }
     if (r.proof != null) {
         if (!a.verify_provenance(r)) a.die("invalid build signature or GitHub provenance");
         r.proof = null;

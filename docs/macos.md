@@ -16,7 +16,7 @@ Use **a disk image for Finder** and **a CLI for terminal users**. Both come from
 
 Rhun infers the format from the lowercase suffix. Any other filename produces a CLI. A universal installer still needs a compatible **product** download. Include both `macos arm64` and `macos amd64` rows to support both. The [Elide example](../examples/elide.rhun) has a Mac download for Apple silicon only.
 
-For a ZIP, the app shows the destination, file inventory when supplied, download URL and SHA-256. PATH changes and optional reports start unchecked. The window refreshes the plan when choices change. **Edit → Copy Installation Plan** copies the reviewed JSON. The app fixes the throughput estimate at 100 Mbps so the installer uses the ZIP the user reviewed. Use the CLI for a custom destination, archive or [guided terminal questions](guide.md#guided-installation).
+For a ZIP, the app shows the destination, file inventory when supplied, download URL and archive digest. PATH changes and optional reports start unchecked. The window refreshes the plan when choices change. **Edit → Copy Installation Plan** copies the reviewed JSON. The app fixes the throughput estimate at 100 Mbps so the installer uses the ZIP the user reviewed. Use the CLI for a custom destination, archive or [guided terminal questions](guide.md#guided-installation).
 
 For a [PKG or DMG download](guide.md#native-installers), the app shows the publisher pin and requires **Open Installer**. Rhun verifies the payload before handoff. Finish or cancel in the second window. That installer controls its own permissions, files and receipts.
 

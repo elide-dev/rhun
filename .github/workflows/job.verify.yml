@@ -241,6 +241,8 @@ jobs:
           python tests/upgrade.py
           python tests/fast_zip.py
           python tests/events.py
+      - name: Verify immutable GitHub release attestations offline
+        run: python tests/immutable.py
       - name: Render a GitHub Actions installation and check failure annotations
         if: matrix.target == 'linux-amd64'
         run: python tests/actions.py --hosted

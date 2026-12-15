@@ -277,7 +277,7 @@ fn descriptor(data: []u8, r: *a.Release) bool {
     var lines = Lines{ .rest = data };
     if (!branding(r, lines.next() orelse return false)) return false;
     while (lines.next()) |line| {
-        if (r.proof != null) return false;
+        if (r.proof != null or (r.release_bundle != null and !mem.startsWith(u8, line, "@github-v1 "))) return false;
         if (mem.startsWith(u8, line, "destination xdg ")) {
             if (!destination(r, line["destination xdg ".len..])) return false;
         } else if (mem.startsWith(u8, line, "launcher ") or mem.startsWith(u8, line, "manifest ")) {
@@ -300,6 +300,9 @@ fn descriptor(data: []u8, r: *a.Release) bool {
             if (asset.github[0] != 0 or !copy(&asset.github, url)) return false;
         } else if (mem.startsWith(u8, line, "contents ")) {
             if (r.count == 0 or !contents(&r.assets[r.count - 1], line["contents ".len..])) return false;
+        } else if (mem.startsWith(u8, line, "@github-release-v1 ")) {
+            if (r.count == 0) return false;
+            r.release_bundle = line["@github-release-v1 ".len..].ptr;
         } else if (mem.startsWith(u8, line, "@github-v1 ")) {
             for (r.assets[0..r.count]) |asset| if (asset.blake3) return false;
             r.proof = line.ptr;

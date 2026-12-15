@@ -78,6 +78,7 @@ var digests: Str = "SHA-256";
 var verified: usize = 0;
 var signature: Str = "Not checked";
 var provenance: Str = "Not checked";
+var release_verified = false;
 
 pub fn configure(summary: bool) void {
     write_summary = summary;
@@ -90,6 +91,7 @@ pub fn init(plan: *const a.Plan, summary: bool) void {
     digests = @import("digest.zig").algorithms(plan);
     archives = 1 + plan.component_count;
     signature = if (plan.app.signed_stage) "OpenPGP verified" else "Unsigned";
+    release_verified = release.release_repository[0] != 0;
     provenance = if (plan.app.signed_stage and release.attested) "GitHub attestation verified" else "Not verified";
     var out = std.Io.Writer.fixed(&identity);
     out.print("{s} {s} · {s}-{s} · base", .{
@@ -142,6 +144,7 @@ fn appendSummary(event: events.Event) void {
     if (event.category) |category| print(file, "**{s}** — {s}\n\n", .{ @tagName(category), advice(category) });
     _ = c.fputs("<details>\n<summary>Timing and verification</summary>\n\n", file);
     print(file, "- Installer signature — {s}\n- Upstream provenance — {s}\n", .{ signature, provenance });
+    if (release_verified) _ = c.fputs("- GitHub immutable release — Verified\n", file);
     if (archives == 0) {
         _ = c.fputs("- Archive SHA-256 — Not checked\n", file);
     } else {
@@ -169,6 +172,7 @@ fn finish(event: events.Event) void {
         print(log, "Installer signature — {s}\nUpstream provenance — {s}\nArchive {s} — {d} of {d} verified\n", .{
             signature, provenance, digests, verified, archives,
         });
+        if (release_verified) _ = c.fputs("GitHub immutable release — Verified\n", log);
         for (rows[0..count]) |*row| if (row.phase == .verify) row.log();
         for (rows[0..count]) |*row| {
             if (Group.of(row.phase) != .install) continue;

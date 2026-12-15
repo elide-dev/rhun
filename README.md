@@ -32,7 +32,7 @@ The unsigned preview runs offline. On Windows, skip `chmod` and omit `sh`. On In
 ## Publish your own
 
 1. [List your packages](docs/guide.md#read-a-descriptor) in a text file. Rhun selects a build and format based on OS, CPU, libc and bandwidth.
-2. [Sign with OpenPGP](docs/guide.md#sign-a-release). Rhun verifies SHA-256 before extraction and can require [build attestations](docs/guide.md#verify-upstream-provenance).
+2. [Sign with OpenPGP](docs/guide.md#sign-a-release). Rhun checks SHA-256 or BLAKE3 as bytes arrive. You can require [build provenance](docs/guide.md#verify-upstream-provenance) and [GitHub release attestations](docs/guide.md#verify-an-immutable-github-release) offline.
 3. Publish the executable or [generate shell and PowerShell launchers](docs/guide.md#generate-launch-scripts) with `--bootstrap`. They download, verify, run and remove the temporary executable.
 
 The [portable installer](docs/guide.md#running-the-portable-executable) bundles TLS, CA roots and archive decoders. Users install no tooling.
@@ -52,7 +52,9 @@ Concurrent downloads cut median install time for Elide + Python by **14.4%** at 
 
 [Seven runs per case](docs/quality.md#measure-component-downloads) on GitHub Actions with two Linux x86-64 CPUs. Signed ZIPs served over local TLS at 128 MiB/s per archive.
 
-Rhun decodes independent [ZIP entries](docs/zip.md), [XZ blocks and Zstandard frames](docs/tar.md) in parallel. `--trace` shows CPU acceleration for ZIP decoding (BMI2/SSSE3, NEON) and CRC-32 (including AVX2 and AVX-512).
+On a [152 MB offline ZIP](docs/quality.md#measure-streaming-verification), streaming SHA-256 cut median read and verification time from **613 to 160 ms** on x86-64 and **617 to 229 ms** on ARM64. BLAKE3 took 128 and 213 ms respectively.
+
+Rhun decodes independent [ZIP entries](docs/zip.md), [XZ blocks and Zstandard frames](docs/tar.md) in parallel. Run `--trace` to see the selected hash, Deflate and CRC-32 backends.
 
 ## Terminal and CI
 

@@ -24,10 +24,11 @@ record. A killed process or a launcher failure can leave an incomplete stream.
 | `v` | Schema version. Allow additional fields within version 1. |
 | `event` | Each `start` has zero or more `progress` records and one `complete` or `failure`. The last record for the process is `result`. |
 | `op_id` | Integer identifying one operation within this process. Zero is reserved for the final result. |
-| `phase` | `download`, `read` (local file or cache), `verify`, `extract`, `overlay` or `install`. |
+| `phase` | `download`, `read` (local file or cache), `verify`, `extract`, `overlay`, `stage`, `publish`, `install` or `cleanup`. |
 | `component` | `base`, a component identifier such as `python`, or an empty string for the whole installation. |
 | `elapsed_ms` | Milliseconds since the event stream opened. Use the result's elapsed time for the whole run. |
 | `duration_ms` | Milliseconds since this operation started. Operations can overlap. |
+| `hash_us` | On successful `verify` completion, microseconds spent inside digest updates and finalization, including retried work. |
 | `bytes`, `total` | Cumulative bytes processed and expected for this operation. Zero total means unknown or inapplicable. Extraction counts expanded bytes. |
 | `ok` | Null during the operation, true on success and false on failure. |
 | `error` | Null or one of `setup`, `download`, `read`, `verify`, `extract`, `overlay`, `install`, `integration`, `cancelled`. |
@@ -37,6 +38,19 @@ can use each start and end time to create a span. Progress is limited to one
 update per operation per 100 ms. On a handled failure, unfinished peers may
 report `cancelled`. Use the final result for the overall error category.
 Setup failures can produce a result before any operations start.
+
+A `verify` operation starts with the first staged bytes and finishes after
+the input length and EOF checks. Its duration includes waits for more bytes.
+Use the union of the `read` or `download` and `verify` intervals to measure
+elapsed input time. Adding their durations double-counts the overlap.
+A range retry starts a fresh digest while progress retains its high-water mark.
+`hash_us` measures elapsed time in the digest code and can include preemption.
+
+After the final overlay, `stage` validates the launcher and records the
+installation, `publish` makes the tree live, and `install` finishes integration
+and previous-version handling. `cleanup` covers final staging cleanup,
+including on handled failures. These operations have an empty component.
+In 0.8, `install` included staging and publication.
 
 The stream contains no URLs, credentials, environment values, paths or raw
 diagnostics. It stays local. Publisher-configured [reporting](reporting.md)

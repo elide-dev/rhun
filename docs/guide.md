@@ -76,7 +76,7 @@ You should see **Hello from Rhun!** Try the install command again. Rhun refuses 
 The **builder** belongs in your release pipeline. The **installer** is the only executable you hand to users. A descriptor connects them.
 
 1. **Package the installed tree.** Put `bin/mytool` at the archive root if you want `$prefix/bin/mytool`. Rhun keeps every directory level. Preserve Unix executable bits and keep the Windows ZIP free of symlinks.
-2. **Verify your release artifacts.** Enforce your signing and provenance policy before generating the descriptor. Compute the byte count and SHA-256 from each verified archive. Publish those exact bytes at stable HTTPS URLs with byte-range support.
+2. **Verify your release artifacts.** Enforce your signing and provenance policy before generating the descriptor. Compute the byte count and [digest](#choose-an-archive-digest) from each verified archive. Publish those exact bytes at stable HTTPS URLs with byte-range support.
 3. **Write one row per distribution.** Start from [the Elide descriptor](../examples/elide.rhun). Use `default` for the usual download and name optional variants after the flags you want users to type.
 4. **Package and test.** Use the unsigned builder command below while iterating. For a release, follow [Sign a release](#sign-a-release) using the same reviewed input.
 
@@ -139,12 +139,20 @@ linux arm64 base default zip 627381691 6914f1433bad00fea5b4b36c78f63d831bbe3a740
 | Linux libc (optional) | `glibc>=2.17` or `musl` for a static fallback |
 | Format | [Compressed tar](tar.md) accepts `tgz` (gzip), `txz` (XZ) or `tzst` (Zstandard). [ZIP](zip.md) accepts `zip` for Deflate or stored entries and `store` for stored entries only. Signed [native installers](#native-installers) accept `msi`, `exe`, `pkg` or `dmg` |
 | Bytes | Exact file length in decimal |
-| SHA-256 | 64 lowercase hexadecimal digits |
+| Digest | 64 lowercase hexadecimal digits for SHA-256, or an explicit `sha256:HEX` or `blake3:HEX` |
 | URL | Direct HTTPS URL without credentials or spaces |
 
-Fields are whitespace-delimited. Use letters, digits, dots, underscores and hyphens in the name, version and variant. Variant names cannot collide with installer options. Keep the descriptor under 32 KiB including its generated header and terminating NUL. Up to 64 distributions are supported. Each combination of component, OS, architecture, CPU, variant, libc and format must be unique. The `with-` flag prefix is reserved for components.
+Fields are whitespace-delimited. Use letters, digits, dots, underscores and hyphens in the name, version and variant. Variant names cannot collide with installer options. Keep the descriptor under 64 KiB including its generated header and terminating NUL. Up to 64 distributions are supported. Each combination of component, OS, architecture, CPU, variant, libc and format must be unique. The `with-` flag prefix is reserved for components.
 
 An optional `contents` line directly after a ZIP records the number of central directory entries, total expanded bytes and comma-separated top-level names. For the Linux arm64 row above, the line is `contents 1882 1713889874 LICENSE.txt,README.txt,bin,conf,doc,include,lib,release`. Rhun compares all three fields with the verified ZIP before extracting it.
+
+### Choose an archive digest
+
+Use **SHA-256** for compatibility with existing distributions, native packages and GitHub attestations. The installer uses SHA-NI on supported x86-64 CPUs or SHA2 instructions on ARM64, with a portable fallback. Both bare hex and `sha256:HEX` select SHA-256.
+
+For portable archives where you control the checksum, **BLAKE3-256** can use SIMD across independent chunks. Prefix the 64 lowercase hex digits from `b3sum` with `blake3:`. The [BLAKE3 implementation](https://github.com/BLAKE3-team/BLAKE3) selects AVX-512, AVX2, SSE4.1, SSE2, NEON or portable code at runtime.
+
+Rhun hashes the bytes it stages for extraction. The signed row selects one algorithm, even on a cache hit. Use `--trace` to see each backend. The JSON plan reports `sha256` or `blake3` for the base and each component. Installer signatures, stage checksums and native publisher checks retain their existing algorithms.
 
 ### Stable destinations and components
 
@@ -167,7 +175,7 @@ sh build/elide-install.exe --plan --with-python --installer-format=txz
 sh build/elide-install.exe --archive ./elide.macos-arm64.zip --with-python=./elide.python.macos-arm64.zip --no-path
 ```
 
-Use either all local files or all downloads. For local archives, a matching filename suffix selects the format unless explicitly overridden. Rhun recognizes case-insensitive aliases such as `.txz`, `.tar.xz`, `.tgz`, `.tar.gz`, `.tzst`, `.tar.zst` and `.tar.zstd` in filenames, descriptors and `--installer-format`. Online, Rhun estimates total download and extraction time for compatible formats. `--install-digest` additionally pins the base archive to a lowercase SHA-256 already in the descriptor. It cannot disable signature or digest checks. To offer other versions, channels or classic builds, serve the launcher for the requested release from a versioned URL. Each signed executable covers one release.
+Use either all local files or all downloads. For local archives, a matching filename suffix selects the format unless explicitly overridden. Rhun recognizes case-insensitive aliases such as `.txz`, `.tar.xz`, `.tgz`, `.tar.gz`, `.tzst`, `.tar.zst` and `.tar.zstd` in filenames, descriptors and `--installer-format`. Online, Rhun estimates total download and extraction time for compatible formats. `--install-digest` additionally pins the base archive to an algorithm and digest already in the descriptor. Bare hex pins SHA-256. It cannot disable signature or digest checks. To offer other versions, channels or classic builds, serve the launcher for the requested release from a versioned URL. Each signed executable covers one release.
 
 ## Mac packaging
 
@@ -249,7 +257,7 @@ sh build/elide-install.exe --plan --add-path --shell zsh
 sh build/elide-install.exe --plan --json
 ```
 
-**No download is needed for these commands.** The plan includes the selected build, SHA-256, transfer policy, signature status, source commit, destination and any requested launcher, profile or registry changes. It shows the inventory when the publisher supplied one. A JSON plan goes to stdout and diagnostics go to stderr. Check `add_path` and `integration` for the effective PATH settings.
+**No download is needed for these commands.** The plan includes the selected build, digest, transfer policy, signature status, source commit, destination and any requested launcher, profile or registry changes. It shows the inventory when the publisher supplied one. A JSON plan goes to stdout and diagnostics go to stderr. Check `add_path` and `integration` for the effective PATH settings.
 
 On Linux, `--plan` and `--dry-run` apply Landlock and a seccomp filter through Cosmo pledge where available. Check the `sandbox` field for the active protection, or use `--plan --require-sandbox` to fail unless both are enforced. The [sandbox guide](sandbox.md) covers fallback behavior and limitations. Inspection and preview commands never send reports.
 
@@ -261,7 +269,7 @@ sh build/elide-install.exe --verify-only --archive "$zip"
 sh build/elide-install.exe --list-files --archive "$zip" > inventory.tsv
 ```
 
-`--verify-only` checks the archive length, SHA-256 and ZIP inventory. `--list-files` does the same checks, then emits one tab-separated row per entry with type, expanded bytes and relative path. ZIP inspection skips decompression. Installation additionally checks the extracted data and CRCs. Tar inspection decodes the stream to read its inventory. With components, the listing shows each archive’s entries in order, including any replacements.
+`--verify-only` checks the archive length, digest and inventory. `--list-files` does the same checks, then emits one tab-separated row per entry with type, expanded bytes and relative path. ZIP inspection skips decompression. Installation additionally checks the extracted data and CRCs. Tar inspection decodes the stream to read its inventory. With components, the listing shows each archive’s entries in order, including any replacements.
 
 ## Guided installation
 
@@ -404,6 +412,35 @@ The [Elide release generator](../scripts/elide.py) verifies the Sigstore build b
 At launch, Rhun verifies the original signatures offline and matches every archive to the signed publication statement. This verifier supports the compact GitHub-hosted SLSA v1 profile used by Elide. Certificate identities, trust roots, timestamps and transparency evidence are checked during release generation. The installer relies on the release signer for those checks.
 
 Use `--require-attestation` to require **both** a signed installer and valid upstream proof. The JSON plan distinguishes a valid embedded proof (`attested`) from a proof with signed key pins (`trusted_attestation`). Unsigned development builds fail this policy. A malformed proof fails even without the flag. Generic descriptors may omit upstream proof.
+
+### Verify an immutable GitHub release
+
+A [GitHub immutable release](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases) binds a repository and tag to named assets. Rhun can verify that statement independently of upstream build provenance. Use SHA-256 for every asset covered by the proof.
+
+Fetch the GitHub.com Sigstore v0.3 bundle once on a connected machine. For example, with [GitHub CLI](https://cli.github.com/manual/gh_release_verify) and the example installer:
+
+```sh
+gh release verify v1.7.0-rc.1 --repo elide-dev/elide \
+  --format json --jq '.attestation.bundle' > release.json
+sh build/elide-install.exe --release-bundle release.json \
+  --require-release-attestation --plan --json
+```
+
+Repeat both flags on install. Bundle verification needs no token or network call. Supply local archive files to keep the whole install offline. A local bundle must match the canonical `https://github.com/OWNER/REPO/releases/download/TAG/NAME` URL in each selected row or its `github` alternate. The tag must match exactly and correspond to the product version, allowing a leading `v`.
+
+To embed the proof, add a line after the last distribution and before any `@github-v1` line. Replace the final placeholder with the compact single-line JSON bundle, or `zlib:` followed by standard base64 of its zlib-compressed bytes.
+
+```text
+@github-release-v1 OWNER/REPO TAG BUNDLE
+```
+
+Embedded evidence covers every distribution. The declared repository and tag also allow CDN mirrors that keep the asset filename. Keep the raw bundle within 512 KiB and the complete descriptor under 64 KiB. A sidecar cannot override embedded evidence.
+
+Rhun checks the GitHub signing chain, identity, timestamp, signed payload and release predicate, then binds each selected filename and SHA-256. Duplicate or missing subjects, wrong tags and invalid proofs stop the operation. Archive length and digest must still pass before extraction.
+
+The plan reports `verified_release` with repository, tag, commit, issuer, identity and predicate type, and `release_subject` with name and SHA-256 on each selection. These fields are null when no proof is supplied. `--require-release-attestation` rejects that case. Combine it with `--require-attestation` to also require an OpenPGP-signed installer and upstream build provenance. Authenticate the installer separately in all cases.
+
+Rhun embeds [GitHub trust material](../src/github_roots.zig) for the [GitHub CLI release policy](https://github.com/cli/cli/blob/trunk/pkg/cmd/release/shared/attestation.go). Maintainers can refresh it from the [authenticated trusted root](https://cli.github.com/manual/gh_attestation_trusted-root) with [the generator](../scripts/github_roots.py). Review rotations before the last signing window expires in November 2027. Unknown signing windows fail closed.
 
 ## Give users an install command
 
@@ -549,6 +586,8 @@ For a new version, independently review the runtime commit and update `VERSION` 
 | `--gui` | Open the [native Mac review window](macos.md) from a Mach-O installer. Use this option alone |
 | `--interactive` | Ask the questions enabled by the release in a supported human terminal |
 | `--require-attestation` | Reject unsigned installers and missing upstream proof |
+| `--release-bundle FILE` | Verify a local GitHub release attestation |
+| `--require-release-attestation` | Require verified GitHub release subjects for the base and every selected component |
 | `--add-path` · `--no-path` · `--shell NAME` | Enable or skip PATH integration. Select the Unix profile explicitly if needed |
 | `--register` | Register the launcher in Windows App Paths for the current user |
 | `--proxy URL` · `--no-proxy` | Override proxy routing or connect directly |
@@ -561,7 +600,7 @@ For a new version, independently review the runtime commit and update `VERSION` 
 | `--tool-cache` | Reuse and reverify archive bytes under `RUNNER_TOOL_CACHE` during an online portable install |
 | `--events=jsonl` | Stream [versioned installation events](events.md) to stdout |
 | `--github-actions` · `--no-summary` | Emit [Actions workflow commands](actions.md). Add `--no-summary` to skip writing the job summary |
-| `--install-digest SHA256` | Pin the base download to a specific descriptor digest |
+| `--install-digest HASH` | Pin the base download to a specific descriptor digest |
 | `--preserve-installer` | Keep verified downloads by original filename in the current directory. Refuse to overwrite files |
 | `--debug` · `--trace` | Print selection details or include per-archive digests on stderr |
 | `--no-color` · `--no-banner` | Use plain output or skip the startup banner |
@@ -573,7 +612,7 @@ For a new version, independently review the runtime commit and update `VERSION` 
 
 **Selection.** Rhun matches OS, architecture, Linux libc and CPU requirements first. An eligible AVX2 row wins over the baseline for the chosen variant. For multiple eligible formats, Rhun estimates transfer plus decode time using archive sizes, available CPU features and the ZIP worker budget. It samples up to 1 MiB once and shares the rate across components. Local files, guided installation, previews, `--plan`, `--tool-cache` and failed probes assume 100 Mbps unless overridden. This is a heuristic. To reproduce a choice, specify the format explicitly.
 
-**Transfer and extraction.** Large foreground downloads use HTTPS ranges and retry a failed batch as one GET. Up to three workers can fetch and verify upcoming components in private files. Rhun checks the exact length and SHA-256 of each archive before extracting it. It can unpack independent ZIP entries, XZ blocks and Zstandard frames concurrently. A single Deflate stream uses one worker. Overlays apply in selection order, and the tree is published only after all succeed.
+**Transfer and extraction.** Large foreground downloads use HTTPS ranges and retry a failed batch as one GET. Up to three workers can stage and verify upcoming components from local files, cache hits or downloads. They share the `--jobs` limit with foreground work. Rhun checks length, end of input and digest before extracting each private copy. It can unpack independent ZIP entries, XZ blocks and Zstandard frames concurrently. A single Deflate stream uses one worker. Overlays apply in selection order, and the tree is published only after all succeed.
 
 Reserve space for the expanded tree and in-flight archives. Use `--jobs 1` to reduce memory and disk use. On macOS and Linux, Ctrl-C stops workers and removes staging files. A forced kill, crash or power loss can leave temporary files behind.
 

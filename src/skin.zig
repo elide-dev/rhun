@@ -187,7 +187,7 @@ fn heading(canvas: *Canvas, frame: *const a.Frame) void {
         std.fmt.bufPrint(&host, "{s}-{s}   {s}{s}{s}{s}", .{
             c.span(&asset.os), c.span(&asset.arch), variant, if (component.len == 0) "" else " + ", component, if (app.preview) "   PREVIEW" else "",
         }) catch unreachable,
-        if (!app.signed_stage) "Unsigned development build" else if (release.attested) "Attestation verified" else "OpenPGP verified",
+        if (!app.signed_stage) "Unsigned development build" else if (release.attested) "Attestation verified" else if (release.release_repository[0] != 0) "Release verified" else "OpenPGP verified",
     };
     var art = @min(canvas.width - 34, 38);
     for (labels) |label| art = @min(art, canvas.width -| (label.len + 6));

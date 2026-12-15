@@ -125,3 +125,38 @@ At two jobs, overlapping the downloads saved 2.86 seconds at the median
 With a shared network bottleneck, the gain can be smaller. Several
 compressed files can coexist while downloads overlap. Budget for those
 files even though the expanded tree dominated peak disk use here.
+
+### Measure streaming verification
+
+[Run the offline benchmark](../.github/workflows/benchmark.hash.yml) or use
+[the local harness](../tests/hash_bench.py) with a digest-checked 0.8 reference.
+Each Linux runner alternates the two builds on the same signed ZIP and tar.zst
+fixtures. Every invocation gets a new destination and a request to evict its
+archive from the page cache. Linux treats eviction as advisory.
+
+The [hosted comparison](https://github.com/elide-dev/rhun/actions/runs/49429363800)
+used three repetitions per case on each CPU. The ZIP was 152 MB and tar.zst
+was 151 MB, each expanding to the same 192 MiB. These are generated inputs.
+All times are medians in milliseconds with one job. Input is the union of
+read and verify intervals. Wall and CPU cover the whole installation.
+
+| CPU | Format | Digest backend | Input | Wall | CPU |
+| --- | --- | --- | ---: | ---: | ---: |
+| x86-64 | ZIP | 0.8 SHA-256 | 613 | 1,156 | 1,127 |
+| x86-64 | ZIP | SHA-NI | 160 | 713 | 696 |
+| x86-64 | ZIP | BLAKE3 AVX2 | 128 | 673 | 661 |
+| x86-64 | tar.zst | 0.8 SHA-256 | 605 | 805 | 778 |
+| x86-64 | tar.zst | SHA-NI | 162 | 362 | 350 |
+| x86-64 | tar.zst | BLAKE3 AVX2 | 129 | 331 | 315 |
+| ARM64 | ZIP | 0.8 SHA-256 | 617 | 1,006 | 838 |
+| ARM64 | ZIP | ARM SHA2 | 229 | 618 | 525 |
+| ARM64 | ZIP | BLAKE3 NEON | 213 | 600 | 536 |
+| ARM64 | tar.zst | 0.8 SHA-256 | 821 | 955 | 581 |
+| ARM64 | tar.zst | ARM SHA2 | 229 | 367 | 269 |
+| ARM64 | tar.zst | BLAKE3 NEON | 226 | 361 | 282 |
+
+With a 101 MB Python component and two jobs, offline SHA-256 installs on
+x86-64 went from 1,532 ms in 0.8 to 1,028 ms (CPU 1,898 to 1,198 ms).
+On ARM64 they went from 1,377 to 783 ms (CPU 1,398 to 893 ms). The
+component can be read and verified while the base is still being staged.
+The harness checks every installed file, including the overlay replacement.

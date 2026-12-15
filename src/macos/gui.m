@@ -107,6 +107,10 @@ static NSAttributedString *review(NSDictionary *plan) {
           plan[@"url"]);
   section(plan[@"blake3"] ? @"Required BLAKE3" : @"Required SHA-256",
           plan[@"blake3"] ?: plan[@"sha256"]);
+  NSDictionary *release = plan[@"verified_release"];
+  if ([release isKindOfClass:NSDictionary.class])
+    section(@"Verified GitHub release",
+            [NSString stringWithFormat:@"%@ @ %@", release[@"repository"], release[@"tag"]]);
   if ([plan[@"trusted_attestation"] boolValue])
     section(@"Verified source",
             [NSString stringWithFormat:@"%@\n%@", plan[@"source"], plan[@"commit"]]);

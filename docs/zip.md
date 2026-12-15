@@ -1,7 +1,7 @@
 # Parallel ZIP extraction
 
 Rhun assigns independent ZIP files to workers after checking the archive
-SHA-256 and inventory. Use `--jobs 8` to request eight workers. A single
+archive digest and inventory. Use `--jobs 8` to request eight workers. A single
 DEFLATE stream runs on one worker. Other workers can extract other entries.
 Stored entries bypass decompression. All extracted files still require CRC-32.
 

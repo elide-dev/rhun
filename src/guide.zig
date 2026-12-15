@@ -2,6 +2,7 @@
 // trust decisions. Only the presentation layer changes with the terminal.
 const std = @import("std");
 const a = @import("abi.zig");
+const immutable = @import("immutable.zig");
 const assetUrl = @import("fetch.zig").assetUrl;
 const c = @import("libc.zig");
 const options = @import("options");
@@ -111,6 +112,8 @@ export fn help(app: a.Presentation) void {
     if (native) p.row("--allow-native", "Open the verified GUI. Admin approval may follow.");
     p.row("--archive FILE", "Use a local copy with the expected digest.");
     p.row("--require-attestation", "Require signed stage and upstream proof.");
+    p.row("--release-bundle FILE", "Verify a local GitHub release bundle offline.");
+    p.row("--require-release-attestation", "Require GitHub release proof for every selection.");
     if (r.interactive) p.row("--interactive", "Review choices and confirm in a human terminal.");
     if (portable) {
         if (native) p.row("Archive installs", "");
@@ -209,6 +212,8 @@ fn writePlan(plan: *const a.Plan, route: Str, native: bool) !void {
         .signed = app.signed_stage,
         .attested = r.attested,
         .trusted_attestation = app.signed_stage and r.attested,
+        .verified_release = immutable.identity(r),
+        .release_subject = immutable.subject(asset),
         .source = if (r.attested) c.span(&r.source) else null,
         .commit = if (r.attested) c.span(&r.commit) else null,
         .url = c.span(assetUrl(asset)),
@@ -235,6 +240,7 @@ fn writePlan(plan: *const a.Plan, route: Str, native: bool) !void {
             .name = c.span(&component.component),
             .format = c.span(&component.format),
             .bytes = component.size,
+            .release_subject = immutable.subject(component),
             .url = c.span(assetUrl(component)),
             .archive = optional(archive),
         });
@@ -309,6 +315,9 @@ export fn describe(plan: *const a.Plan, json: bool) void {
         const trust: Str = if (app.signed_stage) "" else " (untrusted keys)";
         _ = c.printf("GitHub provenance: %s @ %s%s\n", &r.source, &r.commit, trust);
     } else _ = c.puts("Upstream provenance: absent");
+    if (r.release_repository[0] != 0) {
+        _ = c.printf("Verified GitHub release %s @ %s\n", &r.release_repository, &r.release_tag);
+    }
     if (native) {
         _ = c.printf("Required %s: %s\n", questions.publisherType(asset), &asset.publisher);
         _ = c.printf("Native handoff: %s\n", questions.nativeAction(asset));

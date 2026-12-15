@@ -7,15 +7,35 @@
 #include <stdbool.h>
 #include <stdlib.h>
 #include <unistd.h>
+#if defined(RHUN_MACOS) || defined(RHUN_HOST)
+#include <zlib.h>
+#else
+#include <third_party/zlib/zlib.h>
+#endif
 
 typedef unsigned char Octet;
+unsigned rhun_release_inflate(Octet *, unsigned, Octet *, unsigned);
 typedef bool (*VerifyRange)(const void *, size_t, size_t);
 bool rhun_verify_batch(const void *, size_t, VerifyRange);
 bool rhun_sha256_parts(const Octet *const *, const size_t *, size_t, Octet *);
 bool rhun_pk_sha256(const Octet *, size_t, const Octet *, size_t,
                     const Octet *);
+bool rhun_pk_sha384(const Octet *, size_t, const Octet *, size_t,
+                    const Octet *);
 bool rhun_rsa_sha256(const Octet *, size_t, const Octet *, size_t,
                      const Octet *, const Octet *);
+
+// The builder and stage both require one complete bounded zlib stream.
+unsigned rhun_release_inflate(Octet *input, unsigned size, Octet *output,
+                              unsigned capacity) {
+  z_stream z = {.next_in = input, .avail_in = size,
+                .next_out = output, .avail_out = capacity};
+  if (inflateInit(&z) != Z_OK)
+    return 0;
+  bool ok = inflate(&z, Z_FINISH) == Z_STREAM_END && !z.avail_in;
+  unsigned n = capacity - z.avail_out;
+  return inflateEnd(&z) == Z_OK && ok ? n : 0;
+}
 
 bool rhun_sha256_parts(const Octet *const *parts, const size_t *lengths,
                        size_t count, Octet *digest) {
@@ -30,15 +50,26 @@ bool rhun_sha256_parts(const Octet *const *parts, const size_t *lengths,
   return !rc;
 }
 
-bool rhun_pk_sha256(const Octet *key, size_t key_size, const Octet *signature,
-                    size_t sig_size, const Octet *digest) {
+static bool verify_pk(const Octet *key, size_t key_size, const Octet *signature,
+                      size_t sig_size, const Octet *digest, mbedtls_md_type_t md,
+                      size_t digest_size) {
   mbedtls_pk_context pk;
   mbedtls_pk_init(&pk);
   bool ok = !mbedtls_pk_parse_public_key(&pk, key, key_size) &&
-            !mbedtls_pk_verify(&pk, MBEDTLS_MD_SHA256, digest, 32, signature,
+            !mbedtls_pk_verify(&pk, md, digest, digest_size, signature,
                                sig_size);
   mbedtls_pk_free(&pk);
   return ok;
+}
+
+bool rhun_pk_sha256(const Octet *key, size_t key_size, const Octet *signature,
+                    size_t sig_size, const Octet *digest) {
+  return verify_pk(key, key_size, signature, sig_size, digest, MBEDTLS_MD_SHA256, 32);
+}
+
+bool rhun_pk_sha384(const Octet *key, size_t key_size, const Octet *signature,
+                    size_t sig_size, const Octet *digest) {
+  return verify_pk(key, key_size, signature, sig_size, digest, MBEDTLS_MD_SHA384, 48);
 }
 
 // Build signatures are independent. Each call owns its Mbed TLS contexts.

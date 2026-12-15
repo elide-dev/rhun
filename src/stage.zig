@@ -7,6 +7,7 @@ const options = @import("options");
 const selection = @import("selection.zig");
 const events = @import("events.zig");
 const upgrade = @import("upgrade.zig");
+const immutable = @import("immutable.zig");
 const artifact = @import("artifact.zig");
 const digest = @import("digest.zig");
 const pipeline = @import("pipeline.zig");
@@ -101,6 +102,7 @@ fn removeNative() bool {
 }
 fn cleanup() callconv(.c) void {
     _ = pipeline.finish();
+    events.closePending();
     events.begin(.cleanup, null, 0);
     if (buf != null) _ = munmap(buf, mapped);
     if (fd >= 0) _ = c.close(fd);
@@ -179,6 +181,8 @@ const Flags = struct {
     allow_reports: bool = false,
     no_reports: bool = false,
     require_sandbox: bool = false,
+    release_bundle: Str = null,
+    require_release: bool = false,
     allow_native: bool = false,
     json: bool = false,
     jsonl: bool = false,
@@ -249,6 +253,7 @@ fn arguments(args: []const [*c]u8, plan: *a.Plan) Flags {
             .@"allow-native" => f.allow_native = true,
             .@"require-sandbox" => f.require_sandbox = true,
             .@"require-attestation" => plan.require_attestation = true,
+            .@"require-release-attestation" => f.require_release = true,
             .yes, .noninteractive => f.noninteractive = true,
             .plain, .@"no-color" => app.plain = true,
             .@"no-banner" => f.no_banner = true,
@@ -273,7 +278,7 @@ fn arguments(args: []const [*c]u8, plan: *a.Plan) Flags {
             },
             .register => plan.integration.reg = true,
             .@"no-proxy" => f.no_proxy = true,
-            .skin, .shell, .proxy, .prefix, .archive, .jobs, .mbps, .libc, .@"install-dir", .@"install-digest", .@"installer-format" => {
+            .skin, .shell, .proxy, .prefix, .archive, .jobs, .mbps, .libc, .@"install-dir", .@"install-digest", .@"installer-format", .@"release-bundle" => {
                 const v = value orelse blk: {
                     i += 1;
                     if (i >= args.len or args[i][0] == 0 or c.strncmp(args[i], "--", 2) == 0 or eq(args[i], "-h") or eq(args[i], "-y"))
@@ -293,6 +298,10 @@ fn arguments(args: []const [*c]u8, plan: *a.Plan) Flags {
                         plan.prefix = v;
                     },
                     .archive => plan.archive = v,
+                    .@"release-bundle" => {
+                        if (f.release_bundle != null) die("duplicate --release-bundle");
+                        f.release_bundle = v;
+                    },
                     .libc => {
                         if (f.request.libc.len != 0 or (!eq(v, "glibc") and !eq(v, "musl"))) die("choose one --libc=glibc or --libc=musl");
                         f.request.libc = c.span(v);
@@ -335,6 +344,18 @@ fn arguments(args: []const [*c]u8, plan: *a.Plan) Flags {
     if (f.json and f.mode != .plan) die("--json requires --plan");
     if (plan.interactive and f.mode != .install) die("--interactive is only for installation");
     if (plan.require_attestation and (!app.signed_stage or !r.attested)) die("--require-attestation needs a signed installer and verified upstream provenance");
+    if (f.require_release or f.release_bundle != null) {
+        switch (f.mode) {
+            .help, .licenses, .version, .list => die("release verification requires an archive selection"),
+            else => {},
+        }
+        // Read the named file before the plan sandbox denies filesystem access.
+        if (f.release_bundle != null) {
+            if (r.release_repository[0] != 0) die("cannot override an embedded GitHub release attestation");
+            immutable.load(&r, f.release_bundle) catch die("invalid GitHub release bundle");
+        }
+        if (r.release_repository[0] == 0) die("missing GitHub release attestation");
+    }
     // Record terminal eligibility before a sandbox closes stdin.
     if (f.mode == .install or f.mode == .plan) a.report_policy(plan, f.allow_reports, f.no_reports);
     if (f.noninteractive) plan.ask_failure = false;
@@ -460,7 +481,7 @@ fn releasePayload() void {
     buf = null;
     const closed = c.close(fd);
     fd = -1;
-    if (closed != 0 or !removeFile(&payload_path)) transferFailure("cannot remove staged archive");
+    if (closed != 0 or (c.isWindows() and !removeFile(&payload_path))) transferFailure("cannot remove staged archive");
 }
 fn install(plan: *a.Plan, animated: bool, root: Str) c_int {
     events.begin(.stage, null, 0);
@@ -578,7 +599,7 @@ fn execute(plan: *a.Plan, f: Flags) c_int {
         }
     }
     const choices = choicesFor(request, system, arch, f.variant, plan.archive);
-    const offline = mode == .plan or mode == .preview or plan.archive != null or plan.interactive or f.tool_cache;
+    const offline = mode == .plan or mode == .preview or plan.archive != null or plan.interactive or f.tool_cache or r.release_repository[0] != 0;
     var mbps = f.mbps;
     if (choices.count > 1 and mbps == 0) {
         os_ignore_pipe();
@@ -610,6 +631,10 @@ fn execute(plan: *a.Plan, f: Flags) c_int {
     if (native and (events.enabled() or f.tool_cache)) die("machine output and tool caching require a portable archive");
     app.asset = best;
     app.jobs = jobs;
+    if (r.release_repository[0] != 0) {
+        if (!immutable.selected(plan)) die("selected archive does not match the GitHub release attestation");
+        if (!f.no_banner) _ = c.fprintf(c.stderr(), "GitHub release verified for %s @ %s\n", &r.release_repository, &r.release_tag);
+    }
     events.selected(plan);
     if (f.tool_cache) @import("tool_cache.zig").prepare(plan);
     app.preview = mode == .preview;

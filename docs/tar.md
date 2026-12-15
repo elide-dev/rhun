@@ -1,7 +1,7 @@
 # Compressed tar distributions
 
 A descriptor can offer `tzst` (Zstandard), `txz` (XZ) and `tgz` (gzip) alongside `zip`. Give
-each file its own row, compressed length and SHA-256. For example, this excerpt
+each file its own row, compressed length and digest. For example, this excerpt
 describes Elide 1.7.0-rc.1 for Apple Silicon.
 
 ```text
@@ -63,7 +63,7 @@ Use `--jobs 1` to stream sequentially with lower memory use. Single frames,
 single XZ blocks, streams with XZ blocks larger than 192 MiB and gzip members
 also decode sequentially.
 
-Rhun verifies SHA-256 before decompression. It streams regular files into a
+Rhun verifies the archive digest before decompression. It streams regular files into a
 private staging tree, checks the completed inventory, and creates symbolic
 links last. All three codecs are built into the installer. Users need no
 system `tar`, `zstd`, `xz` or `gzip` command. The build uses zlib and pins
