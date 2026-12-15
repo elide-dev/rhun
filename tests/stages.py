@@ -15,7 +15,7 @@ from native_descriptor import signing_key
 from test import ARCH, BUILDER, OS
 
 COMMAND = [] if os.name == "nt" else ["/bin/sh"]
-ALL = "--trusted-stages=0.7,0.8,0.9,current"
+ALL = "--trusted-stages=0.7,0.8,0.9,0.10,current"
 
 
 def sha(data):
@@ -39,13 +39,13 @@ def check(root, history):
     manifest = json.loads(call("--stage-manifest"))
     assert manifest["v"] == 1
     stages = {r["stage_version"]: r for r in manifest["stages"]}
-    assert list(stages) == ["0.7", "0.8", "0.9", "0.10"]
-    assert [r["event_schemas"] for r in stages.values()] == [[], [1], [1, 2], [1, 2]]
+    assert list(stages) == ["0.7", "0.8", "0.9", "0.10", "0.11"]
+    assert [r["event_schemas"] for r in stages.values()] == [[], [1], [1, 2], [1, 2], [1, 2]]
     assert {"sha256", "blake3", "component-digest", "strict-ci", "expect-release",
             "release-bundle", "allow-origin"} <= set(stages["0.9"]["capabilities"])
     tools = {}
     if history:
-        for version in ("0.7", "0.8", "0.9"):
+        for version in ("0.7", "0.8", "0.9", "0.10"):
             exe = (history / f"rhun-{version}.exe").resolve()
             # Fail before invoking any downloaded fixture generator.
             if sha(exe.read_bytes()) != stages[version]["builder_sha256"]:
@@ -53,7 +53,7 @@ def check(root, history):
             if os.name != "nt":
                 exe.chmod(0o700)
             tools[version] = exe
-    tools["0.10"] = BUILDER
+    tools["0.11"] = BUILDER
 
     source = root / "app.rhun"
     archive = root / "payload.zip"
@@ -97,11 +97,11 @@ def check(root, history):
             call("--verify", key, setup, "--trusted-stages", pin)
             call("--verify", key, setup, "--trusted-stages", "sha256:" + "0" * 64, rejected=True)
             call("--verify", key, setup, "--min-stage", "0.8", rejected=version == "0.7")
-            call("--verify", key, setup, "--trusted-stages=0.7,0.8", rejected=version in ("0.9", "0.10"))
-            call("--verify", key, setup, rejected=version != "0.10")
+            call("--verify", key, setup, "--trusted-stages=0.7,0.8", rejected=version in ("0.9", "0.10", "0.11"))
+            call("--verify", key, setup, rejected=version != "0.11")
             call("--verify", key, setup, "--current-policy", rejected=True)
             call("--run", wrong, setup, ALL, "--", "--version", rejected=True)
-            call("--run-stdin", key, "--", "--version", data=original, rejected=version != "0.10")
+            call("--run-stdin", key, "--", "--version", data=original, rejected=version != "0.11")
             assert call("--run", key, setup, ALL, "--", "--version").strip() == b"App 1.2"
             assert call("--run-stdin", key, ALL, "--", "--version", data=original).strip() == b"App 1.2"
             options = ["--plan", "--json", "--prefix", "a path with spaces"]
@@ -148,7 +148,7 @@ def check(root, history):
             print(f"Verified stage {version} with both launch modes and rejected tampering")
 
         for policy in ("--trusted-stages=0.6,current", "--trusted-stages=current,current",
-                       "--trusted-stages=", "--min-stage=0.7,0.8", "--min-stage=0.11"):
+                       "--trusted-stages=", "--min-stage=0.7,0.8", "--min-stage=0.12"):
             call("--verify", key, setup, policy, rejected=True)
         call("--verify", key, setup, ALL, "--min-stage=0.8", rejected=True)
         if os.name != "nt":
@@ -204,7 +204,7 @@ def swap_and_cancel(root, setup, key, unsigned, env):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--history", type=Path, help="Directory containing rhun-0.7.exe, rhun-0.8.exe and rhun-0.9.exe")
+    parser.add_argument("--history", type=Path, help="Directory containing rhun-0.7.exe, rhun-0.8.exe, rhun-0.9.exe and rhun-0.10.exe")
     args = parser.parse_args()
     with TemporaryDirectory() as tmp:
         check(Path(tmp).resolve(), args.history)

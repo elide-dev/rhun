@@ -48,7 +48,7 @@ export var jobs: c_int = 1;
 var cancelled = std.atomic.Value(c_int).init(0);
 export fn rhun_interrupted() c_int {
     const sig = cancelled.load(.monotonic);
-    return if (sig != 0) sig else if (pipeline.aborted()) -1 else 0;
+    return if (sig != 0) sig else if (pipeline.aborted() or decoding.failed.load(.acquire)) -1 else 0;
 }
 fn interrupt(sig: c_int) callconv(.c) void {
     cancelled.store(sig, .monotonic);
@@ -107,6 +107,7 @@ fn removeNative() bool {
     return ok;
 }
 fn cleanup() callconv(.c) void {
+    decoding.join(true);
     _ = pipeline.finish();
     events.closePending();
     events.begin(.cleanup, null, 0);
@@ -464,6 +465,12 @@ fn absent(path: Str) bool {
     return !os.os_lstat(path, &st) and os.os_errno() == os.ENOENT;
 }
 fn transferFailure(message: Str) noreturn {
+    decoding.join(true);
+    if (decoding.failed.load(.acquire)) {
+        a.report_phase(a.EXTRACT_ERROR);
+        events.fail(.extract, decoding.asset, .extract);
+        failure(pipeline.finish() orelse "invalid archive or extraction error");
+    }
     failure(pipeline.finish() orelse message);
 }
 
@@ -471,7 +478,37 @@ fn checkTransfer() void {
     if (rhun_interrupted() != 0) transferFailure("archive transfer interrupted");
 }
 
-fn acquire(plan: *const a.Plan, archive: Str, asset: *const a.Asset, native: bool, first: bool) void {
+// Slot 15 is free when a full GET uses slot zero. Component workers
+// occupy slots 16..18. Always join before unmapping or removing the tree.
+const Decoding = struct {
+    window: artifact.Window = .{ .pins = &.{} },
+    failed: std.atomic.Value(bool) = .init(false),
+    running: bool = false,
+    asset: *const a.Asset = undefined,
+    target: Str = null,
+
+    fn worker(_: ?*anyopaque) callconv(.c) ?*anyopaque {
+        const d = &decoding;
+        _ = d.window.wait(0) catch return null;
+        events.begin(.extract, d.asset, d.asset.expanded);
+        if (@import("unpack.zig").unpackWithWindow(buf, mapped, d.target, d.asset, false, &d.window)) {
+            events.complete(.extract, d.asset);
+        } else if (!d.window.stopped.load(.acquire) and c.interrupted() == 0) {
+            d.failed.store(true, .release);
+        }
+        return null;
+    }
+
+    fn join(self: *Decoding, stop: bool) void {
+        if (!self.running) return;
+        if (stop) self.window.stopped.store(true, .release);
+        stage_join(a.MAX_JOBS - 1);
+        self.running = false;
+    }
+};
+var decoding: Decoding = .{};
+
+fn acquire(plan: *const a.Plan, archive: Str, asset: *const a.Asset, native: bool, first: bool, target: Str) bool {
     checkTransfer();
     a.report_phase(if (archive != null) a.VERIFY_ERROR else a.DOWNLOAD_ERROR);
     a.ui_phase(if (archive != null) a.READ_ARCHIVE else a.DOWNLOAD, asset.size);
@@ -483,7 +520,7 @@ fn acquire(plan: *const a.Plan, archive: Str, asset: *const a.Asset, native: boo
             if (fd < 0) transferFailure("cannot read downloaded component");
             buf = stage_map(fd, mapped, false);
             if (buf == null) transferFailure("cannot map downloaded component");
-            return;
+            return false;
         }
     }
     events.begin(if (archive != null) .read else .download, asset, mapped);
@@ -495,15 +532,39 @@ fn acquire(plan: *const a.Plan, archive: Str, asset: *const a.Asset, native: boo
     if (buf == null) transferFailure("cannot map payload");
     checkTransfer();
     var hasher = artifact.Hasher.init(asset, 0);
-    if (archive != null) {
-        if (pipeline.readLocal(archive, buf[0..mapped], null, &hasher)) |reason| transferFailure(reason);
-    } else if (!fetch.fetch(asset, buf, &hasher)) transferFailure("download failed");
+    const overlap = target != null and asset.chunk_start != 0 and mapped > a.chunk_size and jobs >= 2;
+    if (overlap) {
+        if (mkdir(target, 0o700) != 0) transferFailure("cannot create staging tree");
+        decoding.asset = asset;
+        decoding.target = target;
+        decoding.window = .{ .pins = r.chunks[asset.chunk_start - 1 ..] };
+        if (!stage_start(a.MAX_JOBS - 1, Decoding.worker)) transferFailure("cannot start extraction");
+        decoding.running = true;
+        hasher.window = &decoding.window;
+    }
+    const problem: ?Str = if (archive != null)
+        pipeline.readLocal(archive, buf[0..mapped], null, &hasher)
+    else if (!fetch.fetch(asset, buf, &hasher)) "download failed" else null;
+    if (problem) |reason| {
+        if (overlap and hasher.failed and c.interrupted() == 0) {
+            a.report_phase(a.VERIFY_ERROR);
+            events.fail(.verify, asset, .verify);
+            transferFailure("archive chunk digest failed");
+        }
+        transferFailure(reason);
+    }
     events.complete(if (archive != null) .read else .download, asset);
     checkTransfer();
     a.report_phase(a.VERIFY_ERROR);
-    a.ui_phase(a.VERIFY, mapped);
-    if (hasher.finish()) |reason| transferFailure(reason);
-    a.ui_update(mapped);
+    if (!overlap) a.ui_phase(a.VERIFY, mapped);
+    if (hasher.finish()) |reason| {
+        events.fail(.verify, asset, .verify);
+        transferFailure(reason);
+    }
+    decoding.join(false);
+    checkTransfer();
+    if (!overlap) a.ui_update(mapped);
+    return overlap;
 }
 fn preserve(asset: *const a.Asset) void {
     const url = c.span(&asset.url)["https://".len..];
@@ -841,7 +902,10 @@ fn execute(plan: *a.Plan, flags: Flags) c_int {
         if (i != 0) @import("ui.zig").component(asset);
         if (f.trace) _ = c.fprintf(c.stderr(), "Archive %zu of %zu | %s %s | backend %s\n", i + 1, plan.component_count + 1, digest.label(asset), &asset.sha, artifact.artifact_backend(asset.blake3));
         if (f.trace and (eq(&asset.format, "zip") or eq(&asset.format, "store"))) @import("unpack.zig").traceZip();
-        acquire(plan, archive, asset, native, i == 0);
+        var tree: [1100]u8 = undefined;
+        _ = c.snprintf(&tree, tree.len, "%s/component-%zu", &tmp, i);
+        const target: Str = if (i == 0) &root else &tree;
+        const extracted = acquire(plan, archive, asset, native, i == 0, if (app.signed_stage and !readonly and !native) target else null);
         checkTransfer();
         if (archive == null and !native) @import("tool_cache.zig").store(asset, buf[0..mapped]);
         if (options.signed_stage and native) return handoff(best, readonly);
@@ -857,13 +921,12 @@ fn execute(plan: *a.Plan, flags: Flags) c_int {
                 _ = c.printf("%s verified\n", digest.label(asset));
                 _ = c.fflush(c.stdout());
             }
-            var tree: [1100]u8 = undefined;
-            _ = c.snprintf(&tree, tree.len, "%s/component-%zu", &tmp, i);
-            const target: Str = if (i == 0) &root else &tree;
             a.report_phase(a.EXTRACT_ERROR);
-            events.begin(.extract, asset, asset.expanded);
-            if (mkdir(target, 0o700) != 0 or !a.unpack(buf, asset.size, target, asset, false)) transferFailure("invalid archive or extraction error");
-            events.complete(.extract, asset);
+            if (!extracted) {
+                events.begin(.extract, asset, asset.expanded);
+                if (mkdir(target, 0o700) != 0 or !a.unpack(buf, asset.size, target, asset, false)) transferFailure("invalid archive or extraction error");
+                events.complete(.extract, asset);
+            }
             checkTransfer();
             if (i != 0) {
                 events.begin(.overlay, asset, 0);

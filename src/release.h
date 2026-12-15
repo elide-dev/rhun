@@ -22,6 +22,7 @@ typedef struct {
   unsigned long long expanded;
   char roots[512], component[32], libc[24];
   bool blake3, release_subject;
+  uint16_t chunk_start;
 } Asset;
 enum Question { METHOD, PATH_CHANGE, CLEANUP, CONFIRM, REPORT, QUESTION_COUNT };
 typedef struct {
@@ -42,6 +43,7 @@ typedef struct {
   char rules[MAX_COMPONENTS][512];
   size_t rule_count;
   Asset assets[MAX_ASSETS];
+  unsigned char chunks[2048][32];
 } Release;
 
 bool token(const char *);

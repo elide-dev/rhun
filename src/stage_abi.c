@@ -89,8 +89,19 @@ unsigned char *stage_map(int fd, size_t size, bool writable) {
 // subtracts active background workers from the shared 16-job budget.
 static pthread_t workers[16 + 3];
 bool stage_start(unsigned i, void *(*worker)(void *)) {
-  return i < sizeof workers / sizeof workers[0] &&
-         !pthread_create(&workers[i], NULL, worker, (void *)(uintptr_t)i);
+  if (i >= sizeof workers / sizeof workers[0])
+    return false;
+  if (i != 15)
+    return !pthread_create(&workers[i], NULL, worker, (void *)(uintptr_t)i);
+  // The incremental tar reader uses this slot and carries a stream buffer
+  // plus its inventory parser on the worker stack.
+  pthread_attr_t attr;
+  if (pthread_attr_init(&attr))
+    return false;
+  bool ok = !pthread_attr_setstacksize(&attr, 2 << 20) &&
+            !pthread_create(&workers[i], &attr, worker, (void *)(uintptr_t)i);
+  pthread_attr_destroy(&attr);
+  return ok;
 }
 void stage_join(unsigned i) {
   if (pthread_join(workers[i], NULL))

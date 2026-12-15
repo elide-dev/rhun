@@ -63,7 +63,7 @@ Use `--jobs 1` to stream sequentially with lower memory use. Single frames,
 single XZ blocks, streams with XZ blocks larger than 192 MiB and gzip members
 also decode sequentially.
 
-Rhun verifies the archive digest before decompression. It streams regular files into a
+By default Rhun verifies the archive digest before decompression. It streams regular files into a
 private staging tree, checks the completed inventory, and creates symbolic
 links last. All three codecs are built into the installer. Users need no
 system `tar`, `zstd`, `xz` or `gzip` command. The build uses zlib and pins
@@ -75,3 +75,59 @@ x86 builds. XZ uses the [same CPU-selected CRC-32](zip.md) as ZIP for
 stream metadata and blocks with CRC-32 checks. CRC-64 and SHA-256 use
 separate implementations. These checks preserve the archive's original
 checksum method.
+
+## A two-worker Zstandard profile
+
+Use the same producer for a complete bundle and for each component tar.
+The [producer](../scripts/zstd_frames.py) compresses independent 32 MiB
+slices at level 19, with checksums and declared content sizes. It runs up to
+four compressors and writes their results in input order. Two full frames
+fit the 64 MiB decode batch. The final frame can be short. One worker or
+an unpaired final frame uses the streaming decoder.
+
+```sh
+tar -C dist -cf app.tar .
+python3 scripts/zstd_frames.py app.tar > app.tzst
+zstd -qdc app.tzst | cmp - app.tar
+```
+
+On the Linux AMD64 Elide 1.7.0-rc.1 tar (1,746,176,000 bytes), Zstandard
+1.5.7 produced 497,773,216 bytes with `-T0 -19 --long=26` and 511,096,059
+bytes with 53 independent frames (+2.7%). The short frame held 1,345,536
+bytes. Three local Rhun 0.10 runs per configuration on macOS arm64 gave
+median two-worker JSONL extraction times of 6.53 s and 1.75 s respectively.
+The framed archive took 2.48 s with one worker. These measurements include
+filesystem writes on a shared development host. Measure on the target runner
+and network before enabling this profile across releases.
+
+## Overlap authenticated transfer and extraction
+
+For signed installers, append one optional `chunks-sha256` line after a
+`tzst` distribution row. Generate it from the final compressed file before
+signing. Keep the normal size and whole-file digest in the distribution row.
+
+```sh
+python3 - app.tzst <<'PY'
+import hashlib, sys
+with open(sys.argv[1], "rb") as archive:
+    print("chunks-sha256", *(hashlib.sha256(chunk).hexdigest()
+          for chunk in iter(lambda: archive.read(4 << 20), b"")))
+PY
+```
+
+Supply one lowercase SHA-256 per consecutive 4 MiB of compressed bytes,
+including the short tail, separated by single spaces. The table counts
+toward the descriptor byte limit. Chunk boundaries can cross frames.
+
+A signed foreground install with at least two available jobs and multiple
+chunks uses one ordered GET or local read and one streaming Zstandard
+decoder. Only matching chunks become visible to that decoder. It can see
+at most two new chunks per refill. The compressed file still uses the normal
+payload mapping. This mode trades parallel ranges and frame batches for
+overlap. Unsigned builds, inventory checks, prefetched components, single
+jobs and rows without a table use whole-file verification before decoding.
+
+Extraction writes into a private tree. The exact length, EOF, whole-file
+digest and complete inventory must all pass before cache insertion, overlay
+or publication. A failed chunk stops the transfer. All workers join before
+cleanup. See [events](events.md) for overlapping durations.

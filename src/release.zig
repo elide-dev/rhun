@@ -276,6 +276,7 @@ fn descriptor(data: []u8, r: *a.Release) error{TooManyDistributions}!bool {
     // Preserve the original space for rows and allow embedded proofs to
     // use the additional 128 KiB. Count both signed lines in full.
     var row_bytes = data.len;
+    var used: usize = 0;
     var lines = Lines{ .rest = data };
     if (!branding(r, lines.next() orelse return false)) return false;
     while (lines.next()) |line| {
@@ -302,6 +303,21 @@ fn descriptor(data: []u8, r: *a.Release) error{TooManyDistributions}!bool {
             if (r.count == 0 or @import("github.zig").kind(url) == null) return false;
             const asset = &r.assets[r.count - 1];
             if (asset.github[0] != 0 or !copy(&asset.github, url)) return false;
+        } else if (mem.startsWith(u8, line, "chunks-sha256 ")) {
+            if (r.count == 0) return false;
+            const asset = &r.assets[r.count - 1];
+            if (asset.chunk_start != 0 or !eq(mem.sliceTo(&asset.format, 0), "tzst")) return false;
+            const count = (asset.size + a.chunk_size - 1) / a.chunk_size;
+            if (count > r.chunks.len - used) return false;
+            asset.chunk_start = @intCast(used + 1);
+            var pins = mem.splitScalar(u8, line["chunks-sha256 ".len..], ' ');
+            for (r.chunks[used..][0..count]) |*pin| {
+                const hex = pins.next() orelse return false;
+                if (!digest(hex)) return false;
+                _ = std.fmt.hexToBytes(pin, hex) catch return false;
+            }
+            if (pins.next() != null) return false;
+            used += count;
         } else if (mem.startsWith(u8, line, "contents ")) {
             if (r.count == 0 or !contents(&r.assets[r.count - 1], line["contents ".len..])) return false;
         } else if (mem.startsWith(u8, line, "@github-release-v1 ")) {
@@ -384,6 +400,16 @@ test "large descriptors count distributions independently of metadata lines" {
     const r = try std.testing.allocator.create(a.Release);
     defer std.testing.allocator.destroy(r);
     try std.testing.expectError(error.TooManyDistributions, parseBounded(storage.ptr, r));
+}
+
+test "chunk pins must cover the exact compressed size of one Zstandard row" {
+    const tzst = "App 1 1\nlinux amd64 base default tzst 4194305 " ++ sample_sha ++ " https://example.org/app.tzst\n";
+    const valid = "chunks-sha256 " ++ sample_sha ++ " " ++ sample_sha ++ "\n";
+    try std.testing.expect(accepts(tzst ++ valid));
+    try std.testing.expect(!accepts(tzst ++ valid ++ valid));
+    try std.testing.expect(!accepts(tzst ++ "chunks-sha256 " ++ sample_sha));
+    try std.testing.expect(!accepts(tzst ++ "chunks-sha256 " ++ sample_sha ++ " bad"));
+    try std.testing.expect(!accepts("App 1 1\n" ++ row ++ "chunks-sha256 " ++ sample_sha));
 }
 
 test "numbers are unsigned, delimited decimal and bounded before narrowing" {

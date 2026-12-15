@@ -76,7 +76,7 @@ pub fn readLocal(path: Str, bytes: []u8, spool: ?*fetch.Spool, hasher: *Hasher) 
         }
         if (!hasher.update(chunk)) return "archive digest failed";
         i += chunk.len;
-        if (spool == null) a.ui_update(i);
+        if (spool == null and hasher.window == null) a.ui_update(i);
         events.progress(.read, asset, i);
     }
     var extra: [1]u8 = undefined;

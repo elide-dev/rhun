@@ -99,7 +99,11 @@ Setup failures can produce a result before any operations start.
 A `verify` operation starts with the first staged bytes and finishes after
 the input length and EOF checks. Its duration includes waits for more bytes.
 Use the union of the `read` or `download` and `verify` intervals to measure
-elapsed input time. Adding their durations double-counts the overlap.
+elapsed input time. For [signed Zstandard chunks](tar.md#overlap-authenticated-transfer-and-extraction),
+include `extract` in that union when measuring time through extraction.
+Extraction starts after the first authenticated chunk and can include waits
+for later chunks. Adding durations double-counts overlap. Both whole-file
+and chunk digest work contribute to `hash_us`, excluding backpressure waits.
 A range retry starts a fresh digest while progress retains its high-water mark.
 `hash_us` measures elapsed time in the digest code and can include preemption.
 

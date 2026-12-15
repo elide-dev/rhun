@@ -50,6 +50,7 @@ bool archive_makedirs(const char *);
 Decoder *archive_open(unsigned char *, unsigned, int);
 int archive_read(Decoder *, unsigned char *, unsigned *, unsigned *);
 void archive_close(Decoder *);
+void archive_extend(Decoder *, unsigned);
 size_t archive_zstd_frame(const unsigned char *, size_t, size_t *);
 
 // Inspect a complete frame before assigning it to a worker. Unknown output
@@ -112,6 +113,9 @@ Decoder *archive_open(unsigned char *data, unsigned size, int format) {
   free(d);
   return NULL;
 }
+
+// Only expose the authenticated prefix to ZSTD_decompressStream.
+void archive_extend(Decoder *d, unsigned size) { d->input.size = size; }
 
 int archive_read(Decoder *d, unsigned char *out, unsigned *length,
                  unsigned *remaining) {

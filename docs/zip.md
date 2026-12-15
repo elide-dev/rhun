@@ -32,9 +32,11 @@ the target ABI is required.
 
 ## Memory and rejection limits
 
-Each worker reuses a decoder and up to 4 MiB of output space. ZIP members
-with more than 4 MiB of expanded data or 5 MiB of compressed data use
-streaming zlib in 64 KiB chunks. This also lets the installer continue
+Workers start the largest members first. Each reuses a decoder and an
+output buffer capped at the smaller of 192 MiB and its equal share of
+384 MiB. At two jobs, a 192 MiB member fits. At sixteen, each worker
+gets 24 MiB. Members exceeding the output cap or whose compressed input
+exceeds that cap plus 1 MiB use streaming zlib in 64 KiB chunks. This also lets the installer continue
 when it cannot allocate a block buffer. The selected CRC implementation
 covers both paths, including the largest files.
 

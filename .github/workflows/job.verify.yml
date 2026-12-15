@@ -190,6 +190,8 @@ jobs:
       - name: Exercise signatures, sandbox, TLS, reporting and terminal behavior
         run: |
           mise run test
+          python3 tests/chunks.py
+          python3 tests/profile.py
           python .github/test_action.py
           python tests/release.py
           (cd build && sha256sum --check SHA256SUMS)
@@ -241,10 +243,10 @@ jobs:
           python tests/upgrade.py
           python tests/fast_zip.py
           python tests/events.py
-      - name: Verify and run signed installers from the pinned 0.7, 0.8, 0.9 and current builders
+      - name: Verify and run signed installers from the pinned 0.7, 0.8, 0.9, 0.10 and current builders
         shell: bash
         run: |
-          for tag in 0.7 0.8 0.9; do
+          for tag in 0.7 0.8 0.9 0.10; do
             curl -q --proto '=https' --proto-redir '=https' -fsSL --retry 3 \
               "https://github.com/elide-dev/rhun/releases/download/$tag/rhun.exe" \
               -o "build/rhun-$tag.exe"
