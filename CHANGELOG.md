@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.10 (2026-12-15)
+
+**Rhun now gives XZ preference in close calls only with eight or more workers.** With fewer workers, it favors Zstandard, gzip and ZIP when their estimated total time is within 15% of the fastest option. XZ can still win on slow connections. When expanded sizes are missing, competing formats share a size estimate. Use `--installer-format=txz` to select XZ explicitly.
+
+* **[Managed upgrades](https://github.com/elide-dev/rhun/blob/0.10/docs/upgrade.md)** remember installed components and fetch them for the new version. If a saved component is unavailable, the upgrade stops. Use `--only-base` to drop all saved components.
+* **[Component requirements](https://github.com/elide-dev/rhun/blob/0.10/docs/guide.md#stable-destinations-and-components)** let publishers declare prerequisites such as `requires jvm jdk` and groups without archives. Plans list each archive once in installation order. Check `requested` and `keeping` in `--plan --json`, and include every selected archive when pinning digests or installing offline.
+* **GitHub proofs** can identify a version-matched publishing tag. Plans report the publishing ref and commit. Release tags can carry build metadata such as `+20261213`. Exact pins still require the whole tag. Embedded proofs have an extra 128 KiB of space, bringing the combined limit to 262,055 bytes.
+* **[Trusted stages](https://github.com/elide-dev/rhun/blob/0.10/docs/stages.md)** now include the published 0.9 template when explicitly allowed. The default requires the current template.
+
+**Upgrading from 0.9 or earlier** requires repeating your `--with-NAME` flags once because older manifests contain only file paths. Older installers cannot read the new component records. Files added by other tools remain outside Rhun’s ownership.
+
+[Download and verify the builder](https://github.com/elide-dev/rhun/blob/0.10/docs/releases.md#verify-a-download), then rebuild your installer. Prepare and sign a fresh descriptor for signed releases.
+
+[Changes](https://github.com/elide-dev/rhun/pull/40) · [Full comparison](https://github.com/elide-dev/rhun/compare/0.9...0.10)
+
 ## 0.9 (2026-12-15)
 
 **Rhun verifies archives as their bytes arrive.** Existing SHA-256 descriptors work unchanged. On a generated 152 MB ZIP, median read and verification time fell from **707 to 299 ms** on x86-64 and **614 to 209 ms** on ARM64. BLAKE3 took 272 ms with AVX-512 and 211 ms with NEON. These are three-run medians on GitHub-hosted Linux. See the [release candidate](https://github.com/elide-dev/rhun/actions/runs/49440096431), [previous run](https://github.com/elide-dev/rhun/actions/runs/49437726504) and [fixture details with AVX2 measurements](https://github.com/elide-dev/rhun/blob/0.9/docs/quality.md#measure-streaming-verification).
