@@ -20,29 +20,29 @@ pub const Stream = struct {
     available: usize = 0,
     size: usize = 0,
     frames: @import("frames.zig").Frames = .{},
-    buf: [65536]u8 = undefined,
+    buf: *[65536]u8,
     pending: Bytes = "",
     ended: bool = false,
     expanded: usize = 0,
     path: [514]u8 = undefined,
     target: [512]u8 = undefined,
 
-    pub fn open(data: Bytes, codec: Codec) !Stream {
-        if (codec == .zstd) return .{ .frames = .{ .rest = data } };
-        if (codec == .xz) {
-            if (try @import("xz.zig").Stream.open(data)) |index| return .{ .frames = .{ .indexed = index, .rest = data } };
+    pub fn open(data: Bytes, codec: Codec, buf: *[65536]u8, window: ?*@import("artifact.zig").Window) !Stream {
+        if (window) |w| {
+            const end = try w.wait(0);
+            return .{
+                .buf = buf,
+                .window = w,
+                .size = data.len,
+                .available = end,
+                .decoder = archive_open(data.ptr, @intCast(end), .zstd) orelse return invalid,
+            };
         }
-        return .{ .decoder = archive_open(data.ptr, @intCast(data.len), codec) orelse return invalid };
-    }
-
-    pub fn incremental(data: Bytes, window: *@import("artifact.zig").Window) !Stream {
-        const end = try window.wait(0);
-        return .{
-            .window = window,
-            .size = data.len,
-            .available = end,
-            .decoder = archive_open(data.ptr, @intCast(end), .zstd) orelse return invalid,
-        };
+        if (codec == .zstd) return .{ .buf = buf, .frames = .{ .rest = data } };
+        if (codec == .xz) {
+            if (try @import("xz.zig").Stream.open(data)) |index| return .{ .buf = buf, .frames = .{ .indexed = index, .rest = data } };
+        }
+        return .{ .buf = buf, .decoder = archive_open(data.ptr, @intCast(data.len), codec) orelse return invalid };
     }
 
     pub fn close(self: *Stream) void {
@@ -65,7 +65,7 @@ pub const Stream = struct {
         while (c.interrupted() == 0) {
             var len: u32 = self.buf.len;
             var remaining: u32 = undefined;
-            const status = archive_read(self.decoder.?, &self.buf, &len, &remaining);
+            const status = archive_read(self.decoder.?, self.buf, &len, &remaining);
             if (self.window) |window| {
                 // A frame boundary at the end of a chunk is not necessarily EOF.
                 if (status >= 0 and remaining == 0 and self.available < self.size) {

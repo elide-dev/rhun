@@ -402,6 +402,16 @@ test "large descriptors count distributions independently of metadata lines" {
     try std.testing.expectError(error.TooManyDistributions, parseBounded(storage.ptr, r));
 }
 
+test "chunk pins must cover the exact compressed size of one Zstandard row" {
+    const tzst = "App 1 1\nlinux amd64 base default tzst 4194305 " ++ sample_sha ++ " https://example.org/app.tzst\n";
+    const valid = "chunks-sha256 " ++ sample_sha ++ " " ++ sample_sha ++ "\n";
+    try std.testing.expect(accepts(tzst ++ valid));
+    try std.testing.expect(!accepts(tzst ++ valid ++ valid));
+    try std.testing.expect(!accepts(tzst ++ "chunks-sha256 " ++ sample_sha));
+    try std.testing.expect(!accepts(tzst ++ "chunks-sha256 " ++ sample_sha ++ " bad"));
+    try std.testing.expect(!accepts("App 1 1\n" ++ row ++ "chunks-sha256 " ++ sample_sha));
+}
+
 test "numbers are unsigned, delimited decimal and bounded before narrowing" {
     const expect = std.testing.expect;
     try expect(accepts("App 1 255\r\n" ++ row ++ "contents 30000 8589934592 bin,lib"));

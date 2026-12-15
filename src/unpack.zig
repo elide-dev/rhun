@@ -98,9 +98,19 @@ const BlockDecoder = struct {
         }
         var consumed: usize = undefined;
         var produced: usize = undefined;
-        return libdeflate_deflate_decompress_ex(self.decoder.?, m.data.ptr, m.data.len, self.bytes.ptr, m.size, &consumed, &produced) == 0 and
-            consumed == m.data.len and produced == m.size and libdeflate_crc32(0, self.bytes.ptr, produced) == m.crc and
-            writeChunk(fd, self.bytes[0..produced]);
+        if (libdeflate_deflate_decompress_ex(self.decoder.?, m.data.ptr, m.data.len, self.bytes.ptr, m.size, &consumed, &produced) != 0 or
+            consumed != m.data.len or produced != m.size) return false;
+
+        // Check cancellation between bounded writes even for large blocks.
+        var crc: u32 = 0;
+        var rest = self.bytes[0..produced];
+        while (rest.len != 0) {
+            const chunk = rest[0..@min(rest.len, 1 << 20)];
+            crc = libdeflate_crc32(crc, chunk.ptr, chunk.len);
+            if (!writeChunk(fd, chunk)) return false;
+            rest = rest[chunk.len..];
+        }
+        return crc == m.crc;
     }
 };
 
@@ -248,7 +258,9 @@ fn inventory(root: []const u8, asset: *const a.Asset, total: u64) bool {
 // stream regular files into a private empty tree and defer all links until
 // the final checksums, declared contents and link targets have been checked.
 fn readTar(bytes: []const u8, root: []const u8, asset: *const a.Asset, codec: Codec, window: ?*Window) bool {
-    var stream_reader = (if (window) |w| tar.Stream.incremental(bytes, w) else tar.Stream.open(bytes, codec)) catch return false;
+    // Keep scratch space out of returned Stream values and their initializers.
+    var scratch: [65536]u8 = undefined;
+    var stream_reader = tar.Stream.open(bytes, codec, &scratch, window) catch return false;
     defer stream_reader.close();
     const capacity = if (asset.entries != 0) asset.entries else 30000;
     const ptr: [*]Entry = @ptrCast(@alignCast(c.calloc(capacity, @sizeOf(Entry)) orelse return false));
@@ -333,9 +345,11 @@ pub fn unpackWithWindow(data: [*c]u8, len: usize, destination: Str, asset: *cons
 
 // Start long streams early so the final large member cannot leave the
 // other workers idle. Keep inventory order and borrowed path slices intact.
-var schedule: [30000]u16 = undefined;
+// Zero initialization keeps the scratch array out of the executable.
+var schedule: [30000]u16 = @splat(0);
 
 fn larger(_: void, lhs: u16, rhs: u16) bool {
+    if (entries[lhs].member.size == entries[rhs].member.size) return lhs < rhs;
     return entries[lhs].member.size > entries[rhs].member.size;
 }
 
