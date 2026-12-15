@@ -41,6 +41,8 @@ jobs:
         run: sh scripts/sanitize.sh fuzz
       - name: Test Zig sources directly and check formatting
         run: mise run --skip-tools ci-zig
+      - name: Check README and guide animations against the terminal renderer
+        run: python3 scripts/animations.py --check
       - name: Measure native Zig line coverage
         run: |
           sudo apt-get update -qq

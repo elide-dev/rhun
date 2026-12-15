@@ -9,9 +9,12 @@ Rhun turns package URLs and checksums into one branded `installer.exe` for **mac
 - **CLIs** — Install ZIP or [tar archives](docs/tar.md) compressed with gzip, XZ or Zstandard. [Managed upgrades](docs/upgrade.md) remove obsolete files and preserve user files.
 - **Desktop apps** — With `--allow-native`, signed installers [verify the publisher](docs/guide.md#native-installers) before opening a Windows MSI or EXE, a macOS PKG or an installer inside a DMG.
 
-![Elide installing on macOS with verified provenance and live download progress](docs/elide-install.png)
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/terminal/terminal-still.svg">
+  <img src="docs/terminal/terminal.svg" alt="Simulated signed Elide installer on macOS, from download through verification, extraction and completion">
+</picture>
 
-[Offline replay](docs/guide.html) · [Build your first installer](docs/guide.md#build-your-first-installer) · [CLI reference](docs/guide.md#reference)
+[Rebuild the previews](docs/guide.md#rebuild-the-animations) · [Offline replay](docs/guide.html) · [Build your first installer](docs/guide.md#build-your-first-installer) · [CLI reference](docs/guide.md#reference)
 
 ## Try it
 
@@ -53,7 +56,12 @@ Rhun decodes independent [ZIP entries](docs/zip.md), [XZ blocks and Zstandard fr
 
 ## Terminal and CI
 
-- [Brand the terminal](docs/guide.md#style-the-installer) with skins, colors and guided prompts. Replace the [animation or layout in Zig](examples/pulse.zig).
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/terminal/skins-still.svg">
+  <img src="docs/terminal/skins.svg" alt="Aurora, Ember and Tide terminal animations side by side">
+</picture>
+
+- [Brand the terminal](docs/guide.md#style-the-installer) with skins, colors and guided prompts. Replace the [animation or layout in Zig](docs/guide.md#custom-terminal-renderers).
 - Stream [JSON Lines events](docs/events.md) with `--events=jsonl` or render [Actions groups and a job summary](docs/actions.md) with `--github-actions`.
 - [Prefer GitHub release assets](docs/distribution.md#github-release-assets) with `--github`. Reverify cached downloads with `--tool-cache`.
 

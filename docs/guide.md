@@ -316,6 +316,24 @@ MyTool 2.0.0 39 tide #557DFF #26D7DF #B4F57F
 
 The original three-field header still works. Without a palette the ANSI index supplies the middle stop. Without a skin the artwork defaults to Aurora. Users can override both with a built-in preset via `--skin` or `RHUN_SKIN`. The command line wins. The descriptor cannot inject terminal commands or run custom code.
 
+### Rebuild the animations
+
+On macOS or Linux with Zig 0.16 and Python 3.11+, run from the repository root.
+
+```sh
+mise run animations
+```
+
+This refreshes the README, the skin comparison and the Pulse example below.
+Commit the updated files in [`docs/terminal/`](terminal/). CI runs
+`python3 scripts/animations.py --check` to catch stale previews.
+
+The [capture program](../scripts/terminal.c) passes the [Elide descriptor](../examples/elide.rhun)
+and a fixed clock to the [terminal renderer](../src/skin.zig) at 16 frames per second.
+It simulates a signed install, including verification status and transfer rates.
+It downloads no packages and uses no signing keys. The [SVG generator](../scripts/animations.py)
+converts the terminal output into script-free animations and stills for reduced motion.
+
 ### Custom terminal renderers
 
 Compile a trusted Zig module into your builder and its installer stages. For example,
@@ -324,6 +342,11 @@ Compile a trusted Zig module into your builder and its installer stages. For exa
 make TUI=examples/pulse.zig
 sh build/elide-install.exe --preview
 ```
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="terminal/pulse-still.svg">
+  <img src="terminal/pulse.svg" alt="Pulse moves three diamonds across the header and puts the current step above the progress bar">
+</picture>
 
 The [example](../examples/pulse.zig) defines two independent callbacks. Remove either to keep the corresponding default. Build again with plain `make` to restore both defaults. Rebuild the macOS template on a Mac with the same option if you also distribute a native Mac app.
 

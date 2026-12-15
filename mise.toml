@@ -99,6 +99,10 @@ run = "sh scripts/sanitize.sh"
 description = "Check generated release and ZIP pairs under sanitizers"
 run = "sh scripts/sanitize.sh fuzz"
 
+[tasks.animations]
+description = "Rebuild the README and guide animations from the terminal renderer"
+run = "python3 scripts/animations.py"
+
 [tasks.test-zig]
 description = "Run the native Zig unit tests without building portable installers"
 alias = "zig-check"

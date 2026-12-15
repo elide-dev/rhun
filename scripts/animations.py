@@ -1,0 +1,221 @@
+"""Render deterministic ANSI output from Rhun's painter as self-contained SVGs."""
+
+import argparse
+from html import escape
+from pathlib import Path
+import re
+import subprocess
+import sys
+from xml.etree import ElementTree
+
+ROOT = Path(__file__).resolve().parents[1]
+SGR = re.compile(r"\033\[([0-9;]*)m")
+INK, DIM = "#dce7f6", "#9caec6"
+CW, CH = 10, 25
+PANEL = 78  # An 80-column terminal leaves two columns for reflow.
+ART = 38
+FPS = 16
+
+
+def cells(line):
+    """Read the SGR subset emitted by skin.zig. Reject unhandled control codes."""
+    line = line.removeprefix("\033[2K")
+    color, bold, column = INK, False, 0
+    fields = SGR.split(line)
+    for i, value in enumerate(fields):
+        if i % 2:
+            if value == "0":
+                color, bold = INK, False
+            elif value == "1":
+                bold = True
+            elif value == "2":
+                color = DIM
+            elif value.startswith("38;2;"):
+                color = "#" + bytes(map(int, value.split(";")[2:])).hex()
+            else:
+                raise ValueError(f"Unhandled SGR {value!r}")
+            continue
+        if not value.isprintable():
+            raise ValueError(f"Unexpected control sequence {value!r}")
+        # Retain terminal columns even when the browser collapses spaces.
+        for run in re.finditer(r"\S+", value):
+            yield column + run.start(), run[0], color, bold
+        column += len(value)
+    if column > PANEL:
+        raise ValueError(f"Preview would wrap at column {column}")
+
+
+def record(*args):
+    data = subprocess.check_output(["sh", "scripts/terminal.sh", *args], cwd=ROOT).decode()
+    result = []
+    for tape in data.split("\0"):
+        skin, raw = tape.split("\n", 1)
+        screens = [frame.strip("\r\n").split("\r\n") for frame in raw.split("\f")]
+        if len(screens) < 2 or len({len(s) for s in screens}) != 1:
+            raise ValueError(f"Missing or inconsistent frames for {skin}")
+        result.append((skin, [[list(cells(line)) for line in screen] for screen in screens]))
+    return result
+
+
+def text(x, y, value, color=INK, bold=False):
+    weight = ' font-weight="bold"' if bold else ""
+    return (
+        f'<text x="{x}" y="{y}" fill="{color}"{weight} textLength="{len(value) * CW}" '
+        f'lengthAdjust="spacingAndGlyphs">{escape(value)}</text>'
+    )
+
+
+def draw(x, y, value, color, bold):
+    """Treat line, block and braille cells as geometry so fallback fonts can't break them."""
+    if value[0] in "─━" and len(set(value)) == 1:
+        width = 3.5 if value[0] == "━" else 1
+        return f'<path stroke="{color}" stroke-width="{width}" d="M{x} {y + 12}h{CW * len(value)}"/>'
+    if not all(ch in "▓▒░·✧✦◆" or 0x2800 <= ord(ch) <= 0x28FF or "▁" <= ch <= "█" for ch in value):
+        return text(x, y + 18, value, color, bold)
+    paths = []
+    for ch in value:
+        if 0x2800 <= ord(ch) <= 0x28FF:
+            # Braille dots 1–3/7 are on the left and 4–6/8 on the right.
+            dots = "".join(
+                f"M{x + 2 + 5 * (i // 4)} {y + 3 + 6 * (i % 4)}h0"
+                for i, bit in enumerate((1, 2, 4, 64, 8, 16, 32, 128))
+                if ord(ch) & bit
+            )
+            if dots:
+                paths.append(f'<path stroke="{color}" d="{dots}"/>')
+        elif ch in "▓▒░":
+            paths.append(
+                f'<rect x="{x}" y="{y}" width="10" height="25" fill="{color}" '
+                f'opacity="{(ord(ch) - 0x2590) / 4}"/>'
+            )
+        elif "▁" <= ch <= "█":
+            h = round((ord(ch) - 0x2580) * CH / 8)
+            paths.append(f'<path fill="{color}" d="M{x} {y + CH}v-{h}h10v{h}z"/>')
+        elif ch == "·":
+            paths.append(f'<circle cx="{x + 5}" cy="{y + 12}" r="1.5" fill="{color}"/>')
+        else:
+            shape = "l6 7-6 7-6-7z" if ch == "◆" else "q1 6 7 7-6 1-7 7-1-6-7-7 6-1 7-7"
+            paths.append(f'<path fill="{color}" d="M{x + 5} {y + 5}{shape}"/>')
+        x += CW
+    return "".join(paths)
+
+
+def panel(frame, artwork=False):
+    rows = frame[:3] if artwork else frame
+    offset = PANEL - ART if artwork else 0
+    return "".join(
+        draw((x - offset) * CW, y * CH, value, color, bold)
+        for y, line in enumerate(rows)
+        for x, value, color, bold in line
+        if x >= offset
+    )
+
+
+def movie(title, width, height, chrome, frames, hold=0):
+    # Scripts don't run in Markdown images. Expose one complete, representative
+    # still when animations are disabled or reduced motion is requested.
+    n = len(frames) + hold
+    groups = []
+    for i, frame in enumerate(frames):
+        cls = "frame poster" if i == len(frames) // 3 else "frame"
+        if i == len(frames) - 1:
+            cls += " last"
+        groups.append(f'<g class="{cls}" style="animation-delay:{(i - n) / FPS:g}s">{frame}</g>')
+    header = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" width="{width}" height="{height}" role="img">
+<!-- Generated by scripts/animations.py. Run mise run animations to refresh. -->
+<title>{escape(title)}</title>
+<style>
+text {{font-family:SFMono-Regular,Consolas,"Liberation Mono",monospace;font-size:17px;white-space:pre}}
+path[stroke-width] {{stroke-linecap:butt}}
+</style>
+{chrome}
+'''
+
+    def image(content):
+        svg = header + '<g stroke-linecap="round" stroke-width="2.6">\n' + content + "\n</g>\n</svg>\n"
+        ElementTree.fromstring(svg)
+        return svg.encode()
+
+    style = f"""<style>
+.frame {{visibility:hidden}}
+.poster {{visibility:visible}}
+@media (prefers-reduced-motion:no-preference) {{
+  .frame {{animation:show {n / FPS:g}s step-end infinite}}
+  .last {{animation-name:hold}}
+  @keyframes show {{0%{{visibility:visible}} {100 / n:.8f}%,100%{{visibility:hidden}}}}
+  @keyframes hold {{0%{{visibility:visible}} {100 * (1 + hold) / n:.8f}%,100%{{visibility:hidden}}}}
+}}
+</style>
+"""
+    return image(style + "\n".join(groups)), image(frames[len(frames) // 3])
+
+
+def terminal(frames, name, command):
+    width = CW * PANEL + 64
+    height = 132 + CH * len(frames[0])
+    chrome = f'''<rect width="{width}" height="{height}" fill="#0c1420" rx="16"/>
+<path fill="#182434" d="M0 42V16Q0 0 16 0H{width - 16}Q{width} 0 {width} 16V42Z"/>
+<circle cx="25" cy="21" r="5" fill="#ff756d"/><circle cx="43" cy="21" r="5" fill="#ffd064"/><circle cx="61" cy="21" r="5" fill="#56db9a"/>
+<text x="{width // 2}" y="26" text-anchor="middle" fill="#a8bbd1" style="font:600 14px system-ui,sans-serif">{name}</text>
+<path fill="none" stroke="#45caff" stroke-width="3" d="M34 65l5 6-5 6"/>
+{text(52, 77, command, "#eef4ff", True)}'''
+    screens = [f'<g transform="translate(32 105)">{panel(frame)}</g>' for frame in frames]
+    return movie(f"{name} · simulated signed installer", width, height, chrome, screens, hold=16)
+
+
+def skins(tapes):
+    if tuple(tapes) != ("aurora", "ember", "tide"):
+        raise ValueError("Unexpected terminal skin selection")
+    width, height = 1200, 155
+    chrome = f'<rect width="{width}" height="{height}" fill="#0c1420" rx="20"/>'
+    for i, (skin, frames) in enumerate(tapes.items()):
+        color = frames[0][0][0][2]
+        chrome += (
+            f'<text x="{200 + 400 * i}" y="42" text-anchor="middle" fill="{color}" '
+            f'style="font:600 21px system-ui,sans-serif">{escape(skin.title())}</text>'
+        )
+    screens = [
+        "".join(
+            f'<g transform="translate({10 + i * 400} 60)">{panel(frame, True)}</g>'
+            for i, frame in enumerate(trio)
+        )
+        for trio in zip(*tapes.values(), strict=True)
+    ]
+    return movie("Aurora, Ember and Tide terminal animations", width, height, chrome, screens)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true", help="fail if the committed animations are stale")
+    args = parser.parse_args()
+    (default, frames), *presets = record()
+    ((_, pulse),) = record("examples/pulse.zig")
+    previews = {
+        "terminal": terminal(frames, f"Signed preview  /  {default.title()}", "sh ./installer.exe --preview"),
+        "skins": skins(dict(presets)),
+        "pulse": terminal(pulse, "Signed preview  /  Pulse", "sh build/elide-install.exe --preview"),
+    }
+    # Some browsers don't propagate reduced-motion preferences into an SVG
+    # loaded as an image. Provide separate lightweight stills for <picture>.
+    outputs = {
+        name + suffix: content
+        for name, pair in previews.items()
+        for suffix, content in zip((".svg", "-still.svg"), pair, strict=True)
+    }
+    stale = []
+    for name, image in outputs.items():
+        path = ROOT / "docs/terminal" / name
+        if path.exists() and path.read_bytes() == image:
+            continue
+        if args.check:
+            stale.append(name)
+        else:
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(image)
+            print(f"Updated docs/terminal/{name} ({len(image):,} bytes)")
+    if stale:
+        sys.exit(f"Out of date: {', '.join(stale)}. Run mise run animations and commit the results.")
+
+
+if __name__ == "__main__":
+    main()
