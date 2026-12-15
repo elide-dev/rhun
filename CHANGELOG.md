@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.0](https://github.com/elide-dev/rhun/compare/release-please-0.9.0...release-please-0.10.0) (2026-12-15)
+
+
+### Features
+
+* retain component upgrades, support tag proofs and tune XZ selection ([#40](https://github.com/elide-dev/rhun/issues/40)) ([9224598](https://github.com/elide-dev/rhun/commit/92245986714d422cf590853c08a30514681dda30))
+
 ## 0.9 (2026-12-15)
 
 **Rhun verifies archives as their bytes arrive.** Existing SHA-256 descriptors work unchanged. On a generated 152 MB ZIP, median read and verification time fell from **707 to 299 ms** on x86-64 and **614 to 209 ms** on ARM64. BLAKE3 took 272 ms with AVX-512 and 211 ms with NEON. These are three-run medians on GitHub-hosted Linux. See the [release candidate](https://github.com/elide-dev/rhun/actions/runs/49440096431), [previous run](https://github.com/elide-dev/rhun/actions/runs/49437726504) and [fixture details with AVX2 measurements](https://github.com/elide-dev/rhun/blob/0.9/docs/quality.md#measure-streaming-verification).
