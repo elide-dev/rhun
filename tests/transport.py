@@ -177,6 +177,9 @@ class Transport(unittest.TestCase):
             if ok and "--preserve-installer" in flags:
                 self.assertEqual((Path(tmp) / "app.zip").read_bytes(), self.payload)
             self.assertFalse((Path(tmp) / ".profile").exists())
+            if "--events=jsonl-v2" in flags:
+                self.assertNotIn(url, result.stdout)
+                return [json.loads(line) for line in result.stdout.splitlines()]
             return output
 
     def test_github_auth_and_cache(self):
@@ -207,14 +210,19 @@ class Transport(unittest.TestCase):
                 desc.write_text(row + "github " + alt + "\n")
                 run(self.builder, desc, work / "bad", ok=False)
 
-            def install(name, *args, error=None):
+            def install(name, source, *args, error=None):
                 dest = work / name
                 env = dict(os.environ, RUNNER_TOOL_CACHE=tmp, GITHUB_TOKEN="SECRET")
                 result = subprocess.run(["sh", app, "--proxy", proxy.url, "--jobs=1",
-                                         "--prefix", dest, "--events=jsonl", "--no-telemetry", *args],
+                                         "--prefix", dest, "--events=jsonl-v2", "--no-telemetry", *args],
                                         capture_output=True, text=True, timeout=30, env=env, cwd=work)
                 self.assertNotIn("SECRET", result.stdout + result.stderr)
                 events = [json.loads(line) for line in result.stdout.splitlines()]
+                self.assertEqual([e["source"] for e in events if e["event"] == "selection"], [source])
+                transfer, = [e for e in events if "transfer_mode" in e]
+                self.assertEqual(transfer["transfer_mode"], "read" if source == "cache" else "full")
+                self.assertEqual((transfer["range_count"], transfer["retries"]), (0, 0))
+                self.assertIsNone(transfer["transport_error"])
                 self.assertEqual(events[-1]["error"], error)
                 self.assertEqual(result.returncode == 0, not error)
                 self.assertEqual(dest.exists(), not error)
@@ -222,28 +230,33 @@ class Transport(unittest.TestCase):
                     self.assertEqual((dest / "bin/tool").read_bytes(), self.file)
                 return [e["phase"] for e in events if e["event"] == "start"]
 
-            install("custom")
+            install("custom", "cdn")
             self.assertEqual(len(origin.requests), 1)
             self.assertNotIn("Authorization", origin.requests[0][1])
-            install("github", "--github", "--tool-cache")
+            install("github", "github", "--github", "--tool-cache")
             self.assertEqual(len(origin.requests), 3)
             self.assertEqual(origin.requests[1][1]["Authorization"], "Bearer SECRET")
             self.assertEqual(origin.requests[1][1]["Accept"], "application/octet-stream")
             self.assertNotIn("Authorization", origin.requests[2][1])
             self.assertTrue(all("Authorization" not in headers for _, headers in proxy.requests))
-            hits = install("cached", "--tool-cache")
+            hits = install("cached", "cache", "--tool-cache")
             self.assertIn("read", hits)
             self.assertNotIn("download", hits)
             cache = work / "rhun-archives-v1" / digest
             self.assertEqual(cache.read_bytes(), self.payload)
             cache.write_bytes(b"!" + self.payload[1:])
-            failed = install("bad-cache", "--tool-cache", error="verify")
+            failed = install("bad-cache", "cache", "--tool-cache", error="verify")
             self.assertNotIn("extract", failed)
             self.assertEqual(len(origin.requests), 3)
 
-            install("kept", "--github", "--preserve-installer")
+            install("kept", "github", "--github", "--preserve-installer")
             self.assertEqual((work / "custom.zip").read_bytes(), self.payload)
             self.assertFalse((work / "12345").exists())
+            install("constrained", "github", "--github", "--allow-origin=https://api.github.com",
+                    "--allow-origin=" + origin.url)
+            self.assertEqual(origin.requests[-2][0], "api")
+            self.assertEqual(origin.requests[-2][1]["Accept"], "application/octet-stream")
+            self.assertTrue(all("Authorization" not in h for _, h in origin.requests[-2:]))
 
     def test_keep_download(self):
         with serve(self.root, payload=self.payload) as origin:
@@ -251,6 +264,121 @@ class Transport(unittest.TestCase):
             self.install(origin.url + "/app.zip?download=1", "--preserve-installer")
             self.install(origin.url + "/.profile", "--preserve-installer", ok=False)
             self.install(origin.url + "/release", "--preserve-installer", ok=False)
+
+    def test_origin_policy_redirects(self):
+        class Redirect(Handler):
+            def do_GET(self):
+                if self.path not in ("/start", "/next"):
+                    return super().do_GET()
+                self.server.requests.append((self.path, self.headers))
+                self.send_response(307 if self.path == "/start" else 302)
+                self.send_header("Location", "next" if self.path == "/start" else self.server.location)
+                self.end_headers()
+                self.wfile.write(b"do not hash this body")
+
+        with serve(self.root, handler=Redirect, payload=self.payload) as start, \
+                serve(self.root, payload=self.payload) as other:
+            allow = "--allow-origin=" + start.url
+            url = start.url + "/start"
+            # Check a chain, including a relative redirect, before contacting
+            # the host on the other port. No retry as an unrestricted full GET.
+            start.location = other.url + "/asset?sig=SECRET"
+            rows = self.install(url, allow, "--events=jsonl-v2", ok=False)
+            transfer, = [e for e in rows if "transfer_mode" in e]
+            self.assertEqual((transfer["transport_error"], transfer["retries"]), ("policy", 0))
+            self.assertFalse(other.requests)
+            self.assertTrue(all("Range" in headers for _, headers in start.requests))
+            self.install(url, allow, "--allow-origin", other.url, "--strict-ci")
+            self.assertEqual(len(other.requests), 2)
+            self.assertTrue(all("Range" in headers for _, headers in other.requests))
+            start.location = "/asset"
+            self.install(url, allow, "--jobs=1")
+            start.location = other.url.replace("https:", "") + "/asset"
+            self.assertIn("redirect rejected", self.install(url, allow, "--jobs=1", ok=False))
+            self.assertEqual(len(other.requests), 2)
+            for target in ("/start", start.url.replace("https:", "http:") + "/asset",
+                           start.url.replace("://", "://SECRET@") + "/asset"):
+                start.location = target
+                self.install(url, allow, "--jobs=1", ok=False)
+
+    def test_release_pin_precedes_all_transfers(self):
+        from immutable import ELIDE, PY_SHA, URL, ZIP_DESC, ZIP_ROW
+        from native_descriptor import signing_key
+
+        with TemporaryDirectory(dir=self.root) as tmp, serve(self.root, payload=self.payload) as origin:
+            work = Path(tmp)
+            desc, app, prepared = work / "input", work / "app.exe", work / "prepared"
+            # A second, compatible format would normally trigger a speed probe.
+            extra = ZIP_ROW.replace(" zip ", " tgz ").replace(".zip", ".tgz")
+            text = (ZIP_DESC + extra).replace(URL, origin.url).replace(PY_SHA, "0" * 64)
+            desc.write_text(text)
+            with signing_key(work) as (key, sign):
+                run(self.builder, "--prepare", key, desc, prepared)
+                run(self.builder, "--seal", key, prepared, sign(prepared), app)
+            for tag in ("1.7.0-rc.1", "v1.7.0-rc.1"):
+                result = subprocess.run(
+                    ["sh", app, "--events=jsonl-v2", "--with-python", "--release-bundle", ELIDE,
+                     "--expect-release=elide-dev/elide@" + tag, "--prefix", work / "out"],
+                    env=dict(PATH=os.environ["PATH"], HOME=tmp), cwd=work, timeout=15,
+                    capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                events = [json.loads(line) for line in result.stdout.splitlines()]
+                self.assertEqual(events[-1]["release_verification"], "rejected")
+                self.assertFalse(any(e["event"] == "selection" for e in events))
+                self.assertFalse((work / "out").exists() or origin.requests)
+
+    def test_strict_ci_before_transfer(self):
+        class Origin(Handler):
+            def do_POST(self):
+                self.server.posts.append(self.path)
+                self.send_error(403)
+
+        with (TemporaryDirectory(dir=self.root) as tmp,
+              serve(self.root, handler=Origin, payload=self.payload, posts=[]) as base,
+              serve(self.root, payload=self.payload) as other,
+              serve(self.root, None, origin=base.server_port) as proxy):
+            work = Path(tmp)
+            desc, app, dest = work / "input", work / "app.exe", work / "dest"
+            row = f"{OS} {ARCH} base default zip {len(self.payload)} {hashlib.sha256(self.payload).hexdigest()}"
+            desc.write_text(
+                "Example 1 39\nlauncher tool\ninteractive on\nquestion confirm Install?\n"
+                f"telemetry opt-out {base.url}/v1/logs\n"
+                f"{row} {base.url}/base.zip\n"
+                "github https://api.github.com/repos/org/repo/releases/assets/123\n"
+                f"{row.replace(' zip ', ' tgz ')} {base.url}/base.tgz\n"
+                f"component python {row} {other.url}/overlay.zip\n")
+            run(self.builder, desc, app)
+            env = dict(PATH=os.environ["PATH"], HOME=tmp, TMPDIR=tmp, GITHUB_TOKEN="SECRET",
+                       HTTPS_PROXY=proxy.url, INSTALLER_TELEMETRY="1", RHUN_TELEMETRY="1")
+
+            def invoke(*args, ok=False):
+                result = subprocess.run(["sh", app, "--prefix", dest, *args], env=env, cwd=work,
+                                        stdin=subprocess.DEVNULL, text=True, capture_output=True, timeout=15)
+                self.assertNotIn("SECRET", result.stdout + result.stderr)
+                self.assertEqual(result.returncode == 0, ok, result.stderr)
+                return result
+
+            allow = "--allow-origin=" + base.url
+            for invalid in ("http://localhost", "https://user:SECRET@localhost", "https://*.example.org",
+                            base.url + "/path", base.url + "?query", base.url + "#fragment"):
+                invoke("--allow-origin", invalid)
+            for flag in ("--add-path", "--register", "--shell=sh", "--telemetry", "--interactive",
+                         "--allow-native", "--preserve-installer", "--proxy=" + proxy.url):
+                self.assertIn("--strict-ci", invoke(flag, "--strict-ci").stderr)
+            for flags in (("--allow-origin", other.url), (allow, "--with-python"),
+                          (allow, "--github", "--installer-format=zip")):
+                self.assertIn("origin is not allowed", invoke(*flags).stderr)
+            self.assertFalse(base.requests or other.requests or base.posts or proxy.requests)
+            self.assertFalse(dest.exists())
+            plan = json.loads(invoke("--plan", "--json", "--strict-ci", allow, ok=True).stdout)
+            self.assertFalse(plan["add_path"] or plan["register"] or plan["telemetry"]["success"])
+            self.assertEqual(plan["telemetry"]["failure"], "off")
+            self.assertIn("Direct", plan["transport"])
+            invoke("--strict-ci", "--installer-format=zip", allow, "--jobs=1", ok=True)
+            self.assertEqual((dest / "bin/tool").read_bytes(), self.file)
+            self.assertFalse((work / ".profile").exists() or (work / ".local").exists())
+            self.assertEqual(len(base.requests), 1)
+            self.assertFalse(base.posts or other.requests or proxy.requests)
 
     def test_origin(self):
         with serve(self.root, payload=self.payload) as origin:
@@ -313,11 +441,31 @@ class Transport(unittest.TestCase):
     def test_range_retry(self):
         with serve(self.root, payload=self.payload) as origin, \
                 serve(self.root, None, origin=origin.server_port) as proxy:
-            self.install(origin.url + "/bad-range", "--proxy", proxy.url)
+            rows = self.install(origin.url + "/bad-range", "--proxy", proxy.url, "--events=jsonl-v2", "--github")
+            # This descriptor has no GitHub alternative.
+            self.assertEqual(rows[0]["source"], "cdn")
+            transfer, = [e for e in rows if "transfer_mode" in e]
+            self.assertEqual((transfer["event"], transfer["phase"], transfer["transfer_mode"]),
+                             ("complete", "download", "full"))
+            self.assertEqual((transfer["range_count"], transfer["retries"]), (2, 1))
+            self.assertIsNone(transfer["transport_error"])
             # A failed range may cancel its sibling before the GET or CONNECT.
             self.assertIn(len(proxy.requests), (2, 3))
             self.assertIn(["Range" in h for _, h in origin.requests], ([True, False], [True, True, False]))
             self.assertTrue(all(version == "TLSv1.3" for version, _ in origin.requests))
+
+    def test_transport_events(self):
+        with serve(self.root, payload=self.payload) as origin:
+            rows = self.install(origin.url, "--events=jsonl-v2")
+            transfer, = [e for e in rows if "transfer_mode" in e]
+            self.assertEqual((transfer["transfer_mode"], transfer["range_count"], transfer["retries"]),
+                             ("ranges", 2, 0))
+            failed = self.install(origin.url, "--events=jsonl-v2", builder=BUILDER, ok=False)
+            failure, = [e for e in failed if e["event"] == "failure" and e["phase"] == "download"]
+            self.assertEqual((failure["transfer_mode"], failure["range_count"], failure["retries"]),
+                             ("full", 2, 1))
+            self.assertEqual(failure["transport_error"], "tls")
+            self.assertEqual(failed[-1]["error"], "download")
 
     def test_duplicate_range_does_not_hide_conflict(self):
         with serve(self.root, payload=self.payload) as origin:
@@ -334,14 +482,21 @@ class Transport(unittest.TestCase):
                                f"{origin.url}/stall\n")
             run(self.builder, release, setup)
             process = subprocess.Popen(
-                ["sh", setup, "--jobs", "2", "--no-proxy"], start_new_session=True,
+                ["sh", setup, "--jobs", "2", "--no-proxy", "--events=jsonl-v2"], start_new_session=True,
                 env=dict(HOME=tmp, TMPDIR=tmp, PATH="/usr/bin:/bin"), text=True,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             try:
                 self.assertTrue(origin.ready.wait(10))
                 os.killpg(process.pid, signal.SIGINT)
-                _, error = process.communicate(timeout=6)
+                out, error = process.communicate(timeout=6)
                 self.assertIn("Cancelled.", error)
+                rows = [json.loads(line) for line in out.splitlines()]
+                self.assertEqual(sum(e["event"] == "result" for e in rows), 1)
+                self.assertEqual((rows[-1]["event"], rows[-1]["error"]), ("result", "cancelled"))
+                transfer, = [e for e in rows if "transfer_mode" in e]
+                self.assertEqual((transfer["event"], transfer["transfer_mode"], transfer["range_count"],
+                                  transfer["retries"], transfer["transport_error"]),
+                                 ("failure", "ranges", 2, 0, None))
                 self.assertNotEqual(process.returncode, 0)
                 self.assertEqual(len(origin.requests), 2)
                 self.assertTrue(all("Range" in h for _, h in origin.requests))

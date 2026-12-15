@@ -4,6 +4,7 @@ const std = @import("std");
 const a = @import("abi.zig");
 const c = @import("libc.zig");
 const Hasher = @import("artifact.zig").Hasher;
+const immutable = @import("immutable.zig");
 const Str = [*c]const u8;
 const Handle = opaque {};
 const Url = opaque {};
@@ -26,6 +27,7 @@ extern fn curl_slist_free_all(*Headers) void;
 extern fn rhun_curl_url(*Url, Str, c_uint) c_int;
 extern fn rhun_curl_port(*Url, *[*c]u8, c_uint) c_int;
 extern fn rhun_curl_status(*Handle, *c_long) c_int;
+extern fn rhun_curl_resolved(*Url, *[*c]u8) c_int;
 extern fn rhun_curl_roots() Blob;
 extern const rhun_curl_global_default: c_long;
 extern const rhun_curl_tls13_min: c_long;
@@ -35,6 +37,7 @@ extern const rhun_curl_disallow_user: c_uint;
 extern const rhun_curl_default_port: c_uint;
 extern const rhun_curl_peer_failed: c_int;
 extern const rhun_curl_tls_failed: c_int;
+extern const rhun_curl_write_failed: c_int;
 
 const Option = enum {
     PROTOCOLS_STR,
@@ -135,6 +138,25 @@ const Client = struct {
 };
 
 pub var github = false;
+pub var policy = Policy{};
+
+pub const Policy = struct {
+    expected: ?immutable.Origin = null,
+    allowed: @import("origin.zig").Allowed = .{},
+    strict_ci: bool = false,
+
+    pub fn constrained(self: *const Policy) bool {
+        return self.strict_ci or self.expected != null or self.allowed.count != 0;
+    }
+
+    pub fn selected(self: *const Policy, plan: *const a.Plan) bool {
+        if (!self.allowed.accepts(c.span(assetUrl(plan.app.asset)))) return false;
+        for (plan.components[0..plan.component_count]) |asset| {
+            if (!self.allowed.accepts(c.span(assetUrl(asset)))) return false;
+        }
+        return true;
+    }
+};
 
 // Keep the signed primary URL intact, including the publisher's filename.
 pub fn assetUrl(asset: *const a.Asset) Str {
@@ -152,7 +174,9 @@ fn assetHeaders(client: *Client, asset: *const a.Asset) ConfigError!?*Headers {
     if (@import("github.zig").kind(c.span(assetUrl(asset))) != .api) return null;
     var headers = curl_slist_append(null, "Accept: application/octet-stream") orelse return error.OptionFailed;
     errdefer curl_slist_free_all(headers);
-    const token = if (github) c.span(c.getenv("GITHUB_TOKEN")) else "";
+    // Manual redirects issue separate requests on this handle, so never
+    // attach ambient credentials to a constrained transfer.
+    const token = if (github and !policy.constrained()) c.span(c.getenv("GITHUB_TOKEN")) else "";
     if (token.len != 0) {
         for (token) |ch| if (ch < 33 or ch > 126) return error.OptionFailed;
         var auth: [2048]u8 = undefined;
@@ -295,6 +319,8 @@ const Request = struct {
     part: Part,
     spool: ?*Spool = null,
     hasher: ?*Hasher = null, // Speed probes never contribute to an artifact.
+    redirect: ?*Redirect = null,
+    failure: events.TransportError = .configuration,
     ready: std.atomic.Value(bool) = .init(false),
     hashed: usize = 0,
 
@@ -326,9 +352,12 @@ var retry_range = std.atomic.Value(bool).init(false);
 var problem: [160]u8 = .{0} ** 160;
 
 fn header(data: [*]u8, size: usize, n: usize, ctx: *anyopaque) callconv(.c) usize {
-    const part: *Part = @ptrCast(@alignCast(ctx));
+    const request: *Request = @ptrCast(@alignCast(ctx));
     const len = std.math.mul(usize, size, n) catch return 0;
-    part.header(data[0..len]);
+    if (request.redirect) |redirect| {
+        if (!redirect.headerLine(data[0..len])) return 0;
+    }
+    if (!request.part.full) request.part.header(data[0..len]);
     return len;
 }
 
@@ -364,6 +393,72 @@ fn rangeProgress(_: ?*anyopaque, _: i64, _: i64, _: i64, _: i64) callconv(.c) c_
     return @intFromBool(c.interrupted() != 0 or retry_range.load(.monotonic));
 }
 
+const blocked_redirect: c_int = -1;
+const redirect_problem = "redirect rejected by archive origin policy";
+
+const Redirect = struct {
+    handle: *Handle,
+    url: *Url,
+    seen: bool = false,
+    stopped: bool = false,
+
+    fn headerLine(self: *Redirect, line: []const u8) bool {
+        const field = "Location:";
+        const end = std.mem.eql(u8, line, "\r\n") or std.mem.eql(u8, line, "\n");
+        if (!end and !std.ascii.startsWithIgnoreCase(line, field)) return true;
+        var status: c_long = 0;
+        if (rhun_curl_status(self.handle, &status) != 0) return false;
+        if (status < 300 or status >= 400) return true;
+        // Stop at the end of headers. An arbitrary redirect body must
+        // never reach the spool, range slices or digest.
+        if (end) {
+            self.stopped = true;
+            return false;
+        }
+        if (self.seen) return false;
+        const raw = std.mem.trim(u8, line[field.len..], " \t\r\n");
+        if (raw.len == 0 or std.mem.findAny(u8, raw, "\x00\r\n\\") != null) return false;
+        var buf: [8192]u8 = undefined;
+        const location = std.fmt.bufPrintZ(&buf, "{s}", .{raw}) catch return false;
+        // CURLINFO_REDIRECT_URL may already have removed embedded credentials.
+        if (rhun_curl_url(self.url, location.ptr, rhun_curl_disallow_user) != 0) return false;
+        self.seen = true;
+        return true;
+    }
+};
+
+// Let libcurl resolve relative Location headers, but authorize the resulting
+// absolute URL before DNS, CONNECT, TLS or a request to the new origin.
+fn doRequest(client: *Client, request: *Request) ConfigError!c_int {
+    if (!policy.constrained()) return curl_easy_perform(client.handle);
+    const current = curl_url() orelse return error.OptionFailed;
+    defer curl_url_cleanup(current);
+    if (rhun_curl_url(current, assetUrl(request.part.asset), rhun_curl_disallow_user) != 0) return blocked_redirect;
+    for (0..6) |hop| {
+        var redirect = Redirect{ .handle = client.handle, .url = current };
+        request.redirect = &redirect;
+        defer request.redirect = null;
+        const rc = curl_easy_perform(client.handle);
+        var status: c_long = 0;
+        if (rhun_curl_status(client.handle, &status) != 0 or status < 300 or status >= 400) return rc;
+        switch (status) {
+            301, 302, 303, 307, 308 => {},
+            else => return blocked_redirect,
+        }
+        if (hop == 5 or rc != rhun_curl_write_failed or !redirect.stopped or !redirect.seen) return blocked_redirect;
+        var target: [*c]u8 = null;
+        if (rhun_curl_resolved(current, &target) != 0) return blocked_redirect;
+        defer curl_free(target);
+        const url = c.span(target);
+        if (!std.ascii.startsWithIgnoreCase(url, "https://") or !policy.allowed.accepts(url)) return blocked_redirect;
+        if (policy.expected) |origin| {
+            if (!immutable.redirectAllowed(request.part.asset, origin, url)) return blocked_redirect;
+        }
+        try client.set(.URL, target);
+    }
+    unreachable;
+}
+
 fn download(client: *Client, request: *Request) ConfigError!void {
     const part = &request.part;
     try client.https();
@@ -372,7 +467,7 @@ fn download(client: *Client, request: *Request) ConfigError!void {
     try client.set(.URL, assetUrl(part.asset));
     try client.set(.XFERINFOFUNCTION, if (part.full or request.hasher == null) progress else rangeProgress);
     try client.set(.NOPROGRESS, 0);
-    try client.set(.FOLLOWLOCATION, 1);
+    try client.set(.FOLLOWLOCATION, @intFromBool(!policy.constrained()));
     try client.set(.MAXREDIRS, 5);
     try client.set(.CONNECTTIMEOUT, 30);
     try client.set(.LOW_SPEED_LIMIT, 1024);
@@ -382,13 +477,20 @@ fn download(client: *Client, request: *Request) ConfigError!void {
     try client.set(.WRITEFUNCTION, receive);
     try client.set(.WRITEDATA, request);
     var buffer: [64]u8 = undefined;
-    if (!part.full) {
+    if (!part.full or policy.constrained()) {
         try client.set(.HEADERFUNCTION, header);
-        try client.set(.HEADERDATA, part);
+        try client.set(.HEADERDATA, request);
+    }
+    if (!part.full) {
         const range = std.fmt.bufPrintZ(&buffer, "{d}-{d}", .{ part.start, part.last() }) catch return;
         try client.set(.RANGE, range.ptr);
     }
-    const rc = curl_easy_perform(client.handle);
+    const rc = try doRequest(client, request);
+    if (rc == blocked_redirect) {
+        request.failure = .policy;
+        request.describe(redirect_problem, .{});
+        return;
+    }
     var status: c_long = 0;
     _ = rhun_curl_status(client.handle, &status);
     part.ok = rc == 0 and if (request.spool) |spool|
@@ -396,6 +498,14 @@ fn download(client: *Client, request: *Request) ConfigError!void {
     else
         part.complete(status);
     if (!part.ok and part.full) {
+        request.failure = if (rc == rhun_curl_peer_failed or rc == rhun_curl_tls_failed)
+            .tls
+        else if (status >= 400)
+            .http
+        else if (status != 0 or rc == 0)
+            .response
+        else
+            .network;
         // curl_easy_strerror emits fixed messages without URLs or secrets.
         const why: []const u8 = if (rc == rhun_curl_peer_failed)
             "certificate or hostname verification failed"
@@ -465,6 +575,10 @@ pub fn prefetch(asset: *const a.Asset, spool: *Spool, hasher: *Hasher) bool {
         .hasher = hasher,
     };
     perform(&request);
+    events.transferred(asset, .{
+        .transfer_mode = .full,
+        .transport_error = if (request.part.ok) null else request.failure,
+    });
     return request.part.ok;
 }
 
@@ -473,7 +587,14 @@ pub fn fetch(asset: *const a.Asset, dst: [*c]u8, hasher: *Hasher) bool {
     problem[0] = 0;
     const jobs: usize = @intCast(a.jobs);
     var count: usize = if (asset.size >= jobs * 65536) jobs else 1;
-    while (true) {
+    // Count the requested slices, even if one bad response cancels a
+    // sibling. Keep that count when the final attempt is a full GET.
+    var stats = events.Transfer{
+        .transfer_mode = if (count == 1) .full else .ranges,
+        .range_count = if (count == 1) 0 else count,
+    };
+    defer events.transferred(asset, stats);
+    attempts: while (true) {
         done.store(0, .monotonic);
         retry_range.store(false, .monotonic);
         for (parts[0..count], 0..) |*part, i| {
@@ -488,10 +609,22 @@ pub fn fetch(asset: *const a.Asset, dst: [*c]u8, hasher: *Hasher) bool {
         var ok = a.parallel(transfer, @intCast(count));
         for (parts[0..count]) |request| ok = ok and request.part.ok;
         if (ok) return true;
+        // A denied redirect is terminal, even if the server would answer
+        // a fresh full request differently from a range request.
+        if (count > 1) for (parts[0..count]) |request| {
+            if (request.failure == .policy) {
+                stats.transport_error = .policy;
+                _ = std.fmt.bufPrintZ(&problem, "{s}", .{redirect_problem}) catch unreachable;
+                break :attempts;
+            }
+        };
         if (count == 1 or c.interrupted() != 0 or !hasher.reset()) break;
         a.ui_retry();
         count = 1;
+        stats.transfer_mode = .full;
+        stats.retries += 1;
     }
+    if (count == 1) stats.transport_error = parts[0].failure;
     if (problem[0] != 0 and c.interrupted() == 0) {
         a.ui_finish(false);
         _ = c.fprintf(c.stderr(), "%s\n", &problem);

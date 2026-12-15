@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import signal
 import subprocess
+import tarfile
 import time
 from tempfile import TemporaryDirectory
 import unittest
@@ -36,8 +37,9 @@ class Events(unittest.TestCase):
         self.app = self.root / "app.exe"
         run(BUILDER, self.root / "input", self.app)
 
-    def attempt(self, *options, error=None):
-        p = subprocess.run(([] if os.name == "nt" else ["sh"]) + [self.app, "--events=jsonl", "--no-telemetry",
+    def stream(self, *options, error=None, version=1):
+        schema = "--events=jsonl-v2" if version == 2 else "--events=jsonl"
+        p = subprocess.run(([] if os.name == "nt" else ["sh"]) + [self.app, schema, "--no-telemetry",
                             "--prefix", "PRIVATE-prefix", "--archive", "PRIVATE-base.zip", *options],
                            env=dict(os.environ, GITHUB_TOKEN="PRIVATE", INSTALLER_TELEMETRY="1"),
                            cwd=self.root, capture_output=True, text=True, timeout=45)
@@ -45,16 +47,24 @@ class Events(unittest.TestCase):
         status = 1 if error else 0
         self.assertEqual(p.returncode, status << 8 if OS == "windows" else status, p.stderr)
         self.assertNotIn("PRIVATE", p.stdout)
+        self.assertNotIn("https:", p.stdout)
         records = [json.loads(line) for line in p.stdout.splitlines()]
+        self.assertEqual(sum(e["event"] == "result" for e in records), 1)
         self.assertEqual(records[-1]["event"], "result")
         self.assertEqual(records[-1]["error"], error)
         self.assertEqual(records[-1]["ok"], error is None)
-        open_ops, starts, last = {}, [], 0
+        open_ops, selection, last = {}, {}, 0
         for e in records:
-            self.assertEqual(e["v"], 1)
+            self.assertEqual(e["v"], version)
             self.assertGreaterEqual(e["elapsed_ms"], last)
             last = e["elapsed_ms"]
             key = e["op_id"]
+            if e["event"] == "selection":
+                self.assertEqual(version, 2)
+                self.assertNotIn(key, selection)
+                self.assertGreater(key, 0)
+                selection[key] = (e["component"], e["phase"], e["total"])
+                continue
             if e["event"] == "result":
                 self.assertEqual(key, 0)
                 self.assertFalse(open_ops)
@@ -62,7 +72,8 @@ class Events(unittest.TestCase):
             if e["event"] == "start":
                 self.assertNotIn(key, open_ops)
                 open_ops[key] = (last, None)
-                starts.append((e["component"], e["phase"]))
+                if version == 2 and e["phase"] in ("download", "read"):
+                    self.assertEqual(selection[key], (e["component"], e["phase"], e["total"]))
                 continue
             start, update = open_ops[key]
             self.assertEqual(last - start, e["duration_ms"])
@@ -78,7 +89,36 @@ class Events(unittest.TestCase):
             if e["event"] == "complete" and e["phase"] == "verify":
                 self.assertGreaterEqual(e["hash_us"], 0)
                 self.assertLessEqual(e["hash_us"], (e["duration_ms"] + 1) * 1000)
-        return starts
+        return records
+
+    def attempt(self, *options, error=None):
+        return [(e["component"], e["phase"]) for e in self.stream(*options, error=error)
+                if e["event"] == "start"]
+
+    def test_mixed_selection(self):
+        overlay = self.root / "PRIVATE-python.tgz"
+        with tarfile.open(overlay, "w:gz", format=tarfile.USTAR_FORMAT) as tar:
+            file = tarfile.TarInfo("python/library")
+            file.size = 4
+            tar.addfile(file, io.BytesIO(b"test"))
+        data = overlay.read_bytes()
+        desc = self.root / "input"
+        header, base, _ = desc.read_text().splitlines()
+        desc.write_text(f"{header}\n{base}\ncomponent python {OS} {ARCH} base default tgz {len(data)} "
+                        f"{hashlib.sha256(data).hexdigest()} https://example.invalid/python?sig=PRIVATE\n")
+        self.app = self.root / "mixed.exe"
+        run(BUILDER, desc, self.app)
+        rows = self.stream(f"--with-python={overlay.name}", "--jobs=2", "--github", version=2)
+        choices = [e for e in rows if e["event"] == "selection"]
+        self.assertEqual([(e["component"], e["format"], e["source"], e["jobs"], e["total"]) for e in choices],
+                         [("base", "zip", "local", 2, (self.root / "PRIVATE-base.zip").stat().st_size),
+                          ("python", "tgz", "local", 2, len(data))])
+        reads = [e for e in rows if e["event"] == "complete" and e["phase"] == "read"]
+        self.assertEqual([(e["transfer_mode"], e["range_count"], e["retries"], e["transport_error"])
+                          for e in reads], [("read", 0, 0, None)] * 2)
+        self.assertEqual(rows[-1]["release_verification"], "absent")
+        self.assertFalse(rows[-1]["trusted_attestation"])
+        self.assertEqual((self.root / "PRIVATE-prefix/python/library").read_bytes(), b"test")
 
     def test_success(self):
         self.assertEqual(self.attempt(), [("base", phase) for phase in ("read", "verify", "extract")] +
@@ -127,7 +167,9 @@ class Events(unittest.TestCase):
         self.app = app
         self.attempt(error="verify")
         base.write_bytes(data)
-        self.attempt("--with-python=PRIVATE-python.zip", "--trace")
+        rows = self.stream("--with-python=PRIVATE-python.zip", "--trace", version=2)
+        self.assertEqual([r["digest_algorithm"] for r in rows if r["event"] == "selection"],
+                         ["blake3", "sha256"])
         self.assertEqual((self.root / "PRIVATE-prefix/hello").read_bytes(), b"test")
         self.assertIn("BLAKE3", run(app, "--verify-only", "--archive", base, "--trace"))
         # Cache keys include the algorithm. A bare SHA-256 entry is distinct.

@@ -19,6 +19,10 @@ from test import ARCH, BUILDER, OS
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 ELIDE = FIXTURES / "elide-v1.7.0-rc.1.release.json"
+CDN_BUNDLE = FIXTURES / "elide-v1.6.4.release.json"
+# The descriptor from https://dl.elide.dev/artifacts/release/1.6.4/installer/installer.exe
+# (elide.run without its original stage hash). Sign it with this test's key.
+CDN_DESC = (FIXTURES / "elide-v1.6.4.rhun").read_text()
 MISE = FIXTURES / "mise-v2026.11.1.release.json"
 REQUIRE = "--require-release-attestation"
 BUNDLE = "--release-bundle"
@@ -126,6 +130,12 @@ class Immutable(unittest.TestCase):
         self.assertEqual(plan["verified_release"]["tag"], "v1.7.0-rc.1")
         self.assertEqual(plan["release_subject"]["sha256"], plan["sha256"])
         self.assertIn("Preview complete", self.invoke("--preview", "--plain", REQUIRE, "--require-attestation"))
+        # Both policies pass before destination validation. No network needed.
+        out = self.invoke("--events=jsonl-v2", REQUIRE, "--require-attestation", "--prefix", "/",
+                          error="invalid prefix")
+        result = json.loads(out.splitlines()[-1])
+        self.assertEqual(result["release_verification"], "verified")
+        self.assertTrue(result["trusted_attestation"])
 
     def test_zstd_and_signed_mirror_origin(self):
         self.build(ZSTD_DESC)
@@ -171,6 +181,12 @@ class Immutable(unittest.TestCase):
         for payload in bad:
             file.write_bytes(payload)
             self.invoke("--plan", BUNDLE, file, error="invalid GitHub release bundle")
+        out = self.invoke("--events=jsonl-v2", BUNDLE, file, error="invalid GitHub release bundle")
+        self.assertNotIn(file.name, out)
+        result, = [json.loads(line) for line in out.splitlines()]
+        self.assertEqual((result["v"], result["event"], result["error"]), (2, "result", "setup"))
+        self.assertEqual(result["release_verification"], "rejected")
+        self.assertFalse(result["trusted_attestation"])
         compressed = directive(ELIDE)
         trailing = base64.b64decode(compressed.split("zlib:")[1]) + b"extra"
         for invalid in (compressed.replace("elide-dev/elide", "other/elide"),
@@ -190,6 +206,87 @@ class Immutable(unittest.TestCase):
             for command in (["--prefix", dest], ["--verify-only"], ["--list-files"]):
                 self.invoke(*command, "--archive", payload, REQUIRE, error="SHA-256 mismatch")
             self.assertFalse(dest.exists())
+
+    @unittest.skipUnless((OS, ARCH) in {("linux", "amd64"), ("linux", "arm64"),
+                                      ("macos", "arm64"), ("windows", "amd64")},
+                         "Elide 1.6.4 has no archive for this host")
+    def test_real_cdn_only_signed_installer(self):
+        self.assertNotIn("github ", CDN_DESC)
+        self.build(CDN_DESC, signed=True)
+        pin = "--expect-release=elide-dev/elide@v1.6.4"
+        options = ["--strict-ci", "--with-python", "--installer-format=zip",
+                   "--allow-origin=https://dl.elide.dev", BUNDLE, CDN_BUNDLE, REQUIRE]
+        if OS == "linux" and ARCH == "amd64":
+            options.append("--libc=glibc")
+        self.invoke("--plan", *options, error=MISMATCH)
+        self.invoke("--plan", pin, error="missing GitHub release attestation")
+        plan = self.plan(*options, pin)
+        self.assertEqual(plan["verified_release"]["tag"], "v1.6.4")
+        self.assertFalse(plan["add_path"])
+        for row in (plan, plan["components"][0]):
+            self.assertEqual(row["release_subject"],
+                             {"name": row["url"].split("/")[-1], "sha256": row["sha256"]})
+        # The trusted builder forwards all constraints. No preliminary plan
+        # is required to make the child enforce them.
+        cmd = ([] if os.name == "nt" else ["sh"]) + [BUILDER, "--run-stdin",
+                self.root / "native-test.gpg", "--", *options]
+        for tag in ("v1.6.4", "1.6.4"):
+            args = cmd + ["--expect-release", f"elide-dev/elide@{tag}"]
+            if tag == "v1.6.4":
+                args.append("--preview")
+            with self.app.open("rb") as src:
+                result = subprocess.run(args, cwd=self.root, env=self.env, timeout=30,
+                                        stdin=src, capture_output=True, text=True)
+            self.assertEqual(result.returncode == 0, tag == "v1.6.4", result.stderr)
+            if result.returncode:
+                self.assertIn("invalid GitHub release bundle", result.stderr)
+            else:
+                self.assertIn("Preview complete", result.stdout)
+            self.assertFalse(list(self.root.glob("rhun-run-*")))
+
+    def test_external_pin_for_local_and_embedded_proof(self):
+        mirror = ZIP_DESC.replace(URL, "https://cdn.example.org/releases")
+        pin = "--expect-release=elide-dev/elide@v1.7.0-rc.1"
+        for embedded in (False, True):
+            text = mirror + (directive(ELIDE) if embedded else "")
+            proof = [] if embedded else [BUNDLE, ELIDE]
+            self.build(text)
+            self.invoke("--plan", *proof, pin, error="requires a signed installer")
+            self.build(text, signed=True)
+            plan = self.plan(*proof, pin, "--with-python")
+            self.assertEqual(plan["verified_release"]["tag"], "v1.7.0-rc.1")
+            self.assertEqual(plan["components"][0]["release_subject"]["sha256"], PY_SHA)
+            for wrong in (pin.replace("elide-dev", "other"), pin.replace("@v", "@"),
+                          pin.replace("1.7.0-rc.1", "1.6.4"), pin.replace("elide@", "Elide@")):
+                out = self.invoke("--events=jsonl-v2", *proof, wrong,
+                                  error="does not match --expect-release" if embedded else "invalid GitHub release bundle")
+                events = [json.loads(line) for line in out.splitlines()]
+                self.assertEqual(events[-1]["release_verification"], "rejected")
+                self.assertFalse(any(e["event"] == "selection" for e in events))
+        self.invoke("--plan", pin, pin, error="duplicate --expect-release")
+        for value in ("owner/repo", "/repo@tag", "owner@tag", "a/b/c@tag", "a/b@", "a/b@tag@more",
+                      "a/..@tag", "a/b@*", "https://github.com/a/b@tag"):
+            self.invoke("--plan", "--expect-release", value, error="expected --expect-release")
+
+    def test_pinned_cdn_conflicts_and_missing_subjects(self):
+        mirror = "https://cdn.example.org/releases"
+        args = ["--expect-release=elide-dev/elide@v1.7.0-rc.1", BUNDLE, ELIDE]
+        rows = [PY_ROW.replace(PYTHON, "missing.zip"), PY_ROW.replace(PY_SHA, "0" * 64),
+                "component python " + ZIP_ROW]
+        text = "Elide 1.7.0-rc.1 39\n" + ZIP_ROW
+        for i, row in enumerate(rows):
+            text += row.replace("component python ", f"component item{i} ")
+        self.build(text.replace(URL, mirror), signed=True)
+        self.plan(*args)
+        for i in range(len(rows)):
+            self.invoke(*args, f"--with-item{i}", error=MISMATCH)
+        for text in (ZIP_DESC.replace("Elide 1.7.0-rc.1", "Elide 1.6.4").replace(URL, mirror),
+                     ZIP_DESC.replace("github.com/elide-dev", "GITHUB.com:443/other"),
+                     ZIP_DESC.replace("github.com/elide-dev", "github.com./other"),
+                     ZIP_DESC.replace(URL, mirror) + f"github {URL.replace('/v1.', '/1.')}/{PYTHON}\n",
+                     ZIP_DESC.replace(URL, mirror) + "github https://api.github.com/repos/other/elide/releases/assets/42\n"):
+            self.build(text, signed=True)
+            self.invoke(*args, error="invalid GitHub release bundle")
 
 
 if __name__ == "__main__":

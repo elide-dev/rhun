@@ -156,8 +156,8 @@ build/mode-$(MACOS):
 	rm -f build/mode-0 build/mode-1
 	touch $@
 
-build/rhun.exe: build/zig/builder$(APPLE).o build/mode-$(MACOS) $(APPLE_DEPS) $(ABI) src/builder_abi.c scripts/bootstrap/install.sh scripts/bootstrap/install.ps1 $(COMMON) build/stage.exe build/signed-stage.exe
-	$(COSMO)/bin/cosmocc $(FLAGS) -DBUILDER $(APPLE_FLAGS) -o $@ $< $(ABI) src/builder_abi.c $(CRYPTO)
+build/rhun.exe: build/zig/builder$(APPLE).o build/mode-$(MACOS) $(APPLE_DEPS) $(STAGE) $(DECODERS) $(HASHERS) src/builder_abi.c scripts/bootstrap/install.sh scripts/bootstrap/install.ps1 $(COMMON) build/stage.exe build/signed-stage.exe
+	$(COSMO)/bin/cosmocc $(FLAGS) -DBUILDER $(APPLE_FLAGS) -o $@ $< $(STAGE) src/builder_abi.c $(DECODERS) $(HASHERS) $(LIBS)
 	python3 scripts/ephemeral.py $@ $(APE_SOURCE) $(APE_LOADER)
 
 build/elide-install.exe: build/rhun.exe examples/elide.rhun

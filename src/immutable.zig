@@ -1,7 +1,6 @@
 //! GitHub's immutable release statement is independent of workflow SLSA.
-//! Both sources use the same verifier. The signed descriptor can set the
-//! expected origin for custom mirrors. A sidecar can only prove the GitHub
-//! browser URLs already in the descriptor.
+//! A signed descriptor or an exact caller pin can establish the identity
+//! of a CDN mirror. Otherwise require a canonical GitHub browser URL.
 const std = @import("std");
 const a = @import("abi.zig");
 const c = @import("libc.zig");
@@ -39,7 +38,31 @@ const Subject = struct {
     }
 };
 
-const Origin = struct { repository: Bytes, tag: Bytes };
+pub const Origin = struct {
+    repository: Bytes,
+    tag: Bytes,
+
+    pub fn parse(text: Bytes) ?Origin {
+        const at = mem.findScalar(u8, text, '@') orelse return null;
+        const repo = text[0..at];
+        const tag = text[at + 1 ..];
+        const slash = mem.findScalar(u8, repo, '/') orelse return null;
+        if (repo.len >= @sizeOf(@FieldType(a.Release, "release_repository")) or
+            tag.len >= @sizeOf(@FieldType(a.Release, "release_tag")) or
+            !validName(repo[0..slash]) or !validName(repo[slash + 1 ..]) or !validName(tag)) return null;
+        return .{ .repository = repo, .tag = tag };
+    }
+
+    pub fn matches(self: Origin, r: *const a.Release) bool {
+        return eq(self.repository, mem.sliceTo(&r.release_repository, 0)) and
+            eq(self.tag, mem.sliceTo(&r.release_tag, 0));
+    }
+};
+
+const Policy = struct {
+    expected: ?Origin = null,
+    embedded: bool = false,
+};
 
 // GitHub's profile requires only strings, records and arrays. Borrow plain
 // strings from the original buffer and reject duplicate or unknown fields,
@@ -128,7 +151,7 @@ fn eq(lhs: Bytes, rhs: Bytes) bool {
 
 fn filename(asset: *const a.Asset) Bytes {
     const url = mem.sliceTo(&asset.url, 0);
-    const path = url[0 .. mem.findAny(u8, url, "?#") orelse url.len];
+    const path = url["https://".len .. mem.findAny(u8, url, "?#") orelse url.len];
     const slash = mem.findScalarLast(u8, path, '/') orelse return "";
     return path[slash + 1 ..];
 }
@@ -154,25 +177,29 @@ fn validName(name: Bytes) bool {
     return name.len != 0 and !eq(name, ".") and !eq(name, "..") and mem.findNone(u8, name, names) == null;
 }
 
-fn originMatches(asset: *const a.Asset, origin: Origin, embedded_policy: bool) bool {
-    var matched = embedded_policy;
-    const name = filename(asset);
-    var buf: [1024]u8 = undefined;
-    const expected = std.fmt.bufPrint(&buf, "https://github.com/{s}/releases/download/{s}/{s}", .{ origin.repository, origin.tag, name }) catch return false;
-    for ([_]Bytes{ mem.sliceTo(&asset.url, 0), mem.sliceTo(&asset.github, 0) }) |url| {
-        if (std.ascii.startsWithIgnoreCase(url, "https://github.com/")) {
-            if (!eq(url, expected)) return false;
-            matched = true;
-        } else if (std.ascii.startsWithIgnoreCase(url, "https://api.github.com/")) {
-            var prefix: [256]u8 = undefined;
-            const path = std.fmt.bufPrint(&prefix, "https://api.github.com/repos/{s}/releases/assets/", .{origin.repository}) catch return false;
-            if (!mem.startsWith(u8, url, path)) return false;
-        }
+// A CDN URL or an API asset ID cannot establish a tag. Neither can
+// override a conflicting GitHub URL, even when the bytes match.
+const UrlKind = enum { browser, mirror, conflict };
+fn classify(asset: *const a.Asset, origin: Origin, url: Bytes) UrlKind {
+    const endpoint = @import("origin.zig").fromUrl(url) orelse return .conflict;
+    if (std.ascii.eqlIgnoreCase(endpoint.host, "github.com") or std.ascii.eqlIgnoreCase(endpoint.host, "www.github.com")) {
+        var buf: [1024]u8 = undefined;
+        const expected = std.fmt.bufPrint(&buf, "https://github.com/{s}/releases/download/{s}/{s}", .{ origin.repository, origin.tag, filename(asset) }) catch return .conflict;
+        return if (eq(url, expected)) .browser else .conflict;
     }
-    return matched;
+    if (std.ascii.eqlIgnoreCase(endpoint.host, "api.github.com")) {
+        var prefix: [256]u8 = undefined;
+        const path = std.fmt.bufPrint(&prefix, "https://api.github.com/repos/{s}/releases/assets/", .{origin.repository}) catch return .conflict;
+        if (!mem.startsWith(u8, url, path) or @import("github.zig").kind(url) != .api) return .conflict;
+    }
+    return .mirror;
 }
 
-fn bind(r: *a.Release, statement: Statement, expected: ?Origin) !void {
+pub fn redirectAllowed(asset: *const a.Asset, expected: Origin, url: Bytes) bool {
+    return classify(asset, expected, url) != .conflict;
+}
+
+fn bind(r: *a.Release, statement: Statement, policy: Policy) !void {
     const p = statement.predicate;
     const repo = p.repository;
     const tag = p.tag;
@@ -182,7 +209,7 @@ fn bind(r: *a.Release, statement: Statement, expected: ?Origin) !void {
         !(eq(tag, version) or (tag[0] == 'v' and eq(tag[1..], version)))) return invalid;
     const slash = mem.findScalar(u8, repo, '/') orelse return invalid;
     if (!validName(repo[0..slash]) or !validName(repo[slash + 1 ..])) return invalid;
-    if (expected) |origin| {
+    if (policy.expected) |origin| {
         if (!eq(repo, origin.repository) or !eq(tag, origin.tag)) return invalid;
     }
     for ([_]Bytes{ p.databaseId, p.ownerId, p.repositoryId }) |id| {
@@ -199,7 +226,6 @@ fn bind(r: *a.Release, statement: Statement, expected: ?Origin) !void {
     if (ref.name.len != 0 or !eq(ref.uri, purl) or ref.digest.sha256.len != 0 or
         commit.len != 40 or mem.findNone(u8, commit, hex) != null) return invalid;
 
-    // Reject conflicts even on an asset that was not selected.
     const assets = r.assets[0..r.count];
     var matched: [@typeInfo(@FieldType(a.Release, "assets")).array.len]bool = @splat(false);
     const published = statement.subject[1..];
@@ -210,20 +236,34 @@ fn bind(r: *a.Release, statement: Statement, expected: ?Origin) !void {
             entry.digest.sha1.len != 0 or digest.len != 64 or mem.findNone(u8, digest, hex) != null) return invalid;
         previous = entry.name;
         for (assets, 0..) |*asset, i| {
-            if (!asset.blake3 and eq(mem.sliceTo(&asset.sha, 0), digest) and eq(filename(asset), entry.name) and
-                originMatches(asset, .{ .repository = repo, .tag = tag }, expected != null)) matched[i] = true;
+            if (!asset.blake3 and eq(mem.sliceTo(&asset.sha, 0), digest) and eq(filename(asset), entry.name)) matched[i] = true;
         }
     }
-    // Embedded evidence is part of the descriptor itself. Check every row
-    // here, including variants that this machine cannot install.
-    if (expected != null and mem.findScalar(bool, matched[0..assets.len], false) != null) return invalid;
-    for (assets, 0..) |*asset, i| asset.release_subject = matched[i];
+    const origin = Origin{ .repository = repo, .tag = tag };
+    for (assets, 0..) |*asset, i| {
+        var identified = policy.expected != null;
+        for ([_]Bytes{ mem.sliceTo(&asset.url, 0), mem.sliceTo(&asset.github, 0) }) |url| {
+            if (url.len == 0) continue;
+            switch (classify(asset, origin, url)) {
+                .browser => identified = true,
+                .mirror => {},
+                .conflict => {
+                    if (policy.expected != null) return invalid;
+                    matched[i] = false;
+                },
+            }
+        }
+        // Embedded evidence covers all rows. Sidecars must cover every
+        // selected row, including overlays, checked by selected().
+        asset.release_subject = matched[i] and identified;
+        if (policy.embedded and !asset.release_subject) return invalid;
+    }
     @memcpy(r.release_repository[0..repo.len], repo);
     @memcpy(r.release_tag[0..tag.len], tag);
     @memcpy(r.release_commit[0..commit.len], commit);
 }
 
-fn verify(r: *a.Release, input: Bytes, expected: ?Origin) !void {
+fn verify(r: *a.Release, input: Bytes, policy: Policy) !void {
     // The input, JSON parser and base64 decoding all have fixed ceilings.
     const capacity = 8 * max_bundle;
     const scratch: [*]u8 = @ptrCast(c.malloc(capacity) orelse return invalid);
@@ -238,7 +278,7 @@ fn verify(r: *a.Release, input: Bytes, expected: ?Origin) !void {
     const bytes = try signature.decode(dsse.payload, try allocator.alloc(u8, dsse.payload.len));
     try signature.verify(bytes, material.certificate.rawBytes, dsse.signatures[0].sig, material.timestampVerificationData.rfc3161Timestamps[0].signedTimestamp);
     const statement = try parse(Statement, allocator, bytes);
-    try bind(r, statement, expected);
+    try bind(r, statement, policy);
 }
 
 pub fn embedded(r: *a.Release) !void {
@@ -248,7 +288,8 @@ pub fn embedded(r: *a.Release) !void {
         .tag = fields.next() orelse return invalid,
     };
     const contents = fields.rest();
-    if (!mem.startsWith(u8, contents, "zlib:")) return verify(r, contents, origin);
+    const policy = Policy{ .expected = origin, .embedded = true };
+    if (!mem.startsWith(u8, contents, "zlib:")) return verify(r, contents, policy);
     // Large release statements may exceed the descriptor slot even before
     // adding its own distributions. Accept one bounded zlib stream only.
     var compressed: [a.SLOT]u8 = undefined;
@@ -257,10 +298,10 @@ pub fn embedded(r: *a.Release) !void {
     defer c.free(data);
     const size = rhun_release_inflate(&compressed, @intCast(stream.len), data, max_bundle);
     if (size == 0) return invalid;
-    try verify(r, data[0..size], origin);
+    try verify(r, data[0..size], policy);
 }
 
-pub fn load(r: *a.Release, path: [*c]const u8) !void {
+pub fn load(r: *a.Release, path: [*c]const u8, expected: ?Origin) !void {
     if (r.release_repository[0] != 0) return invalid;
     const file = c.fopen(path, "rb") orelse return invalid;
     defer _ = c.fclose(file);
@@ -268,7 +309,7 @@ pub fn load(r: *a.Release, path: [*c]const u8) !void {
     defer c.free(data);
     const n = c.fread(data, 1, max_bundle + 1, file);
     if (n == 0 or n > max_bundle or c.ferror(file) != 0) return invalid;
-    try verify(r, data[0..n], null);
+    try verify(r, data[0..n], .{ .expected = expected });
 }
 
 test "GitHub release identity and each named SHA-256 must match exactly" {
@@ -308,7 +349,8 @@ test "GitHub release identity and each named SHA-256 must match exactly" {
     plan.components[0] = &r.assets[1];
     plan.component_count = 1;
 
-    try bind(&r, statement, origin);
+    const policy = Policy{ .expected = origin, .embedded = true };
+    try bind(&r, statement, policy);
     try expect(selected(&plan));
     try expect(eq(subject(&r.assets[0]).?.name, "tool.zip"));
     try expect(eq(identity(&r).?.commit, "b" ** 40));
@@ -321,17 +363,17 @@ test "GitHub release identity and each named SHA-256 must match exactly" {
         .{ ref, item, .{ .name = "extra.tzst", .digest = .{ .sha256 = "f" ** 64 } } }, .{ ref, item, .{ .name = "../extra.tzst", .digest = .{ .sha256 = sha } } },
     }) |bad| {
         subjects = bad;
-        try std.testing.expectError(invalid, bind(&r, statement, origin));
+        try std.testing.expectError(invalid, bind(&r, statement, policy));
     }
     subjects = .{ ref, item, extra };
     statement.subject = subjects[0..2];
-    try bind(&r, statement, null);
+    try bind(&r, statement, .{});
     try expect(!selected(&plan));
     plan.component_count = 0;
     try expect(selected(&plan));
-    try std.testing.expectError(invalid, bind(&r, statement, origin));
+    try std.testing.expectError(invalid, bind(&r, statement, policy));
     statement.predicateType = "https://slsa.dev/provenance/v1";
-    try std.testing.expectError(invalid, bind(&r, statement, null));
+    try std.testing.expectError(invalid, bind(&r, statement, .{}));
 }
 
 test "release JSON schema rejects unknown, missing and duplicate fields and trailing bytes" {

@@ -15,10 +15,12 @@ const unsigned rhun_curl_disallow_user = CURLU_DISALLOW_USER;
 const unsigned rhun_curl_default_port = CURLU_DEFAULT_PORT;
 const int rhun_curl_peer_failed = CURLE_PEER_FAILED_VERIFICATION;
 const int rhun_curl_tls_failed = CURLE_SSL_CONNECT_ERROR;
+const int rhun_curl_write_failed = CURLE_WRITE_ERROR;
 
 int rhun_curl_url(CURLU *, const char *, unsigned);
 int rhun_curl_port(CURLU *, char **, unsigned);
 int rhun_curl_status(CURL *, long *);
+int rhun_curl_resolved(CURLU *, char **);
 struct curl_blob rhun_curl_roots(void);
 
 int rhun_curl_url(CURLU *url, const char *text, unsigned flags) {
@@ -29,6 +31,9 @@ int rhun_curl_port(CURLU *url, char **port, unsigned flags) {
 }
 int rhun_curl_status(CURL *handle, long *status) {
   return curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, status);
+}
+int rhun_curl_resolved(CURLU *url, char **target) {
+  return curl_url_get(url, CURLUPART_URL, target, 0);
 }
 struct curl_blob rhun_curl_roots(void) {
   return (struct curl_blob){roots, roots_end - roots, CURL_BLOB_NOCOPY};

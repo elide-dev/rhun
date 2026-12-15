@@ -199,7 +199,7 @@ fn finish(event: events.Event) void {
 pub fn onEvent(event: events.Event) void {
     const group = Group.of(event.phase);
     switch (event.kind) {
-        .progress => return,
+        .selection, .progress => return,
         .start => if (group == .download or group == .read) {
             openGroup(group);
         },
