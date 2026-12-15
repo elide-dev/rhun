@@ -201,6 +201,26 @@ class CompressedTar(unittest.TestCase):
             for jobs in (1, 4):
                 self.fixture("tzst", prefix + bad + suffix, valid=False, jobs=jobs)
 
+    @unittest.skipUnless(shutil.which("zstd"), "requires zstd")
+    def test_release_frames(self):
+        # Cut a regular file across two complete frames and a short tail.
+        raw = BytesIO()
+        body = b"a" * (32 << 20) + b"tail"
+        with tarfile.open(fileobj=raw, mode="w") as tar:
+            for name, content in (("bin/tool", DATA), (LONG, b"text"), ("large", body)):
+                info = tarfile.TarInfo(name)
+                info.size = len(content)
+                tar.addfile(info, BytesIO(content))
+        raw.seek(0)
+        data = b"".join(subprocess.run(
+            ["zstd", "-qc", f"--stream-size={len(chunk)}"], input=chunk,
+            stdout=subprocess.PIPE, check=True).stdout
+            for chunk in iter(lambda: raw.read(16 << 20), b""))
+        for jobs in (1, 2):
+            dest = self.fixture("tzst", data, jobs=jobs)
+            self.assertEqual((dest / "large").read_bytes(), body)
+            self.fixture("tzst", data[:-1], jobs=jobs, valid=False)
+
     def test_xz_blocks(self):
         raw = archive(link=None)
         for check in (lzma.CHECK_NONE, lzma.CHECK_CRC32, lzma.CHECK_CRC64, lzma.CHECK_SHA256):

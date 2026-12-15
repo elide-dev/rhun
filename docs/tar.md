@@ -75,3 +75,16 @@ x86 builds. XZ uses the [same CPU-selected CRC-32](zip.md) as ZIP for
 stream metadata and blocks with CRC-32 checks. CRC-64 and SHA-256 use
 separate implementations. These checks preserve the archive's original
 checksum method.
+
+## Producing parallel Zstandard archives
+
+Split the original tar byte stream every 16 MiB. Compress each piece as
+an independent Zstandard frame with its content size (for example, pass
+`--stream-size` with the exact input length when reading from stdin).
+Concatenate the frames in input order, including the final short piece.
+Tar headers and files may cross frame boundaries. Do not pad the pieces
+or create separate tar archives.
+
+This profile fits four full frames in Rhun’s 64 MiB decode budget. One
+worker still decodes the same stream in order. Multithreaded compression
+alone can produce a single frame and leave extraction serial.
