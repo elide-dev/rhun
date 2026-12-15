@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.9 (2026-12-15)
+
+**Rhun verifies archives as their bytes arrive.** Existing SHA-256 descriptors work unchanged. On a generated 152 MB ZIP, median read and verification time fell from **707 to 299 ms** on x86-64 and **614 to 209 ms** on ARM64. BLAKE3 took 272 ms with AVX-512 and 211 ms with NEON. These are three-run medians on GitHub-hosted Linux. See the [release candidate](https://github.com/elide-dev/rhun/actions/runs/49440096431), [previous run](https://github.com/elide-dev/rhun/actions/runs/49437726504) and [fixture details with AVX2 measurements](https://github.com/elide-dev/rhun/blob/0.9/docs/quality.md#measure-streaming-verification).
+
+* **[Streaming digests](https://github.com/elide-dev/rhun/blob/0.9/docs/guide.md#choose-an-archive-digest)** use SHA-NI or ARM SHA2 where available. Portable archives can opt into BLAKE3-256 with `blake3:HEX`. Use `--trace` to see the selected backend. Native installers and GitHub proofs require SHA-256.
+* **Archive selection** favors Zstandard, then XZ, gzip and ZIP among formats within 15% of the fastest estimated download plus unpack time. Use `--installer-format` to request a particular format.
+* **Offline components** can stage and verify while the base installs. Rhun checks length, EOF and digest before extraction, applies overlays in order and publishes only after all components succeed. Use `--jobs 1` for serial staging.
+* **[GitHub immutable releases](https://github.com/elide-dev/rhun/blob/0.9/docs/guide.md#verify-an-immutable-github-release)** can be verified offline from an embedded bundle or `--release-bundle FILE`. Require the proof with `--require-release-attestation`. Plans report the verified repository, tag and asset subjects separately from build provenance.
+* **[Larger releases](https://github.com/elide-dev/rhun/blob/0.9/docs/guide.md#read-a-descriptor)** can include 128 distribution rows and 130,983 input bytes, including proofs. The builder identifies the distribution row for a failed build signature or unmatched subject.
+* **[One-call CI installs](https://github.com/elide-dev/rhun/blob/0.9/docs/guide.md#pin-a-release-and-install-in-one-ci-invocation)** can require an exact `--expect-release=OWNER/REPO@TAG` even for CDN-only installers. Use `--strict-ci` to disable prompts, PATH changes, registry integration and reporting. `--allow-origin` restricts requests and redirects to explicit HTTPS origins.
+* **[Trusted installer stages](https://github.com/elide-dev/rhun/blob/0.9/docs/stages.md)** let one pinned builder authenticate the published 0.7 and 0.8 stages when explicitly allowed. The default still requires the builder’s own stage. Use `--run` or `--run-stdin` with `--current-policy` and `--strict-ci` to apply current checks to an older signed descriptor.
+* **[Component pins](https://github.com/elide-dev/rhun/blob/0.9/docs/guide.md#pin-the-base-and-components)** bind the approved name, algorithm and digest before any download or cache access. If you combine `--install-digest` with `--with-NAME`, use a signed installer and add `--component-digest=NAME:sha256:HEX` or the BLAKE3 equivalent for each selection.
+* **[JSONL events](https://github.com/elide-dev/rhun/blob/0.9/docs/events.md)** report active hash time and separate staging, publication and cleanup. Opt into `--events=jsonl-v2` to also report selected formats, actual archive sources, transfer attempts and separate release and build verification status. Reads and verification overlap. Use the result record for total elapsed time.
+
+[Download and verify the builder](https://github.com/elide-dev/rhun/blob/0.9/docs/releases.md#verify-a-download), then rebuild your installer. Signed releases need a freshly prepared and signed descriptor.
+
+[Streaming verification](https://github.com/elide-dev/rhun/pull/26) · [CI verification](https://github.com/elide-dev/rhun/pull/32) · [Large descriptors](https://github.com/elide-dev/rhun/pull/36) · [Full comparison](https://github.com/elide-dev/rhun/compare/0.8...0.9)
+
 ## 0.8 (2026-12-14)
 
 **Rhun now overlaps downloads and verification with installation.** For example, `--with-python` can fetch Python while the base runtime downloads and unpacks. Rhun checks each archive before extraction, applies overlays in order and publishes the tree only when every required component succeeds. Use `--jobs 1` for lower memory and temporary disk use.
