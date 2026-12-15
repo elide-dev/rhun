@@ -12,7 +12,7 @@ import zipfile
 from test import ARCH, BUILDER, OS, run
 
 
-CAP = 4 << 20
+CAP = 16 << 20  # 256 MiB split across 16 workers
 HOST = os.environ.get("RHUN_ZIP_HOST")
 
 
@@ -94,7 +94,7 @@ class FastZip(unittest.TestCase):
         files = {f"tree/file{i}": bytes([65 + i]) * size for i, size in enumerate(sizes)}
         files["stored"] = b"stored" * 8000
         payload = archive(files)
-        for jobs in ((4,) if HOST else (1, 8)):
+        for jobs in ((4,) if HOST else (1, 16)):
             with self.subTest(jobs=jobs):
                 dest = self.extract(payload, jobs=jobs)
                 for path, body in files.items():
@@ -105,7 +105,7 @@ class FastZip(unittest.TestCase):
             payload = archive({"file": b"x" * size})
             for case in ("crc", "truncated", "trailing", "too short", "too long"):
                 with self.subTest(size=size, case=case):
-                    self.extract(damage(payload, case), valid=False)
+                    self.extract(damage(payload, case), jobs=16, valid=False)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 # Parallel ZIP extraction
 
-Rhun assigns independent ZIP files to workers after checking the archive
+Rhun assigns independent ZIP files to workers largest first after checking the
 archive digest and inventory. Use `--jobs 8` to request eight workers. A single
 DEFLATE stream runs on one worker. Other workers can extract other entries.
 Stored entries bypass decompression. All extracted files still require CRC-32.
@@ -32,8 +32,9 @@ the target ABI is required.
 
 ## Memory and rejection limits
 
-Each worker reuses a decoder and up to 4 MiB of output space. ZIP members
-with more than 4 MiB of expanded data or 5 MiB of compressed data use
+The workers share a 256 MiB output budget. Each worker reuses a private
+decoder and up to its equal share of that budget, capped at 128 MiB.
+Members exceeding that limit on output or the limit plus 1 MiB on input use
 streaming zlib in 64 KiB chunks. This also lets the installer continue
 when it cannot allocate a block buffer. The selected CRC implementation
 covers both paths, including the largest files.

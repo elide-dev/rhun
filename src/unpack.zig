@@ -51,6 +51,7 @@ const Entry = struct {
 };
 var entries: []Entry = &.{};
 var cursor = Atomic.init(0);
+var schedule: []u16 = &.{};
 var completed = Atomic.init(0);
 var failed = Atomic.init(0);
 
@@ -72,9 +73,11 @@ fn writeChunk(fd: c_int, bytes: []const u8) bool {
     }
     return left.len == 0;
 }
-// Keep a private decoder and reusable output buffer per ZIP worker. Cap both
-// output and input so an untrusted block cannot defer cancellation indefinitely.
-// Only capacity limits and allocation failures may select the streaming path.
+// Bound the total live output buffers across the pool. Fewer workers
+// can decode larger members without exceeding the overall budget.
+const budget = 256 << 20;
+const max_block = 128 << 20;
+
 const BlockDecoder = struct {
     decoder: ?*anyopaque = null,
     bytes: []u8 = &.{},
@@ -85,20 +88,34 @@ const BlockDecoder = struct {
     }
 
     fn decode(self: *BlockDecoder, fd: c_int, m: zip.Member) ?bool {
-        if (m.size > 4 << 20 or m.data.len > 5 << 20) return null;
+        const limit = @min(max_block, budget / @as(usize, @intCast(@max(a.jobs, 1))));
+        if (m.size > limit or m.data.len > limit + (1 << 20)) return null;
         if (self.decoder == null) self.decoder = libdeflate_alloc_decompressor() orelse return null;
         if (self.bytes.len == 0 or self.bytes.len < m.size) {
             if (self.bytes.len != 0) c.free(self.bytes.ptr);
             self.bytes = &.{};
-            const capacity = std.math.ceilPowerOfTwoAssert(usize, @max(65536, m.size));
+            const capacity = @min(limit, std.math.ceilPowerOfTwoAssert(usize, @max(65536, m.size)));
             const ptr: [*]u8 = @ptrCast(c.malloc(capacity) orelse return null);
             self.bytes = ptr[0..capacity];
         }
+        return self.block(fd, m, self.bytes);
+    }
+
+    fn block(self: *BlockDecoder, fd: c_int, m: zip.Member, output: []u8) bool {
         var consumed: usize = undefined;
         var produced: usize = undefined;
-        return libdeflate_deflate_decompress_ex(self.decoder.?, m.data.ptr, m.data.len, self.bytes.ptr, m.size, &consumed, &produced) == 0 and
-            consumed == m.data.len and produced == m.size and libdeflate_crc32(0, self.bytes.ptr, produced) == m.crc and
-            writeChunk(fd, self.bytes[0..produced]);
+        if (libdeflate_deflate_decompress_ex(self.decoder.?, m.data.ptr, m.data.len, output.ptr, m.size, &consumed, &produced) != 0 or
+            consumed != m.data.len or produced != m.size) return false;
+        var crc: u32 = 0;
+        var pos: usize = 0;
+        while (pos < produced) {
+            const end = @min(pos + (1 << 20), produced);
+            const chunk = output[pos..end];
+            crc = libdeflate_crc32(crc, chunk.ptr, chunk.len);
+            if (!writeChunk(fd, chunk)) return false;
+            pos = end;
+        }
+        return crc == m.crc;
     }
 };
 
@@ -140,9 +157,10 @@ fn worker(_: ?*anyopaque) callconv(.c) ?*anyopaque {
     while (failed.load(.monotonic) == 0 and c.interrupted() == 0) {
         const i = cursor.fetchAdd(1, .monotonic);
         if (i >= entries.len) break;
-        const entry = &entries[i];
+        const index = if (schedule.len == 0) i else schedule[i];
+        const entry = &entries[index];
         if (entry.member.kind == .file and !extract(entry, &block)) {
-            failed.store(i + 1, .monotonic);
+            failed.store(index + 1, .monotonic);
             break;
         }
         a.ui_update(completed.fetchAdd(1, .monotonic) + 1);
@@ -325,7 +343,25 @@ export fn unpack(data: [*c]u8, len: usize, destination: Str, asset: *const a.Ass
     return true;
 }
 
+fn largestFirst(_: void, left: u16, right: u16) bool {
+    if (entries[left].member.size == entries[right].member.size) return left < right;
+    return entries[left].member.size > entries[right].member.size;
+}
+
 fn extractZip() bool {
+    // Do not move the entries themselves: their names point into their paths.
+    if (a.jobs > 1) {
+        if (c.malloc(entries.len * @sizeOf(u16))) |ptr| {
+            const order: [*]u16 = @ptrCast(@alignCast(ptr));
+            schedule = order[0..entries.len];
+            for (schedule, 0..) |*index, i| index.* = @intCast(i);
+            std.sort.heap(u16, schedule, {}, largestFirst);
+        }
+    }
+    defer if (schedule.len != 0) {
+        c.free(schedule.ptr);
+        schedule = &.{};
+    };
     a.ui_phase(a.EXTRACT, entries.len);
     for (entries) |*e| if (!e.dirs()) return false;
     cursor.store(0, .monotonic);
