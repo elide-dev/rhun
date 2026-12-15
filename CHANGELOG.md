@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.11 (2026-12-15)
+
+**Rhun can start extracting a signed Zstandard archive while it downloads.** Publishers can add [ordered SHA-256 chunk digests](https://github.com/elide-dev/rhun/blob/0.11/docs/tar.md#overlap-authenticated-transfer-and-extraction) to the signed descriptor. Rhun checks each 4 MiB chunk before decoding it into a private tree. The whole archive must still pass verification before publication. Existing descriptors keep their current behavior.
+
+* **[Large ZIP members](https://github.com/elide-dev/rhun/blob/0.11/docs/zip.md)** start first. Two workers can each use up to 192 MiB of block output space. Larger members stream in 64 KiB buffers. Both paths check the CRC and exact input and output lengths.
+* **[Parallel Zstandard frames](https://github.com/elide-dev/rhun/blob/0.11/docs/tar.md#a-two-worker-zstandard-profile)** give publishers another option for full bundles and overlays. The example producer emits independent 32 MiB frames so two fit a decode batch. On the Elide Linux AMD64 1.7.0-rc.1 tar, this increased compressed size by 2.7%.
+* **[JSONL timing](https://github.com/elide-dev/rhun/blob/0.11/docs/events.md)** can now show transfer, verification and extraction overlapping on the same archive. Use the union of those intervals to measure elapsed time.
+* **[Trusted stages](https://github.com/elide-dev/rhun/blob/0.11/docs/stages.md)** include the published 0.10 template when explicitly allowed. The default requires the current template.
+
+[Download and verify the builder](https://github.com/elide-dev/rhun/blob/0.11/docs/releases.md#verify-a-download), then rebuild your installer. Prepare and sign a fresh descriptor for signed releases.
+
+[Changes](https://github.com/elide-dev/rhun/pull/45) · [Full comparison](https://github.com/elide-dev/rhun/compare/0.10...0.11)
+
 ## 0.10 (2026-12-15)
 
 **Rhun now gives XZ preference in close calls only with eight or more workers.** With fewer workers, it favors Zstandard, gzip and ZIP when their estimated total time is within 15% of the fastest option. XZ can still win on slow connections. When expanded sizes are missing, competing formats share a size estimate. Use `--installer-format=txz` to select XZ explicitly.
