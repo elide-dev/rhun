@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.0](https://github.com/elide-dev/rhun/compare/release-please-0.10.0...release-please-0.11.0) (2026-12-15)
+
+
+### Features
+
+* overlap signed Zstandard extraction and accelerate large ZIP members ([#45](https://github.com/elide-dev/rhun/issues/45)) ([3fb7c04](https://github.com/elide-dev/rhun/commit/3fb7c047ee6898574397e50c609cf6d0537f56f0))
+
 ## 0.10 (2026-12-15)
 
 **Rhun now gives XZ preference in close calls only with eight or more workers.** With fewer workers, it favors Zstandard, gzip and ZIP when their estimated total time is within 15% of the fastest option. XZ can still win on slow connections. When expanded sizes are missing, competing formats share a size estimate. Use `--installer-format=txz` to select XZ explicitly.
