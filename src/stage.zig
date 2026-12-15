@@ -729,7 +729,12 @@ fn execute(plan: *a.Plan, flags: Flags) c_int {
     var destination_error: ?Str = null;
     if (!readonly and !a.native_asset(best) and mode != .preview) {
         destination_error = destination(plan, &dest, f.variant);
-        if (destination_error == null and r.manifest[0] != 0) saved.load(plan.prefix, &r.manifest) catch die("invalid or unsafe ownership manifest or destination");
+        if (destination_error == null and r.manifest[0] != 0) {
+            saved.load(plan.prefix, &r.manifest) catch {
+                saved = .{};
+                destination_error = "invalid or unsafe ownership manifest or destination";
+            };
+        }
     }
     resolve(plan, &f, &saved);
     for (f.components[0..plan.component_count], 0..) |component, i| {
@@ -765,9 +770,9 @@ fn execute(plan: *a.Plan, flags: Flags) c_int {
     }
     events.release(if (r.release_repository[0] != 0) .verified else .absent);
     if (!f.network.selected(plan)) die("selected archive origin is not allowed by --allow-origin");
-    if (destination_error) |reason| die(reason);
-    if (f.tool_cache) @import("tool_cache.zig").prepare(plan);
+    if (destination_error == null and f.tool_cache) @import("tool_cache.zig").prepare(plan);
     events.selected(plan, f.tool_cache);
+    if (destination_error) |reason| die(reason);
     app.preview = mode == .preview;
     if (app.preview) {
         if (!a.ui_start(app.*)) _ = c.printf("%s %s | %s-%s | simulated preview\n", &r.name, &r.version, system, arch);

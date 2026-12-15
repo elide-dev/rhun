@@ -29,8 +29,7 @@ const Entry = struct {
     path: [513]u8,
 };
 
-// Parent directories precede their children, so reverse order is suitable
-// for unwinding a partial publish, including newly created directories.
+// A colon cannot occur in an archive path.
 const marker = ":component ";
 
 pub const Saved = struct {
@@ -60,6 +59,8 @@ pub const Saved = struct {
     }
 };
 
+// Parent directories precede their children, so reverse order is suitable
+// for unwinding a partial publish, including newly created directories.
 const Inventory = struct {
     first: ?*Entry = null,
     last: ?*Entry = null,
