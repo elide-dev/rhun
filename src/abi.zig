@@ -32,6 +32,8 @@ pub const Asset = extern struct {
     libc: [24]u8,
     blake3: bool,
     release_subject: bool,
+    prefix_size: u32,
+    prefix_sha: [65]u8,
 };
 pub const Question = c_uint;
 pub const METHOD = 0;

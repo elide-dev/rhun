@@ -13,7 +13,9 @@ extern fn archive_open([*]const u8, u32, Codec) ?*anyopaque;
 extern fn archive_close(*anyopaque) void;
 extern fn archive_read(*anyopaque, [*]u8, *u32, *u32) c_int;
 
+pub const Continuation = *const fn () ?Bytes;
 pub const Stream = struct {
+    continuation: ?Continuation = null,
     decoder: ?*anyopaque = null,
     frames: @import("frames.zig").Frames = .{},
     buf: [65536]u8 = undefined,
@@ -36,7 +38,24 @@ pub const Stream = struct {
         self.frames.release();
     }
 
+    // Preserve pending tar data, expansion limits and member state across
+    // the boundary. The continuation returns only a verified suffix.
     fn refill(self: *Stream) !Bytes {
+        while (true) {
+            if (self.ended) {
+                const resume_stream = self.continuation orelse return "";
+                self.continuation = null;
+                self.close();
+                self.decoder = null;
+                self.frames = .{ .rest = resume_stream() orelse return invalid };
+                self.ended = false;
+            }
+            const bytes = try self.refillPart();
+            if (bytes.len != 0 or !self.ended or self.continuation == null) return bytes;
+        }
+    }
+
+    fn refillPart(self: *Stream) !Bytes {
         if (self.decoder == null) {
             if (try self.frames.next()) |body| return body;
             self.frames.release();
@@ -67,7 +86,7 @@ pub const Stream = struct {
 
     // Bound the complete stream including tar headers, metadata and padding.
     fn chunk(self: *Stream, limit: usize) !Bytes {
-        if (self.pending.len == 0 and !self.ended) {
+        if (self.pending.len == 0 and (!self.ended or self.continuation != null)) {
             self.pending = try self.refill();
             self.expanded += self.pending.len;
             if (self.expanded > (8 << 30) + (64 << 20)) return invalid;

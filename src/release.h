@@ -22,6 +22,8 @@ typedef struct {
   unsigned long long expanded;
   char roots[512], component[32], libc[24];
   bool blake3, release_subject;
+  unsigned prefix_size;
+  char prefix_sha[65];
 } Asset;
 enum Question { METHOD, PATH_CHANGE, CLEANUP, CONFIRM, REPORT, QUESTION_COUNT };
 typedef struct {

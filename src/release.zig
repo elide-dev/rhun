@@ -120,6 +120,16 @@ fn publisher(asset: *a.Asset, line: Bytes) bool {
     return copy(&asset.member, name);
 }
 
+fn prefixDigest(asset: *a.Asset, line: Bytes) bool {
+    if (asset.prefix_size != 0 or !eq(mem.sliceTo(&asset.format, 0), "tzst")) return false;
+    var fields = mem.tokenizeAny(u8, line, " \t");
+    const size = decimal(u32, fields.next() orelse return false) orelse return false;
+    const hash = fields.next() orelse return false;
+    if (size == 0 or size >= asset.size or !digest(hash) or fields.next() != null) return false;
+    asset.prefix_size = size;
+    return copy(&asset.prefix_sha, hash);
+}
+
 fn contents(asset: *a.Asset, line: Bytes) bool {
     if (asset.entries != 0 or native(asset)) return false;
     var fields = mem.tokenizeAny(u8, line, " \t");
@@ -302,6 +312,8 @@ fn descriptor(data: []u8, r: *a.Release) error{TooManyDistributions}!bool {
             if (r.count == 0 or @import("github.zig").kind(url) == null) return false;
             const asset = &r.assets[r.count - 1];
             if (asset.github[0] != 0 or !copy(&asset.github, url)) return false;
+        } else if (mem.startsWith(u8, line, "prefix-sha256 ")) {
+            if (r.count == 0 or !prefixDigest(&r.assets[r.count - 1], line["prefix-sha256 ".len..])) return false;
         } else if (mem.startsWith(u8, line, "contents ")) {
             if (r.count == 0 or !contents(&r.assets[r.count - 1], line["contents ".len..])) return false;
         } else if (mem.startsWith(u8, line, "@github-release-v1 ")) {
@@ -384,6 +396,17 @@ test "large descriptors count distributions independently of metadata lines" {
     const r = try std.testing.allocator.create(a.Release);
     defer std.testing.allocator.destroy(r);
     try std.testing.expectError(error.TooManyDistributions, parseBounded(storage.ptr, r));
+}
+
+test "prefix hashes bind an interior byte offset to a Zstandard archive" {
+    const tzst = "App 1 1\nlinux amd64 base default tzst 123 " ++ sample_sha ++ " https://example.org/app.tzst\n";
+    const valid = "prefix-sha256 42 " ++ sample_sha ++ "\n";
+    try std.testing.expect(accepts(tzst ++ valid));
+    try std.testing.expect(!accepts(tzst ++ valid ++ valid));
+    try std.testing.expect(!accepts(tzst ++ "prefix-sha256 0 " ++ sample_sha));
+    try std.testing.expect(!accepts(tzst ++ "prefix-sha256 123 " ++ sample_sha));
+    try std.testing.expect(!accepts(tzst ++ "prefix-sha256 2 bad"));
+    try std.testing.expect(!accepts("App 1 1\n" ++ row ++ valid));
 }
 
 test "numbers are unsigned, delimited decimal and bounded before narrowing" {

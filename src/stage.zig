@@ -471,7 +471,7 @@ fn checkTransfer() void {
     if (rhun_interrupted() != 0) transferFailure("archive transfer interrupted");
 }
 
-fn acquire(plan: *const a.Plan, archive: Str, asset: *const a.Asset, native: bool, first: bool) void {
+fn acquire(plan: *const a.Plan, archive: Str, asset: *const a.Asset, native: bool, first: bool, early_root: Str) void {
     checkTransfer();
     a.report_phase(if (archive != null) a.VERIFY_ERROR else a.DOWNLOAD_ERROR);
     a.ui_phase(if (archive != null) a.READ_ARCHIVE else a.DOWNLOAD, asset.size);
@@ -494,6 +494,11 @@ fn acquire(plan: *const a.Plan, archive: Str, asset: *const a.Asset, native: boo
     buf = stage_map(fd, mapped, true);
     if (buf == null) transferFailure("cannot map payload");
     checkTransfer();
+    if (early_root != null) {
+        if (mkdir(early_root, 0o700) != 0) transferFailure("cannot stage archive");
+        if (pipeline.overlap(asset, archive, buf[0..mapped], early_root)) |reason| transferFailure(reason);
+        return;
+    }
     var hasher = artifact.Hasher.init(asset, 0);
     if (archive != null) {
         if (pipeline.readLocal(archive, buf[0..mapped], null, &hasher)) |reason| transferFailure(reason);
@@ -841,7 +846,9 @@ fn execute(plan: *a.Plan, flags: Flags) c_int {
         if (i != 0) @import("ui.zig").component(asset);
         if (f.trace) _ = c.fprintf(c.stderr(), "Archive %zu of %zu | %s %s | backend %s\n", i + 1, plan.component_count + 1, digest.label(asset), &asset.sha, artifact.artifact_backend(asset.blake3));
         if (f.trace and (eq(&asset.format, "zip") or eq(&asset.format, "store"))) @import("unpack.zig").traceZip();
-        acquire(plan, archive, asset, native, i == 0);
+        const early = plan.app.signed_stage and asset.prefix_size != 0 and plan.component_count == 0 and
+            mode == .install and f.network.strict_ci and events.enabled() and a.jobs >= 2;
+        acquire(plan, archive, asset, native, i == 0, if (early) &root else null);
         checkTransfer();
         if (archive == null and !native) @import("tool_cache.zig").store(asset, buf[0..mapped]);
         if (options.signed_stage and native) return handoff(best, readonly);
@@ -852,7 +859,7 @@ fn execute(plan: *a.Plan, flags: Flags) c_int {
             checkTransfer();
             const codec: Str = if (eq(&asset.format, "tgz")) "TGZ" else if (eq(&asset.format, "txz")) "TXZ" else if (eq(&asset.format, "tzst")) "TZST" else "ZIP";
             _ = c.fprintf(c.stderr(), "%s and %s inventory verified\n", digest.label(asset), codec);
-        } else {
+        } else if (!early) {
             if (!animated and !events.enabled()) {
                 _ = c.printf("%s verified\n", digest.label(asset));
                 _ = c.fflush(c.stdout());

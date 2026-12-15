@@ -17,6 +17,28 @@ pub const Hasher = struct {
     active: f64 = 0,
     started: bool = false,
     failed: bool = false,
+    prefix_ready: ?*std.atomic.Value(bool) = null,
+
+    // Reserved for a single base archive without component prefetch. Slot
+    // one continues through the entire transfer, slot zero stops at a frame
+    // boundary authenticated by the signed descriptor.
+    pub fn watchPrefix(self: *Hasher, ready: *std.atomic.Value(bool)) bool {
+        self.prefix_ready = ready;
+        return artifact_init(0, false);
+    }
+
+    fn checkPrefix(self: *Hasher, bytes: []const u8) bool {
+        const ready = self.prefix_ready orelse return true;
+        const count = @min(bytes.len, self.asset.prefix_size - self.bytes);
+        if (!artifact_update(0, bytes.ptr, count)) return false;
+        if (self.bytes + count == self.asset.prefix_size) {
+            var hash: [32]u8 = undefined;
+            if (!artifact_final(0, &hash) or !std.mem.eql(u8, &std.fmt.bytesToHex(hash, .lower), c.span(&self.asset.prefix_sha))) return false;
+            self.prefix_ready = null;
+            ready.store(true, .release);
+        }
+        return true;
+    }
 
     pub fn init(asset: *const a.Asset, slot: c_uint) Hasher {
         return .{ .asset = asset, .slot = slot, .failed = !artifact_init(slot, asset.blake3) };
@@ -38,7 +60,7 @@ pub const Hasher = struct {
             self.started = true;
         }
         const start = if (events.enabled()) c.seconds() else 0;
-        if (bytes.len > self.asset.size - self.bytes or !artifact_update(self.slot, bytes.ptr, bytes.len)) {
+        if (bytes.len > self.asset.size - self.bytes or !self.checkPrefix(bytes) or !artifact_update(self.slot, bytes.ptr, bytes.len)) {
             self.failed = true;
             return false;
         }

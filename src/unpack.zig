@@ -263,9 +263,10 @@ fn inventory(root: []const u8, asset: *const a.Asset, total: u64) bool {
 // A tar stream has no central directory. Keep only the inventory in memory,
 // stream regular files into a private empty tree and defer all links until
 // the final checksums, declared contents and link targets have been checked.
-fn readTar(bytes: []const u8, root: []const u8, asset: *const a.Asset, codec: Codec) bool {
+fn readTar(bytes: []const u8, root: []const u8, asset: *const a.Asset, codec: Codec, next: ?tar.Continuation) bool {
     var stream_reader = tar.Stream.open(bytes, codec) catch return false;
     defer stream_reader.close();
+    stream_reader.continuation = next;
     const capacity = if (asset.entries != 0) asset.entries else 30000;
     const ptr: [*]Entry = @ptrCast(@alignCast(c.calloc(capacity, @sizeOf(Entry)) orelse return false));
     entries = ptr[0..0];
@@ -305,6 +306,10 @@ fn readTar(bytes: []const u8, root: []const u8, asset: *const a.Asset, codec: Co
 }
 
 export fn unpack(data: [*c]u8, len: usize, destination: Str, asset: *const a.Asset, list: bool) bool {
+    return unpackParts(data[0..len], destination, asset, list, null);
+}
+
+pub fn unpackParts(data: []u8, destination: Str, asset: *const a.Asset, list: bool, next: ?tar.Continuation) bool {
     extracting = asset;
     extracted.store(0, .monotonic);
     const codec: Codec = if (c.eq(&asset.format, "tzst"))
@@ -325,8 +330,8 @@ export fn unpack(data: [*c]u8, len: usize, destination: Str, asset: *const a.Ass
     }
     const root = c.span(destination);
     if (compressed_tar) {
-        if (!readTar(data[0..len], root, asset, codec)) return false;
-    } else if (!inspectZip(data[0..len], root, asset)) return false;
+        if (!readTar(data, root, asset, codec, next)) return false;
+    } else if (!inspectZip(data, root, asset)) return false;
     if (destination == null) {
         if (list) for (entries) |*e| {
             const kind: Str = switch (e.member.kind) {

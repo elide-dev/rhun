@@ -23,6 +23,7 @@ const Pending = struct {
     path: [1100]u8 = undefined,
     spool: fetch.Spool = .{ .fd = -1 },
     archive: Str = null,
+    prefix_ready: Atomic(bool) = .init(false),
     finished: Atomic(bool) = .init(false),
     running: bool = false,
     outcome: a.Outcome = a.DOWNLOAD_ERROR,
@@ -106,6 +107,10 @@ fn worker(index: ?*anyopaque) callconv(.c) ?*anyopaque {
     const p = &pending[slot];
     defer p.finished.store(true, .release);
     var hasher = Hasher.init(p.asset, slot);
+    if (p.spool.memory != null and !hasher.watchPrefix(&p.prefix_ready)) {
+        fail(slot, .verify, "cannot initialize prefix digest");
+        return null;
+    }
     if (p.archive != null) {
         if (readLocal(p.archive, &.{}, &p.spool, &hasher)) |reason| {
             fail(slot, if (hasher.failed) .verify else .read, reason);
@@ -158,6 +163,38 @@ fn join(slot: usize) void {
     stage_join(@intCast(background + slot));
     p.running = false;
     a.jobs += 1;
+}
+
+// With no overlays, reuse the first component slot for a single sequential
+// transfer into the existing private mapping. A release-store after hashing
+// makes the immutable prefix visible. Never hand out the rest before join.
+fn verifiedSuffix() ?[]const u8 {
+    join(1);
+    if (c.interrupted() != 0) return null;
+    const p = &pending[1];
+    return p.spool.memory.?[p.asset.prefix_size..];
+}
+
+pub fn overlap(asset: *const a.Asset, archive: Str, bytes: []u8, root: Str) ?Str {
+    const p = &pending[1];
+    p.* = .{ .asset = asset, .archive = archive, .spool = .{ .fd = -1, .memory = bytes } };
+    if (!stage_start(background + 1, worker)) return "cannot start archive transfer";
+    p.running = true;
+    a.jobs -= 1;
+    // The caller uses transferFailure on any error, which cancels and
+    // joins the pending transfer before releasing the mapping.
+    while (!p.prefix_ready.load(.acquire)) {
+        if (c.interrupted() != 0) return "archive transfer interrupted";
+        _ = c.usleep(1000);
+    }
+    reclaim();
+    if (c.interrupted() != 0) return "archive verification failed";
+    a.report_phase(a.EXTRACT_ERROR);
+    events.begin(.extract, asset, asset.expanded);
+    if (!@import("unpack.zig").unpackParts(bytes[0..asset.prefix_size], root, asset, false, verifiedSuffix) or p.running)
+        return "invalid archive or extraction error";
+    events.complete(.extract, asset);
+    return null;
 }
 
 // Between foreground phases no other thread is using the worker budget.

@@ -241,6 +241,8 @@ jobs:
           python tests/upgrade.py
           python tests/fast_zip.py
           python tests/events.py
+          python tests/overlap.py
+          python tests/tar.py
       - name: Verify and run signed installers from the pinned 0.7, 0.8, 0.9 and current builders
         shell: bash
         run: |

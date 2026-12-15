@@ -296,12 +296,18 @@ const os = @import("os.zig");
 // on that component's worker. Only the byte counter is observed concurrently.
 pub const Spool = struct {
     fd: c_int,
+    memory: ?[]u8 = null,
     received: std.atomic.Value(usize) = .init(0),
     problem: [160]u8 = @splat(0),
 
     pub fn append(self: *Spool, data: []const u8, limit: usize) bool {
         const pos = self.received.load(.monotonic);
         if (data.len > limit - pos) return false;
+        if (self.memory) |bytes| {
+            @memcpy(bytes[pos..][0..data.len], data);
+            self.received.store(pos + data.len, .monotonic);
+            return true;
+        }
         var left = data;
         while (left.len != 0) {
             if (c.interrupted() != 0) return false;

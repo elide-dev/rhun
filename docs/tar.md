@@ -88,3 +88,27 @@ or create separate tar archives.
 This profile fits four full frames in Rhun’s 64 MiB decode budget. One
 worker still decodes the same stream in order. Multithreaded compression
 alone can produce a single frame and leave extraction serial.
+
+### Overlap transfer with extraction
+
+Run `python3 scripts/zstd_prefix.py app.tzst` on the trusted release file
+with libzstd installed. Insert its output immediately below the distribution
+row before signing the descriptor. A single frame needs no additional row.
+Older builders cannot parse the new directive.
+
+```text
+prefix-sha256 COMPRESSED_BYTE_COUNT LOWERCASE_SHA256
+```
+
+The offset ends a complete frame near the middle of the compressed file.
+The hash covers exactly those first bytes. For a signed base-only installation
+with `--strict-ci`, JSONL events and at least two workers, one worker reads
+the archive or makes one sequential GET. It hashes the prefix alongside the
+whole archive. Only the authenticated prefix can enter the decoder while
+the transfer continues. The same tar reader waits at that boundary for
+the final length and digest checks, then consumes the suffix. Publication
+still requires successful extraction and inventory checks. The extract
+interval includes any wait for the suffix and may overlap read or download.
+
+Other modes, overlays, unsigned installers and releases without this directive
+continue to verify the entire archive before starting extraction.
