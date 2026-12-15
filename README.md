@@ -18,7 +18,7 @@ Rhun turns package URLs and checksums into one branded `installer.exe` for **mac
 
 ## Try it
 
-Preview one installer for [Elide’s 23 archives](examples/elide.rhun). Put the [verified builder](docs/releases.md#verify-a-download) in the [0.8 checkout](https://github.com/elide-dev/rhun/tree/0.8) root.
+Preview one installer for [Elide’s 23 archives](examples/elide.rhun). Put the [verified builder](docs/releases.md#verify-a-download) in the [0.9 checkout](https://github.com/elide-dev/rhun/tree/0.9) root.
 
 ```sh
 chmod +x rhun.exe
