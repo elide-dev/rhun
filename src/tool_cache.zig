@@ -1,5 +1,5 @@
 // Cache immutable archive bytes, never an unchecked executable tree. Hits use
-// the same exact-length read, SHA-256 check and private extraction as --archive.
+// the same exact-length read, digest check and private extraction as --archive.
 const std = @import("std");
 const a = @import("abi.zig");
 const c = @import("libc.zig");
@@ -10,7 +10,7 @@ var directory: [1024]u8 = @splat(0);
 var paths: [64][1100]u8 = undefined;
 
 fn path(buf: *[1100]u8, asset: *const a.Asset) Str {
-    _ = c.snprintf(buf, buf.len, "%s/%s", &directory, &asset.sha);
+    _ = c.snprintf(buf, buf.len, if (asset.blake3) "%s/blake3-%s" else "%s/%s", &directory, &asset.sha);
     return buf;
 }
 

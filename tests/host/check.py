@@ -2,11 +2,13 @@
 import base64
 import hashlib
 from io import BytesIO
+import json
 from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import zipfile
+import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from native_descriptor import signing_key
@@ -71,6 +73,20 @@ def signed_roundtrip(root):
         modified = source.replace(spki, alternate, 1)
         descriptor.write_bytes(header + modified)
         run(modified, "package", key, sign(descriptor), error="provenance")
+
+        # Exercise both independent proofs under the sanitizers. A fresh
+        # OpenPGP signature must never authorize malformed timestamp DER.
+        bundle = json.loads(Path("tests/fixtures/elide-v1.7.0-rc.1.release.json").read_bytes())
+        timestamp = bundle["verificationMaterial"]["timestampVerificationData"]["rfc3161Timestamps"][0]
+        token = base64.b64decode(timestamp["signedTimestamp"])
+        for data in (token, token[:-1], b"\x30\x82\xff\xff", token + b"\x00"):
+            timestamp["signedTimestamp"] = base64.b64encode(data).decode()
+            encoded = base64.b64encode(zlib.compress(json.dumps(bundle).encode()))
+            proof = b"@github-release-v1 elide-dev/elide v1.7.0-rc.1 zlib:" + encoded + b"\n"
+            modified = source.replace(b"@github-v1 ", proof + b"@github-v1 ", 1)
+            descriptor.write_bytes(header + modified)
+            run(modified, "package", key, sign(descriptor),
+                error=None if data == token else "invalid GitHub release attestation")
 
 
 def extraction(root):

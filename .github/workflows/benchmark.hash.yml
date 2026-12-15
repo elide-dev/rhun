@@ -1,0 +1,108 @@
+name: Offline hash benchmark
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/benchmark.hash.yml
+      - tests/hash_bench.py
+      - scripts/hash.sh
+      - src/artifact*
+      - src/hash*
+      - src/digest*
+      - src/events.zig
+      - src/pipeline.zig
+      - src/stage.zig
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hash-benchmark-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build one portable candidate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    outputs:
+      digest: ${{ steps.digest.outputs.sha256 }}
+      artifact: ${{ steps.digest.outputs.artifact }}
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+        with:
+          version: 2026.11.1
+          install_args: github:jart/cosmopolitan zig
+          cache: false
+      - name: Compile and identify both CPU slices
+        id: digest
+        run: |
+          make MACOS=0 build/rhun.exe
+          python3 tests/static_link.py
+          echo "sha256=$(sha256sum build/rhun.exe | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "artifact=hash-benchmark-builder-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.digest.outputs.artifact }}
+          path: build/rhun.exe
+          if-no-files-found: error
+          retention-days: 2
+
+  measure:
+    needs: build
+    name: Cold installs on Linux ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.build.outputs.artifact }}
+          path: build
+      - name: Prepare fixture tools and the pinned 0.8 reference outside timing
+        env:
+          EXPECTED_BUILDER: ${{ needs.build.outputs.digest }}
+        run: |
+          printf '%s  build/rhun.exe\n' "$EXPECTED_BUILDER" | sha256sum --check -
+          chmod 700 build/rhun.exe
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends b3sum zstd gnupg
+          curl -q --proto '=https' --proto-redir '=https' -fsSL --retry 3 \
+            https://github.com/elide-dev/rhun/releases/download/0.8/rhun.exe -o build/rhun-0.8.exe
+          chmod 700 build/rhun-0.8.exe
+      - name: Measure signed archives and component overlays
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: |
+          mkdir -p build/hash-benchmark
+          lscpu | tee build/hash-benchmark/cpu.txt
+          python3 tests/hash_bench.py --reference build/rhun-0.8.exe
+          cat build/hash-benchmark/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hash-benchmark-${{ matrix.arch }}-${{ github.run_attempt }}
+          path: build/hash-benchmark/
+          if-no-files-found: error
+          retention-days: 30

@@ -20,7 +20,8 @@ def archive(name, conflict=False):
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as z:
         z.writestr("version/child" if conflict else "version", name)
-        z.writestr(f"lib/{name}", b"a" * (512 << 10))
+        # Every 64 KiB slice differs, so hashing ranges in arrival order fails.
+        z.writestr(f"lib/{name}", b"".join(bytes([n]) * 65536 for n in range(8)))
     return out.getvalue()
 
 
@@ -36,9 +37,15 @@ class Origin(Handler):
         # finish. A stalled request stays open until the test releases it.
         if not server.ready.wait(15):
             return
-        if server.stall_range and self.headers.get("Range", "").startswith("bytes=0-"):
-            server.release.wait(15)
-            return
+        if "Range" in self.headers:
+            first = self.headers["Range"].startswith("bytes=0-")
+            if first and server.range_mode in ("stall", "reverse"):
+                if not server.release.wait(15) or server.range_mode == "stall":
+                    return
+            if not first and server.range_mode == "retry":
+                server.release.wait(15)
+                self.send_error(503)
+                return
         if name in server.hold and not server.release.wait(15):
             return
         if name == server.reject:
@@ -47,6 +54,8 @@ class Origin(Handler):
         data = server.archives[name]
         if name == server.corrupt:
             data = b"!" + data[1:]
+        if server.resize and name == server.resize[0]:
+            data = data[:-1] if server.resize[1] < 0 else data + b"!"
         if "Range" in self.headers:
             lo, hi = map(int, self.headers["Range"].removeprefix("bytes=").split("-"))
             self.send_response(206)
@@ -101,12 +110,12 @@ class Pipeline(unittest.TestCase):
         return order
 
     def install(self, jobs=2, names=("base", "python"), *, error=None, hold=(),
-                corrupt=None, reject=None, delay=False, actions=False, stall_range=False):
+                corrupt=None, reject=None, delay=False, actions=False, range_mode=None, resize=None):
         archives = {n: archive(n, error == "overlay" and n == "python") for n in names}
         with TemporaryDirectory(dir=self.root) as tmp, serve(
                 self.root, RequestHandlerClass=Origin, archives=archives, hold=hold,
                 corrupt=corrupt, reject=reject, goal=jobs, ready=threading.Event(),
-                release=threading.Event(), lock=threading.Lock(), stall_range=stall_range) as server:
+                release=threading.Event(), lock=threading.Lock(), range_mode=range_mode, resize=resize) as server:
             root = Path(tmp)
             setup, desc = root / "setup.exe", root / "release"
             dest = root / "install"
@@ -132,6 +141,20 @@ class Pipeline(unittest.TestCase):
                     self.assertTrue(server.ready.wait(8), server.requests)
                     if error == "cancelled":
                         os.killpg(proc.pid, signal.SIGTERM)
+                    if range_mode in ("retry", "reverse"):
+                        # Wait for a real prefix hash before failing a later
+                        # range, or let a later range arrive before the first.
+                        phase = "verify" if range_mode == "retry" else "download"
+                        deadline = time.monotonic() + 8
+                        while True:
+                            records = [json.loads(line) for line in output.read_text().splitlines(True)
+                                       if line.endswith("\n")]
+                            if any(r["event"] == "progress" and r["phase"] == phase and r["bytes"] > 0
+                                   for r in records):
+                                break
+                            self.assertLess(time.monotonic(), deadline, records)
+                            time.sleep(0.01)
+                        server.release.set()
                     if delay:
                         # Release the blocked component only once the base has
                         # actually extracted. No assumption about worker speed.
@@ -165,6 +188,10 @@ class Pipeline(unittest.TestCase):
                 self.assertEqual([n for e, p, n in order if (e, p) == ("start", "overlay")], list(names[1:]))
                 for name in names:
                     self.assertTrue((dest / "lib" / name).is_file())
+                    self.assertLess(order.index(("start", "verify", name)),
+                                    order.index(("complete", "download", name)))
+                    self.assertLess(order.index(("complete", "download", name)),
+                                    order.index(("complete", "verify", name)))
                     self.assertLess(order.index(("complete", "verify", name)),
                                     order.index(("start", "extract", name)))
             return order, server.requests
@@ -214,9 +241,25 @@ class Pipeline(unittest.TestCase):
     def test_failed_range_aborts_stalled_sibling_before_full_retry(self):
         # One range gets 404, the second range and the component don't reply.
         # The full retry must still reach the server and terminate promptly.
-        _, requests = self.install(jobs=3, reject="base", stall_range=True,
+        _, requests = self.install(jobs=3, reject="base", range_mode="stall",
                                    hold=("python",), error="download")
         self.assertEqual([bool(r) for n, r in requests if n == "base"], [True, True, False])
+
+    def test_digest_uses_archive_order_and_restarts_on_range_fallback(self):
+        for mode, jobs in (("reverse", 4), ("retry", 2)):
+            with self.subTest(mode=mode):
+                _, requests = self.install(jobs=jobs, names=("base",), range_mode=mode)
+                expected = [True] * jobs + ([False] if mode == "retry" else [])
+                self.assertEqual([bool(r) for _, r in requests], expected)
+
+    def test_short_or_extra_body_never_reaches_extraction(self):
+        for name in ("base", "python"):
+            for delta in (-1, 1):
+                with self.subTest(name=name, delta=delta):
+                    order, _ = self.install(error="download", resize=(name, delta))
+                    self.assertIn(("failure", "download", name), order)
+                    self.assertNotIn(("complete", "verify", name), order)
+                    self.assertNotIn(("start", "extract", name), order)
 
     def test_cancel(self):
         order, _ = self.install(error="cancelled", hold=("base", "python"))

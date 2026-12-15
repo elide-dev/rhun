@@ -30,6 +30,8 @@ pub const Option = enum {
     @"allow-native",
     @"require-sandbox",
     @"require-attestation",
+    @"release-bundle",
+    @"require-release-attestation",
     plain,
     json,
     events,

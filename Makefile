@@ -12,6 +12,10 @@ ZSTD = $(PROJECT)build/zstd
 ZSTDFLAGS = -isystem $(ZSTD)/lib
 DEFLATE = $(PROJECT)build/deflate
 ZIPFLAGS = -O3 -fno-strict-aliasing -isystem $(DEFLATE)
+HASH = $(PROJECT)build/hash
+HASHFLAGS = -O3 -fno-strict-aliasing -isystem $(HASH) -isystem $(HASH)/blake3/c
+KERNELS = sse2 sse41 avx2 avx512
+HASHERS = build/artifact-hash.o $(addprefix build/blake3-,$(addsuffix .o,$(KERNELS)))
 # Both stage variants and the builder must stay warning-clean on both CPUs.
 WARN = -Wall -Wextra -Werror -Wformat=2 -Wshadow -Wstrict-prototypes -Wmissing-prototypes -Wvla -Wundef -Wcast-qual
 # Cosmopolitan's PTHREAD_MUTEX_INITIALIZER omits the trailing fields.
@@ -28,6 +32,18 @@ $(ZSTD)/.ready: $(PROJECT)scripts/zstd.sh $(PROJECT)scripts/sources.sh
 
 $(DEFLATE)/.ready: $(PROJECT)scripts/deflate.sh $(PROJECT)scripts/sources.sh
 	cd "$(PROJECT)" && sh scripts/deflate.sh
+
+$(HASH)/.ready: $(PROJECT)scripts/hash.sh $(PROJECT)scripts/sources.sh
+	cd "$(PROJECT)" && sh scripts/hash.sh
+
+build/blake3-%.o: $(HASH)/.ready $(TOOLCHAIN) $(firstword $(MAKEFILE_LIST))
+	$(COSMO)/bin/cosmocc $(WARN) $(HASHFLAGS) -c $(HASH)/$*.c -o $@
+
+HASH_SRC = src/artifact_hash.c src/artifact_hash.h $(HASH)/.ready $(TOOLCHAIN) $(firstword $(MAKEFILE_LIST))
+# GCC 16 misdiagnoses the four-lane BLAKE3 parent reduction on ARM when
+# inlining its two bounded memcpy calls. Keep those calls out of line.
+build/artifact-hash.o: $(HASH_SRC) build/deps
+	$(COSMO)/bin/cosmocc $(FLAGS) $(HASHFLAGS) -fno-builtin-memcpy -c $< -o $@
 
 build/fast-zip.o: src/fast_zip.c $(DEFLATE)/.ready $(TOOLCHAIN) $(firstword $(MAKEFILE_LIST))
 	$(COSMO)/bin/cosmocc $(WARN) $(ZIPFLAGS) -D_COSMO_SOURCE -c $< -o $@
@@ -72,20 +88,44 @@ ARCHIVEFLAGS = -O3 -fno-strict-aliasing $(XZFLAGS) $(ZSTDFLAGS)
 build/archive.o: $(ARCHIVE) $(TOOLCHAIN)
 	$(COSMO)/bin/cosmocc $(WARN) -Wno-missing-field-initializers -D_COSMO_SOURCE $(ARCHIVEFLAGS) -c $< -o $@
 
-build/stage.exe: build/zig/stage.o $(STAGE) $(COMMON) $(DECODERS)
-	$(COSMO)/bin/cosmocc $(FLAGS) -o $@ $< $(STAGE) $(DECODERS) $(LIBS)
+build/stage.exe: build/zig/stage.o $(STAGE) $(COMMON) $(DECODERS) $(HASHERS)
+	$(COSMO)/bin/cosmocc $(FLAGS) -o $@ $< $(STAGE) $(DECODERS) $(HASHERS) $(LIBS)
 	python3 scripts/ephemeral.py $@ $(APE_SOURCE) $(APE_LOADER)
 
-build/signed-stage.exe: build/zig/signed.o $(NATIVE) $(STAGE) $(COMMON) $(DECODERS)
-	$(COSMO)/bin/cosmocc $(FLAGS) -DREQUIRE_SIGNATURE -o $@ $< $(STAGE) $(DECODERS) $(LIBS)
+build/signed-stage.exe: build/zig/signed.o $(NATIVE) $(STAGE) $(COMMON) $(DECODERS) $(HASHERS)
+	$(COSMO)/bin/cosmocc $(FLAGS) -DREQUIRE_SIGNATURE -o $@ $< $(STAGE) $(DECODERS) $(HASHERS) $(LIBS)
 	python3 scripts/ephemeral.py $@ $(APE_SOURCE) $(APE_LOADER)
+
+# Run the same known answers against the actual installer objects and a
+# separate build with both algorithms forced down their portable paths.
+.PHONY: test-hash
+test-hash: $(HASHERS) tests/hash_backend.c $(APE_LOADER)
+	$(COSMO)/bin/cosmocc $(FLAGS) -Isrc -o build/hash-test.exe tests/hash_backend.c $(HASHERS) $(CRYPTO)
+	$(COSMO)/bin/cosmocc $(FLAGS) $(HASHFLAGS) -Isrc -DRHUN_HASH_PORTABLE -o build/hash-portable-test.exe tests/hash_backend.c src/artifact_hash.c $(CRYPTO)
+	python3 scripts/ephemeral.py build/hash-test.exe $(APE_SOURCE) $(APE_LOADER)
+	python3 scripts/ephemeral.py build/hash-portable-test.exe $(APE_SOURCE) $(APE_LOADER)
+	python3 tests/hash_backend.py build/hash-test.exe build/hash-portable-test.exe
 
 # A Mac can compile the Apple SDK template locally. Linux CI takes the
 # digest-checked result from the same checkout and assembles the final APE.
 MACOS ?= $(if $(filter Darwin,$(shell uname -s)),1,$(if $(wildcard build/macos-stage.z),1,0))
 MACDEPS = build/macos/deps
-MACSRC = $(STAGE) src/macos/platform.c src/macos/gui.m src/macos/resources.S build/fast-zip-macos.o build/archive-macos.o
+MAC_HASHERS = build/apple-artifact-hash.o $(addprefix build/apple-blake3-,$(addsuffix .o,$(KERNELS)))
+MACSRC = $(STAGE) src/macos/platform.c src/macos/gui.m src/macos/resources.S build/fast-zip-macos.o build/archive-macos.o $(MAC_HASHERS)
 ifeq ($(shell uname -s),Darwin)
+MAC_HASH_CC = PATH=/usr/bin:/bin:/usr/sbin:/sbin clang $(WARN) $(HASHFLAGS) -arch arm64 -arch x86_64 -mmacosx-version-min=12.0
+build/apple-blake3-%.o: $(HASH)/.ready $(firstword $(MAKEFILE_LIST))
+	$(MAC_HASH_CC) -c $(HASH)/$*.c -o $@
+
+build/apple-artifact-hash.o: $(HASH_SRC) $(MACDEPS)/.ready
+	$(MAC_HASH_CC) -isystem $(MACDEPS)/include -c $< -o $@
+
+.PHONY: test-hash-macos
+test-hash-macos: $(MAC_HASHERS) tests/hash_backend.c
+	$(MAC_HASH_CC) -Isrc -o build/hash-test-macos tests/hash_backend.c $(MAC_HASHERS) $(MACDEPS)/lib/libmbedcrypto.a
+	$(MAC_HASH_CC) -Isrc -isystem $(MACDEPS)/include -DRHUN_HASH_PORTABLE -o build/hash-portable-test-macos tests/hash_backend.c src/artifact_hash.c $(MACDEPS)/lib/libmbedcrypto.a
+	python3 tests/hash_backend.py build/hash-test-macos build/hash-portable-test-macos
+
 build/archive-macos.o: $(ARCHIVE) src/macos/include/cosmo.h
 	PATH=/usr/bin:/bin:/usr/sbin:/sbin clang $(WARN) $(ARCHIVEFLAGS) -DRHUN_MACOS -Isrc/macos/include -arch arm64 -arch x86_64 -mmacosx-version-min=12.0 -c $< -o $@
 

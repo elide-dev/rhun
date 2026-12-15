@@ -10,4 +10,5 @@ test {
     _ = @import("release.zig");
     _ = @import("pgp.zig");
     _ = @import("provenance.zig");
+    _ = @import("immutable.zig");
 }

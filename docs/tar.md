@@ -1,7 +1,7 @@
 # Compressed tar distributions
 
 A descriptor can offer `tzst` (Zstandard), `txz` (XZ) and `tgz` (gzip) alongside `zip`. Give
-each file its own row, compressed length and SHA-256. For example, this excerpt
+each file its own row, compressed length and digest. For example, this excerpt
 describes Elide 1.7.0-rc.1 for Apple Silicon.
 
 ```text
@@ -9,7 +9,7 @@ macos arm64 base default txz 431393568 4ad87378183c67a71015c7e4524fda3950fc8a915
 contents 1726 1634747984 LICENSE.txt,README.txt,bin,conf,doc,include,lib,release
 ```
 
-The installer estimates download and extraction time for compatible rows.
+The installer estimates download and extraction time for compatible rows. Among formats within 15% of the fastest estimate, Rhun prefers Zstandard, then XZ, gzip and ZIP. Stored and compressed ZIPs share the same priority.
 Use `--installer-format=tzst`, `--installer-format=txz`, `--installer-format=tgz`
 or `--installer-format=zip` to request a specific format. With
 `--archive FILE`, a matching filename suffix such as `.tar.zst`, `.tzst`,
@@ -63,7 +63,7 @@ Use `--jobs 1` to stream sequentially with lower memory use. Single frames,
 single XZ blocks, streams with XZ blocks larger than 192 MiB and gzip members
 also decode sequentially.
 
-Rhun verifies SHA-256 before decompression. It streams regular files into a
+Rhun verifies the archive digest before decompression. It streams regular files into a
 private staging tree, checks the completed inventory, and creates symbolic
 links last. All three codecs are built into the installer. Users need no
 system `tar`, `zstd`, `xz` or `gzip` command. The build uses zlib and pins

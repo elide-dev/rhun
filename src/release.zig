@@ -214,21 +214,22 @@ fn distribution(r: *a.Release, line: Bytes) bool {
     }
     format = @import("selection.zig").archiveFormat(format) orelse format;
     const size = decimal(u32, fields.next() orelse return false) orelse return false;
-    const sha = fields.next() orelse return false;
+    const pin = @import("digest.zig").parse(fields.next() orelse return false) orelse return false;
     const url = fields.next() orelse return false;
     if (fields.next() != null or !oneOf(os, &.{ "linux", "macos", "windows" }) or
         !oneOf(arch, &.{ "amd64", "arm64" }) or
         !(eq(cpu, "base") or (eq(cpu, "avx2") and eq(arch, "amd64"))) or
         !identifier(flavor) or mem.startsWith(u8, flavor, "with-") or @import("cli.zig").lookup(flavor) != null or size == 0 or size == std.math.maxInt(u32) or
-        !digest(sha) or !mem.startsWith(u8, url, "https://") or url.len <= 8 or
+        !mem.startsWith(u8, url, "https://") or url.len <= 8 or
         mem.findScalar(u8, "/?#:", url[8]) != null or mem.findAny(u8, url, "@\\") != null) return false;
     for (url) |c| if (c < 33 or c > 126) return false;
     if (!copy(&asset.os, os) or !copy(&asset.arch, arch) or !copy(&asset.cpu, cpu) or
         !copy(&asset.flavor, flavor) or !copy(&asset.format, format) or
-        !copy(&asset.sha, sha) or !copy(&asset.url, url)) return false;
+        !copy(&asset.sha, pin.hex) or !copy(&asset.url, url)) return false;
     asset.size = size;
+    asset.blake3 = pin.blake3;
     if (!oneOf(format, &.{ "zip", "store", "txz", "tgz", "tzst" }) and
-        (!native(asset) or asset.component[0] != 0)) return false;
+        (!native(asset) or asset.component[0] != 0 or pin.blake3)) return false;
 
     // Bandwidth and CPU may select variants, never the installation method.
     for (r.assets[0..r.count]) |*other| {
@@ -276,7 +277,7 @@ fn descriptor(data: []u8, r: *a.Release) bool {
     var lines = Lines{ .rest = data };
     if (!branding(r, lines.next() orelse return false)) return false;
     while (lines.next()) |line| {
-        if (r.proof != null) return false;
+        if (r.proof != null or (r.release_bundle != null and !mem.startsWith(u8, line, "@github-v1 "))) return false;
         if (mem.startsWith(u8, line, "destination xdg ")) {
             if (!destination(r, line["destination xdg ".len..])) return false;
         } else if (mem.startsWith(u8, line, "launcher ") or mem.startsWith(u8, line, "manifest ")) {
@@ -299,7 +300,11 @@ fn descriptor(data: []u8, r: *a.Release) bool {
             if (asset.github[0] != 0 or !copy(&asset.github, url)) return false;
         } else if (mem.startsWith(u8, line, "contents ")) {
             if (r.count == 0 or !contents(&r.assets[r.count - 1], line["contents ".len..])) return false;
+        } else if (mem.startsWith(u8, line, "@github-release-v1 ")) {
+            if (r.count == 0) return false;
+            r.release_bundle = line["@github-release-v1 ".len..].ptr;
         } else if (mem.startsWith(u8, line, "@github-v1 ")) {
+            for (r.assets[0..r.count]) |asset| if (asset.blake3) return false;
             r.proof = line.ptr;
         } else {
             if (!distribution(r, line)) return false;

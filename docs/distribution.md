@@ -75,7 +75,7 @@ For authenticated downloads, supply an [asset API URL](https://docs.github.com/e
   run: sh ./installer.exe --github --tool-cache --github-actions --with-python --no-path --prefix "$RUNNER_TEMP/elide"
 ```
 
-Use `--tool-cache` to store verified downloads under `$RUNNER_TOOL_CACHE/rhun-archives-v1/<sha256>`. This requires an absolute runner cache directory. Hits still undergo size and SHA-256 checks before extraction. An existing entry with an incorrect digest stops installation. Remove the corrupt entry before retrying. Reuse depends on whether the runner retains that directory. This cache stores archives only and creates no executable tool registrations.
+Use `--tool-cache` to store verified downloads under `$RUNNER_TOOL_CACHE/rhun-archives-v1/<sha256>`. BLAKE3 archives use `blake3-<hex>` in the same directory. This requires an absolute runner cache directory. Hits still undergo length and digest checks before extraction. An existing entry with an incorrect digest stops installation. Remove the corrupt entry before retrying. Reuse depends on whether the runner retains that directory. This cache stores archives only and creates no executable tool registrations.
 
 ## Serve from S3
 

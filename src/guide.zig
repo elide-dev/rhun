@@ -2,6 +2,7 @@
 // trust decisions. Only the presentation layer changes with the terminal.
 const std = @import("std");
 const a = @import("abi.zig");
+const immutable = @import("immutable.zig");
 const assetUrl = @import("fetch.zig").assetUrl;
 const c = @import("libc.zig");
 const options = @import("options");
@@ -107,10 +108,12 @@ export fn help(app: a.Presentation) void {
     }
     p.row("Install", "");
     p.row("-y, --yes, --noninteractive", "Run without questions (default).");
-    p.row("--install-digest SHA256", "Also require this SHA-256 for the base archive.");
+    p.row("--install-digest HASH", "Pin the base archive by SHA-256 or blake3:HEX.");
     if (native) p.row("--allow-native", "Open the verified GUI. Admin approval may follow.");
-    p.row("--archive FILE", "Use a local copy with the expected SHA-256.");
+    p.row("--archive FILE", "Use a local copy with the expected digest.");
     p.row("--require-attestation", "Require signed stage and upstream proof.");
+    p.row("--release-bundle FILE", "Verify a local GitHub release bundle offline.");
+    p.row("--require-release-attestation", "Require GitHub release proof for every selection.");
     if (r.interactive) p.row("--interactive", "Review choices and confirm in a human terminal.");
     if (portable) {
         if (native) p.row("Archive installs", "");
@@ -206,10 +209,11 @@ fn writePlan(plan: *const a.Plan, route: Str, native: bool) !void {
         .preserve_installer = plan.preserve,
         .jobs = app.jobs,
         .bytes = asset.size,
-        .sha256 = c.span(&asset.sha),
         .signed = app.signed_stage,
         .attested = r.attested,
         .trusted_attestation = app.signed_stage and r.attested,
+        .verified_release = immutable.identity(r),
+        .release_subject = immutable.subject(asset),
         .source = if (r.attested) c.span(&r.source) else null,
         .commit = if (r.attested) c.span(&r.commit) else null,
         .url = c.span(assetUrl(asset)),
@@ -221,20 +225,26 @@ fn writePlan(plan: *const a.Plan, route: Str, native: bool) !void {
         .register = integration.reg,
         .integration = if (native) null else c.span(&integration.summary),
     });
+    try json.objectField(if (asset.blake3) "blake3" else "sha256");
+    try json.write(c.span(&asset.sha));
     try json.objectField("components");
     try json.beginArray();
     for (plan.components[0..plan.component_count], 0..) |ptr, i| {
         const component: *const a.Asset = ptr;
         const archive = plan.component_archives[i];
         if (!std.unicode.utf8ValidateSlice(c.span(archive))) a.die("JSON plans require UTF-8 paths");
-        try json.write(.{
+        try json.beginObject();
+        try json.objectField(if (component.blake3) "blake3" else "sha256");
+        try json.write(c.span(&component.sha));
+        try fields(&json, .{
             .name = c.span(&component.component),
             .format = c.span(&component.format),
             .bytes = component.size,
-            .sha256 = c.span(&component.sha),
+            .release_subject = immutable.subject(component),
             .url = c.span(assetUrl(component)),
             .archive = optional(archive),
         });
+        try json.endObject();
     }
     try json.endArray();
     if (native) {
@@ -287,7 +297,7 @@ export fn describe(plan: *const a.Plan, json: bool) void {
     if (json) return writePlan(plan, route, native) catch a.die("cannot write JSON plan");
 
     _ = c.printf("%s %s | %s-%s %s | %s %s | %d workers\n", &r.name, &r.version, &asset.os, &asset.arch, &asset.cpu, &asset.flavor, &asset.format, app.jobs);
-    _ = c.printf("%s\n%llu bytes | SHA-256 %s\n", assetUrl(asset), asset.size, &asset.sha);
+    _ = c.printf("%s\n%llu bytes | %s %s\n", assetUrl(asset), asset.size, @import("digest.zig").label(asset), &asset.sha);
     if (plan.archive != null) {
         const format: Str = if (c.eq(&asset.format, "zip")) "ZIP" else &asset.format;
         _ = c.printf("Local %s: %s\n", format, plan.archive);
@@ -295,7 +305,7 @@ export fn describe(plan: *const a.Plan, json: bool) void {
     if (asset.libc[0] != 0) _ = c.printf("Linux libc: %s\n", &asset.libc);
     for (plan.components[0..plan.component_count], 0..) |ptr, i| {
         const part: *const a.Asset = ptr;
-        _ = c.printf("Component %s: %s (%llu bytes)\n%s\nSHA-256 %s\n", &part.component, &part.format, part.size, plan.component_archives[i] orelse assetUrl(part), &part.sha);
+        _ = c.printf("Component %s: %s (%llu bytes)\n%s\n%s %s\n", &part.component, &part.format, part.size, plan.component_archives[i] orelse assetUrl(part), @import("digest.zig").label(part), &part.sha);
     }
     if (plan.preserve) _ = c.puts("Keep verified downloads in the current directory.");
     if (!native and r.manifest[0] != 0) _ = c.printf("Replace files listed in %s and preserve other files.\n", &r.manifest);
@@ -305,6 +315,9 @@ export fn describe(plan: *const a.Plan, json: bool) void {
         const trust: Str = if (app.signed_stage) "" else " (untrusted keys)";
         _ = c.printf("GitHub provenance: %s @ %s%s\n", &r.source, &r.commit, trust);
     } else _ = c.puts("Upstream provenance: absent");
+    if (r.release_repository[0] != 0) {
+        _ = c.printf("Verified GitHub release %s @ %s\n", &r.release_repository, &r.release_tag);
+    }
     if (native) {
         _ = c.printf("Required %s: %s\n", questions.publisherType(asset), &asset.publisher);
         _ = c.printf("Native handoff: %s\n", questions.nativeAction(asset));

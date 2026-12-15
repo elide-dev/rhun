@@ -1,10 +1,11 @@
-//! At most one archive is mapped at a time. Background GETs into private
+//! At most one archive is mapped at a time. Background reads and GETs into private
 //! spool files reserve one job each from foreground ranges or extraction.
 const std = @import("std");
 const a = @import("abi.zig");
 const c = @import("libc.zig");
 const os = @import("os.zig");
 const fetch = @import("fetch.zig");
+const Hasher = @import("artifact.zig").Hasher;
 const events = @import("events.zig");
 const Str = [*c]const u8;
 const Atomic = std.atomic.Value;
@@ -12,20 +13,16 @@ const Atomic = std.atomic.Value;
 extern fn stage_start(c_uint, a.Worker) bool;
 extern fn stage_join(c_uint) void;
 extern fn stage_open_payload(Str) c_int;
-extern fn stage_hash(c_uint) *anyopaque;
-extern fn mbedtls_sha256_init(*anyopaque) void;
-extern fn mbedtls_sha256_starts(*anyopaque, c_int) c_int;
-extern fn mbedtls_sha256_update(*anyopaque, [*]const u8, usize) c_int;
-extern fn mbedtls_sha256_finish(*anyopaque, [*]u8) c_int;
-extern fn mbedtls_sha256_free(*anyopaque) void;
-extern fn pread(c_int, [*]u8, usize, i64) isize;
+extern fn stage_open_input(Str) c_int;
+extern fn stage_fifo(c_int) bool;
+extern fn stage_again() bool;
+extern fn stage_readable(c_int, c_int) c_int;
 
 const Pending = struct {
     asset: *const a.Asset = undefined,
     path: [1100]u8 = undefined,
     spool: fetch.Spool = .{ .fd = -1 },
-    verifying: Atomic(bool) = .init(false),
-    verified: Atomic(usize) = .init(0),
+    archive: Str = null,
     finished: Atomic(bool) = .init(false),
     running: bool = false,
     outcome: a.Outcome = a.DOWNLOAD_ERROR,
@@ -34,6 +31,7 @@ const Pending = struct {
 
 const lookahead = 3;
 var pending: [lookahead + 1]Pending = @splat(.{});
+var online = false;
 var limit: c_int = 0;
 var next: usize = 0;
 var failed = Atomic(c_uint).init(0);
@@ -43,44 +41,60 @@ pub fn aborted() bool {
     return failed.load(.acquire) != 0 or stopping.load(.monotonic);
 }
 
-// Slot zero is always the foreground. A lookahead worker verifies the exact
-// file descriptor it filled; the main thread maps that descriptor read-only
-// only after joining it. No second full archive buffer or reopen is needed.
-pub fn verify(asset: *const a.Asset, bytes: []const u8, slot: c_uint) ?Str {
-    const ctx = stage_hash(slot);
-    const problem = "SHA-256 failed";
-    mbedtls_sha256_init(ctx);
-    defer mbedtls_sha256_free(ctx);
-    if (mbedtls_sha256_starts(ctx, 0) != 0) return problem;
+// Poll named pipes even for the EOF check. A signal or a failure in
+// another slot must stop a stalled reader without waiting for its writer.
+fn readChunk(src: c_int, fifo: bool, out: []u8) isize {
+    while (c.interrupted() == 0) {
+        if (fifo) {
+            const ready = stage_readable(src, 100);
+            if (ready == 0 or (ready < 0 and os.os_errno() == os.EINTR)) continue;
+            if (ready < 0) return -1;
+        }
+        const n = c.read(src, out.ptr, out.len);
+        if (n >= 0 or (os.os_errno() != os.EINTR and !(fifo and stage_again()))) return n;
+    }
+    return -1;
+}
+
+// Foreground reads land directly in the mapping. Lookahead jobs use only
+// 64 KiB each, writing and hashing the same bytes before reusing the buffer.
+pub fn readLocal(path: Str, bytes: []u8, spool: ?*fetch.Spool, hasher: *Hasher) ?Str {
+    const src = stage_open_input(path);
+    if (src < 0) return "cannot open local archive";
+    defer _ = c.close(src);
+    const fifo = !c.isWindows() and stage_fifo(src);
+    const asset = hasher.asset;
     var scratch: [65536]u8 = undefined;
     var i: usize = 0;
     while (i < asset.size) {
-        if (c.interrupted() != 0) return problem;
-        const chunk = if (slot == 0) bytes[i..@min(bytes.len, i + (1 << 20))] else blk: {
-            const n = pread(pending[slot].spool.fd, &scratch, @min(scratch.len, asset.size - i), @intCast(i));
-            if (n < 0 and os.os_errno() == os.EINTR) continue;
-            if (n <= 0) return "cannot read downloaded component";
-            break :blk scratch[0..@intCast(n)];
-        };
-        if (mbedtls_sha256_update(ctx, chunk.ptr, chunk.len) != 0) return problem;
+        const dest = if (spool != null) scratch[0..@min(scratch.len, asset.size - i)] else bytes[i..@min(i + (1 << 20), bytes.len)];
+        const n = readChunk(src, fifo, dest);
+        if (n <= 0) return "wrong archive length or read error";
+        const chunk = dest[0..@intCast(n)];
+        if (spool) |file| {
+            if (!file.append(chunk, asset.size)) return "cannot stage local component";
+        }
+        if (!hasher.update(chunk)) return "archive digest failed";
         i += chunk.len;
-        if (slot == 0) a.ui_update(i) else pending[slot].verified.store(i, .monotonic);
-        events.progress(.verify, asset, i);
+        if (spool == null) a.ui_update(i);
+        events.progress(.read, asset, i);
     }
-    var hash: [32]u8 = undefined;
-    if (mbedtls_sha256_finish(ctx, &hash) != 0) return problem;
-    if (!std.mem.eql(u8, &std.fmt.bytesToHex(hash, .lower), c.span(&asset.sha))) return "SHA-256 mismatch";
+    var extra: [1]u8 = undefined;
+    if (readChunk(src, fifo, &extra) != 0) return "wrong archive length or read error";
     return null;
 }
 
-fn fail(slot: c_uint, outcome: a.Outcome, reason: Str) void {
+fn fail(slot: c_uint, phase: events.Phase, reason: Str) void {
     if (c.interrupted() != 0 or failed.cmpxchgStrong(0, slot, .acq_rel, .acquire) != null) return;
     const p = &pending[slot];
-    p.outcome = outcome;
+    p.outcome = if (phase == .download) a.DOWNLOAD_ERROR else a.VERIFY_ERROR;
     p.reason = reason;
-    if (outcome == a.VERIFY_ERROR) {
-        events.fail(.verify, p.asset, .verify);
-    } else events.fail(.download, p.asset, .download);
+    events.fail(phase, p.asset, switch (phase) {
+        .read => .read,
+        .download => .download,
+        .verify => .verify,
+        else => unreachable,
+    });
 }
 
 // Keep join handles separate so a worker finishing out of order can return
@@ -91,33 +105,36 @@ fn worker(index: ?*anyopaque) callconv(.c) ?*anyopaque {
     const slot: c_uint = @intCast(@intFromPtr(index) - background);
     const p = &pending[slot];
     defer p.finished.store(true, .release);
-    if (!fetch.prefetch(p.asset, &p.spool)) {
-        fail(slot, a.DOWNLOAD_ERROR, "component download failed");
+    var hasher = Hasher.init(p.asset, slot);
+    if (p.archive != null) {
+        if (readLocal(p.archive, &.{}, &p.spool, &hasher)) |reason| {
+            fail(slot, if (hasher.failed) .verify else .read, reason);
+            return null;
+        }
+    } else if (!fetch.prefetch(p.asset, &p.spool, &hasher)) {
+        fail(slot, if (hasher.failed) .verify else .download, if (hasher.failed) "archive digest failed" else "component download failed");
         return null;
     }
-    events.complete(.download, p.asset);
-    if (c.interrupted() != 0) return null;
-    events.begin(.verify, p.asset, p.asset.size);
-    p.verifying.store(true, .release);
-    if (verify(p.asset, "", slot)) |reason| {
-        fail(slot, a.VERIFY_ERROR, reason);
-    } else events.complete(.verify, p.asset);
+    events.complete(if (p.archive != null) .read else .download, p.asset);
+    if (c.interrupted() == 0) {
+        if (hasher.finish()) |reason| fail(slot, .verify, reason);
+    }
     return null;
 }
 
-// Local files and cache hits stay in the foreground. A slot's spool remains
-// reserved until consumed, even if its job has already been reclaimed.
+// A slot's private spool remains reserved until consumed, even when the
+// worker has already returned its job to the foreground.
 fn fill(plan: *const a.Plan, tmp: Str, slot: c_uint) void {
-    while (next < plan.component_count and plan.component_archives[next] != null) next += 1;
     if (next == plan.component_count or c.interrupted() != 0) return;
     const p = &pending[slot];
-    p.* = .{ .asset = plan.components[next] };
+    p.* = .{ .asset = plan.components[next], .archive = plan.component_archives[next] };
     next += 1;
     _ = c.snprintf(&p.path, p.path.len, "%s/payload-%zu", tmp, next);
-    events.begin(.download, p.asset, p.asset.size);
+    const phase: events.Phase = if (p.archive != null) .read else .download;
+    events.begin(phase, p.asset, p.asset.size);
     p.spool.fd = stage_open_payload(&p.path);
-    if (p.spool.fd < 0 or !stage_start(background + slot, worker)) {
-        fail(slot, a.DOWNLOAD_ERROR, "cannot start component download");
+    if (p.spool.fd < 0 or (!c.isWindows() and c.unlink(&p.path) != 0) or !stage_start(background + slot, worker)) {
+        fail(slot, phase, "cannot start component transfer");
         return;
     }
     p.running = true;
@@ -127,8 +144,8 @@ fn fill(plan: *const a.Plan, tmp: Str, slot: c_uint) void {
 pub fn start(plan: *const a.Plan, tmp: Str) bool {
     var remote = plan.archive == null;
     for (plan.component_archives[0..plan.component_count]) |archive| remote = remote or archive == null;
-    if (!remote) return true;
-    if (!fetch.beginBatch()) return false;
+    if (remote and !fetch.beginBatch()) return false;
+    online = remote;
     limit = a.jobs;
     const count: usize = @intCast(@min(lookahead, limit - 1));
     for (0..count) |i| fill(plan, tmp, @intCast(i + 1));
@@ -156,20 +173,14 @@ pub fn reclaim() void {
 pub fn take(plan: *const a.Plan, tmp: Str, asset: *const a.Asset, path: *[1100]u8) ?c_int {
     for (&pending, 0..) |*p, slot| {
         if (p.spool.fd < 0 or p.asset != asset) continue;
-        while (!p.finished.load(.acquire) and !p.verifying.load(.acquire) and c.interrupted() == 0) {
-            a.ui_update(p.spool.received.load(.monotonic));
-            _ = c.usleep(16000);
-        }
-        if (p.verifying.load(.acquire)) {
-            a.ui_update(asset.size);
-            a.ui_phase(a.VERIFY, asset.size);
-        }
         while (!p.finished.load(.acquire) and c.interrupted() == 0) {
-            a.ui_update(p.verified.load(.monotonic));
+            a.ui_update(p.spool.received.load(.monotonic));
             _ = c.usleep(16000);
         }
         join(slot);
         if (c.interrupted() != 0) return -1;
+        a.ui_update(asset.size);
+        a.ui_phase(a.VERIFY, asset.size);
         a.ui_update(asset.size);
         const fd = p.spool.fd;
         p.spool.fd = -1;
@@ -189,7 +200,7 @@ pub fn finish() ?Str {
         join(i);
         if (p.spool.fd >= 0) _ = c.close(p.spool.fd);
     }
-    fetch.endBatch();
+    if (online) fetch.endBatch();
     a.jobs = limit;
     limit = 0;
     stopping.store(false, .monotonic);

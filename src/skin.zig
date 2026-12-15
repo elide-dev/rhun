@@ -187,7 +187,7 @@ fn heading(canvas: *Canvas, frame: *const a.Frame) void {
         std.fmt.bufPrint(&host, "{s}-{s}   {s}{s}{s}{s}", .{
             c.span(&asset.os), c.span(&asset.arch), variant, if (component.len == 0) "" else " + ", component, if (app.preview) "   PREVIEW" else "",
         }) catch unreachable,
-        if (!app.signed_stage) "Unsigned development build" else if (release.attested) "Attestation verified" else "OpenPGP verified",
+        if (!app.signed_stage) "Unsigned development build" else if (release.attested) "Attestation verified" else if (release.release_repository[0] != 0) "Release verified" else "OpenPGP verified",
     };
     var art = @min(canvas.width - 34, 38);
     for (labels) |label| art = @min(art, canvas.width -| (label.len + 6));
@@ -259,7 +259,7 @@ fn stats(canvas: *Canvas, frame: *const a.Frame) void {
             canvas.text(c.span(&left));
         },
         else => {
-            if (frame.phase == a.VERIFY) canvas.text("SHA-256  ");
+            if (frame.phase == a.VERIFY) canvas.text(if (frame.app.asset.*.blake3) "BLAKE3   " else "SHA-256  ");
             if (frame.total < 100000) {
                 _ = c.snprintf(&left, left.len, "%zu / %zu B", frame.done, frame.total);
             } else {

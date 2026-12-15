@@ -39,8 +39,8 @@ def interrupt(app, raw, tools, sig, *options):
                     time.sleep(0.01)
             assert os.write(writer, raw[:256]) == 256
             assert any(root.glob("s.*/a")), "expected the bundled loader"
-            payload, = root.glob("*/payload")
-            assert payload.stat().st_size == len(raw)
+            # The open payload is already unlinked while its bytes are staged.
+            assert not list(root.glob("*/payload"))
             os.killpg(proc.pid, sig)
             stdout, stderr = proc.communicate(timeout=5)
             assert proc.returncode != 0 and b"Cancelled." in stderr, (sig, stdout, stderr)

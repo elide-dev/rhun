@@ -1,8 +1,7 @@
 // The native C compiler owns target-dependent macros, intrinsics and
 // opaque libc data structures. Installer policy lives in stage.zig.
 #include "seal.h"
-#include <mbedtls/sha256.h>
-#include <poll.h>
+#include <sys/select.h>
 #include <pthread.h>
 #include <sys/mman.h>
 #ifdef RHUN_MACOS
@@ -12,6 +11,7 @@
 asm(".pushsection .rodata\n.globl licenses\n"
     "licenses:\n.incbin \"build/curl-8.24.0/COPYING\"\n"
     ".incbin \"build/tls/LICENSE\"\n"
+    ".incbin \"build/hash/LICENSE\"\n"
     ".incbin \"build/deflate/COPYING\"\n"
     ".incbin \"build/zstd/LICENSE\"\n"
     ".incbin \"build/xz/COPYING\"\n.byte 0\n.popsection");
@@ -33,7 +33,6 @@ int stage_readable(int, int);
 unsigned char *stage_map(int, size_t, bool);
 bool stage_start(unsigned, void *(*)(void *));
 void stage_join(unsigned);
-mbedtls_sha256_context *stage_hash(unsigned);
 
 int stage_cores(void) { return sysconf(_SC_NPROCESSORS_ONLN); }
 bool stage_avx2(void) {
@@ -56,7 +55,10 @@ void stage_remove_tree(const char *path) {
   rmrf(path);
 #endif
 }
-int stage_open_input(const char *path) { return open(path, O_RDONLY); }
+// A worker waiting for a FIFO writer must be able to join on cancellation.
+int stage_open_input(const char *path) {
+  return open(path, O_RDONLY | O_NONBLOCK);
+}
 int stage_open_payload(const char *path) {
   return open(path, O_RDWR | O_CREAT | O_EXCL, 0600);
 }
@@ -66,8 +68,16 @@ bool stage_fifo(int fd) {
 }
 bool stage_again(void) { return errno == EAGAIN; }
 int stage_readable(int fd, int ms) {
-  struct pollfd input = {fd, POLLIN, 0};
-  return poll(&input, 1, ms);
+  // Darwin poll can miss a writer disconnect on an empty named pipe.
+  if (fd < 0 || fd >= FD_SETSIZE) {
+    errno = EINVAL;
+    return -1;
+  }
+  fd_set input;
+  FD_ZERO(&input);
+  FD_SET(fd, &input);
+  struct timeval timeout = {ms / 1000, (ms % 1000) * 1000};
+  return select(fd + 1, &input, NULL, NULL, &timeout);
 }
 unsigned char *stage_map(int fd, size_t size, bool writable) {
   void *p = mmap(NULL, size, writable ? PROT_READ | PROT_WRITE : PROT_READ,
@@ -85,8 +95,4 @@ bool stage_start(unsigned i, void *(*worker)(void *)) {
 void stage_join(unsigned i) {
   if (pthread_join(workers[i], NULL))
     abort(); // Never release a payload while a worker can still access it.
-}
-mbedtls_sha256_context *stage_hash(unsigned i) {
-  static mbedtls_sha256_context hash[1 + 3];
-  return &hash[i];
 }

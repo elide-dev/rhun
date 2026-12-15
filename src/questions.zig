@@ -163,7 +163,7 @@ fn method(plan: *const a.Plan) bool {
     var count: usize = 1;
     var mise: ?usize = null;
     var apt: ?usize = null;
-    if (c.eq(&r.name, "Elide") and plan.archive == null and !plan.require_attestation and plan.home != null and plan.component_count == 0) {
+    if (c.eq(&r.name, "Elide") and plan.archive == null and !plan.require_attestation and r.release_repository[0] == 0 and plan.home != null and plan.component_count == 0) {
         if (discover("mise", .silent)) {
             count += 1;
             mise = count;
@@ -351,7 +351,7 @@ fn reviewAsset(asset: *const a.Asset, local: Str) void {
         _ = c.snprintf(&line, line.len, "TLS 1.3  /  %s", a.transport_policy());
         detail("Network", &line);
     }
-    detail("SHA-256", &asset.sha);
+    detail(@import("digest.zig").label(asset), &asset.sha);
 }
 
 fn review(plan: *const a.Plan) void {
@@ -371,6 +371,10 @@ fn review(plan: *const a.Plan) void {
     if (plan.preserve) detail("Downloads", "Keep verified archives in the current directory.");
     const trust_label: Str = if (!plan.app.signed_stage) "Unsigned development build" else if (r.attested) "OpenPGP signature and attestation verified" else "OpenPGP signature verified";
     detail("Installer", trust_label);
+    if (r.release_repository[0] != 0) {
+        _ = c.snprintf(&line, line.len, "%s @ %s", &r.release_repository, &r.release_tag);
+        detail("GitHub release verified", &line);
+    }
     if (r.attested) {
         const trust: Str = if (plan.app.signed_stage) "" else " (untrusted keys)";
         _ = c.snprintf(&line, line.len, "%s @ %s%s", &r.source, &r.commit, trust);

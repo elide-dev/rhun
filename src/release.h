@@ -10,7 +10,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define SLOT 32768
+#define SLOT 65536
 typedef struct {
   char os[16], arch[16], cpu[16], flavor[32], format[12];
   unsigned long long size;
@@ -19,6 +19,7 @@ typedef struct {
   unsigned entries;
   unsigned long long expanded;
   char roots[512], component[32], libc[24];
+  bool blake3, release_subject;
 } Asset;
 enum Question { METHOD, PATH_CHANGE, CLEANUP, CONFIRM, REPORT, QUESTION_COUNT };
 typedef struct {
@@ -26,6 +27,8 @@ typedef struct {
   char endpoint[512], project[129];
   char *proof;
   char source[160], commit[41];
+  char *release_bundle;
+  char release_repository[160], release_tag[128], release_commit[41];
   char questions[QUESTION_COUNT][128];
   char name[32], version[48];
   unsigned color, count;
