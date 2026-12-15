@@ -114,11 +114,12 @@ class Events(unittest.TestCase):
                         f"https://example.invalid/hello.zip\n{overlay}\n")
         app = self.root / "blake3.exe"
         run(BUILDER, desc, app)
-        args = ["--plan", "--json", "--no-banner", "--with-python"]
+        args = ["--plan", "--json", "--no-banner"]
         plan = json.loads(run(app, *args, "--install-digest", "blake3:" + digest))
         self.assertEqual(plan["blake3"], digest)
         self.assertNotIn("sha256", plan)
-        self.assertIn("sha256", plan["components"][0])
+        mixed = json.loads(run(app, *args, "--with-python"))
+        self.assertIn("sha256", mixed["components"][0])
         for bad in (digest, "sha256:" + digest, "blake3:" + digest.upper(), "other:" + digest):
             run(app, *args, "--install-digest", bad, ok=False)
         base = self.root / "PRIVATE-base.zip"

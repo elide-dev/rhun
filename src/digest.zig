@@ -34,3 +34,54 @@ pub fn algorithms(plan: *const a.Plan) [:0]const u8 {
     }
     return std.mem.span(label(base));
 }
+
+// Pins constrain the exact component set. They never select components or
+// add candidates. Bind by name so flag order cannot change overlay order.
+pub const ComponentPins = struct {
+    const Entry = struct { name: []const u8, value: []const u8 };
+    entries: [64]Entry = undefined,
+    count: usize = 0,
+
+    pub fn get(self: *const ComponentPins, name: []const u8) ?[]const u8 {
+        for (self.entries[0..self.count]) |entry| {
+            if (std.mem.eql(u8, entry.name, name)) return entry.value;
+        }
+        return null;
+    }
+
+    pub fn add(self: *ComponentPins, text: []const u8) bool {
+        const colon = std.mem.findScalar(u8, text, ':') orelse return false;
+        const name = text[0..colon];
+        const value = text[colon + 1 ..];
+        if (name.len == 0 or self.count == self.entries.len or self.get(name) != null) return false;
+        if (value.len == 64 or parse(value) == null) return false;
+        self.entries[self.count] = .{ .name = name, .value = value };
+        self.count += 1;
+        return true;
+    }
+
+    pub fn covers(self: *const ComponentPins, components: []const []const u8) bool {
+        if (self.count != components.len) return false;
+        for (components) |name| if (self.get(name) == null) return false;
+        return true;
+    }
+};
+
+test "pins bind by component name, never position or digest alone" {
+    var pins = ComponentPins{};
+    const hash = "3" ** 64;
+    const expect = std.testing.expect;
+    for ([_][]const u8{ "abc", "python:" ++ hash, "python:sha256:xx", "python:sha512:" ++ hash, ":sha256:" ++ hash }) |bad|
+        try expect(!pins.add(bad));
+    try expect(pins.add("python:sha256:" ++ hash));
+    try expect(!pins.add("python:blake3:" ++ hash));
+    try expect(!pins.add("python:sha256:" ++ hash));
+    try expect(!pins.covers(&.{ "python", "tools" }));
+    try expect(pins.add("tools:blake3:" ++ hash));
+    try expect(!pins.covers(&.{ "other", "python" }));
+    try expect(pins.covers(&.{ "tools", "python" }));
+    var asset = std.mem.zeroes(a.Asset);
+    @memcpy(asset.sha[0..64], hash);
+    try expect(matches(&asset, pins.get("python").?));
+    try expect(!matches(&asset, pins.get("tools").?));
+}

@@ -109,6 +109,7 @@ export fn help(app: a.Presentation) void {
     p.row("Install", "");
     p.row("-y, --yes, --noninteractive", "Run without questions (default).");
     p.row("--install-digest HASH", "Pin the base archive by SHA-256 or blake3:HEX.");
+    if (portable) p.row("--component-digest PIN", "Pin each --with-NAME by NAME:sha256:HEX or NAME:blake3:HEX.");
     if (native) p.row("--allow-native", "Open the verified GUI. Admin approval may follow.");
     p.row("--archive FILE", "Use a local copy with the expected digest.");
     p.row("--require-attestation", "Require signed stage and upstream proof.");

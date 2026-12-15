@@ -194,6 +194,7 @@ const Flags = struct {
     variant: Str = "default",
     request: selection.Request = .{},
     components: [64][]const u8 = @splat(""),
+    pins: digest.ComponentPins = .{},
     noninteractive: bool = false,
     debug: bool = false,
     trace: bool = false,
@@ -278,7 +279,7 @@ fn arguments(args: []const [*c]u8, plan: *a.Plan) Flags {
             },
             .register => plan.integration.reg = true,
             .@"no-proxy" => f.no_proxy = true,
-            .skin, .shell, .proxy, .prefix, .archive, .jobs, .mbps, .libc, .@"install-dir", .@"install-digest", .@"installer-format", .@"release-bundle" => {
+            .skin, .shell, .proxy, .prefix, .archive, .jobs, .mbps, .libc, .@"install-dir", .@"install-digest", .@"component-digest", .@"installer-format", .@"release-bundle" => {
                 const v = value orelse blk: {
                     i += 1;
                     if (i >= args.len or args[i][0] == 0 or c.strncmp(args[i], "--", 2) == 0 or eq(args[i], "-h") or eq(args[i], "-y"))
@@ -310,6 +311,9 @@ fn arguments(args: []const [*c]u8, plan: *a.Plan) Flags {
                         if (f.request.format.len != 0) die("choose one archive format");
                         f.request.format = selection.archiveFormat(c.span(v)) orelse die("choose one archive format");
                     },
+                    .@"component-digest" => {
+                        if (!f.pins.add(c.span(v))) die("expected one --component-digest=NAME:sha256:HEX or NAME:blake3:HEX per component");
+                    },
                     .@"install-digest" => {
                         if (f.request.digest.len != 0 or digest.parse(c.span(v)) == null) die("expected a single lowercase SHA-256 or blake3:HEX digest");
                         f.request.digest = c.span(v);
@@ -327,6 +331,11 @@ fn arguments(args: []const [*c]u8, plan: *a.Plan) Flags {
             },
         }
         if (value != null) die("unexpected option value");
+    }
+    if (f.pins.count != 0 or (f.request.digest.len != 0 and plan.component_count != 0)) {
+        if (f.request.digest.len == 0 or !f.pins.covers(f.components[0..plan.component_count]))
+            die("pin the base with --install-digest and every requested component with --component-digest");
+        if (!app.signed_stage) die("component pins require a signed installer");
     }
     if (f.trace) app.plain = true;
     if (f.actions and f.jsonl) die("choose one installation output mode");
@@ -599,7 +608,7 @@ fn execute(plan: *a.Plan, f: Flags) c_int {
         }
     }
     const choices = choicesFor(request, system, arch, f.variant, plan.archive);
-    const offline = mode == .plan or mode == .preview or plan.archive != null or plan.interactive or f.tool_cache or r.release_repository[0] != 0;
+    const offline = f.pins.count != 0 or mode == .plan or mode == .preview or plan.archive != null or plan.interactive or f.tool_cache or r.release_repository[0] != 0;
     var mbps = f.mbps;
     if (choices.count > 1 and mbps == 0) {
         os_ignore_pipe();
@@ -609,7 +618,7 @@ fn execute(plan: *a.Plan, f: Flags) c_int {
     if (f.debug or f.trace) _ = c.fprintf(c.stderr(), "Selected %s-%s %s %s %s (%llu bytes), %d workers\n", system, arch, &best.flavor, &best.libc, &best.format, best.size, jobs);
     for (f.components[0..plan.component_count], 0..) |component, i| {
         request.component = component;
-        request.digest = "";
+        request.digest = f.pins.get(component) orelse "";
         request.libc = if (best.libc[0] == 'g') "glibc" else c.span(&best.libc);
         const archive = plan.component_archives[i];
         if ((plan.archive == null) != (archive == null)) die("supply --archive FILE and --with-NAME=FILE together for an offline installation");
@@ -618,7 +627,7 @@ fn execute(plan: *a.Plan, f: Flags) c_int {
             os_ignore_pipe();
             mbps = a.sample_mbps(candidates.pick(100, jobs).?);
         }
-        plan.components[i] = candidates.pick(if (mbps == 0) 100 else mbps, jobs) orelse die("unsupported component for selected distribution");
+        plan.components[i] = candidates.pick(if (mbps == 0) 100 else mbps, jobs) orelse die(if (request.digest.len != 0) "pinned digest does not match a compatible component" else "unsupported component for selected distribution");
     }
     const native = a.native_asset(best);
     if (f.allow_native and !native) die("--allow-native requires a native distribution");

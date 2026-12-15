@@ -352,6 +352,94 @@ class Transport(unittest.TestCase):
                     os.killpg(process.pid, signal.SIGKILL)
                     process.wait()
 
+    def test_component_pins(self):
+        import tarfile
+        from native_descriptor import signing_key
+
+        # The gzip overlay wins on slow links. Its ZIP alternative would
+        # normally win with more workers on a fast link.
+        content = hashlib.shake_256(b"component").digest(8192) * 2
+        tar = io.BytesIO()
+        with tarfile.open(fileobj=tar, mode="w:gz", format=tarfile.USTAR_FORMAT) as bundle:
+            info = tarfile.TarInfo("python")
+            info.size = len(content)
+            bundle.addfile(info, io.BytesIO(content))
+        other = io.BytesIO()
+        with zipfile.ZipFile(other, "w") as bundle:
+            bundle.writestr("python", content)
+        with (TemporaryDirectory(dir=self.root) as tmp,
+              serve(self.root, payload=self.payload) as base,
+              serve(self.root, payload=tar.getvalue()) as overlay,
+              serve(self.root, payload=other.getvalue()) as alternate):
+            root = Path(tmp)
+            app, desc, prepared = root / "app.exe", root / "input", root / "prepared"
+
+            def row(server, name, component=""):
+                data = server.payload
+                return (f"{component}{OS} {ARCH} base default {name} {len(data)} "
+                        f"{hashlib.sha256(data).hexdigest()} {server.url}/app.{name}\n")
+
+            desc.write_text("Example 1 39\n" + row(base, "zip") +
+                            row(overlay, "tgz", "component python ") +
+                            row(alternate, "zip", "component python ") +
+                            row(alternate, "zip", "component tools "))
+            with signing_key(root) as (key, sign):
+                run(self.builder, "--prepare", key, desc, prepared)
+                run(self.builder, "--seal", key, prepared, sign(prepared), app)
+            args = ["--plan", "--json", "--no-banner", "--with-python"]
+            plan = json.loads(run(app, *args, "--jobs=1", "--mbps=1"))
+            self.assertEqual((plan["format"], plan["components"][0]["format"]), ("zip", "tgz"))
+            fast = ["--jobs=8", "--mbps=100000", "--github"]
+            self.assertEqual(json.loads(run(app, *args, *fast))["components"][0]["format"], "zip")
+            base_pin = "--install-digest=sha256:" + plan["sha256"]
+            pin = "python:sha256:" + plan["components"][0]["sha256"]
+            part = "--component-digest=" + pin
+            locked = [part, "--with-python", base_pin]
+            approved = json.loads(run(app, *args, *fast, base_pin, "--component-digest", pin))
+            self.assertEqual(approved["components"], plan["components"])
+
+            env = dict(os.environ, RUNNER_TOOL_CACHE=tmp)
+            cache = root / "rhun-archives-v1"
+
+            def attempt(name, flags, ok):
+                dest = root / name
+                p = subprocess.run(["sh", app, "--no-proxy", "--prefix", dest, "--events=jsonl",
+                                    *flags], text=True, capture_output=True, env=env, timeout=25)
+                self.assertEqual(ok, not p.returncode, p.stderr)
+                self.assertEqual(dest.exists(), ok)
+                if ok:
+                    self.assertEqual((dest / "bin/tool").read_bytes(), self.file)
+                    self.assertEqual((dest / "python").read_bytes(), content)
+                return [json.loads(line) for line in p.stdout.splitlines()]
+
+            for flags in ([part, "--with-python"], [base_pin, "--with-python"], [part, base_pin],
+                          [*locked, "--with-tools"], [*locked, part], [*locked, part.replace("sha256:", "blake3:")],
+                          [base_pin, "--with-python", part.replace("python:", "unknown:")],
+                          [base_pin, "--with-python", part.replace("sha256:", "blake3:")],
+                          [base_pin, "--with-python", "--component-digest=python:sha256:" + "0" * 64]):
+                events = attempt("bad", [*flags, "--tool-cache"], False)
+                self.assertEqual([e["event"] for e in events], ["result"])
+                self.assertFalse(cache.exists())
+            self.assertFalse(base.requests or overlay.requests or alternate.requests)
+
+            attempt("online", [*fast, *locked, "--tool-cache"], True)
+            hits = attempt("cached", [*locked, "--tool-cache", "--jobs=1"], True)
+            self.assertFalse(any(e["phase"] == "download" for e in hits))
+            entry = cache / plan["components"][0]["sha256"]
+            entry.write_bytes(b"x" * entry.stat().st_size)
+            events = attempt("corrupt", [*locked, "--tool-cache"], False)
+            self.assertEqual(events[-1]["error"], "verify")
+            self.assertFalse(any(e["phase"] == "extract" and e["component"] == "python" for e in events))
+
+            base_file, extra = root / "local.zip", root / "python.tgz"
+            base_file.write_bytes(self.payload)
+            extra.write_bytes(overlay.payload)
+            local = [base_pin, "--archive", base_file, f"--with-python={extra}", part]
+            attempt("offline", local, True)
+            extra.write_bytes(b"x" * extra.stat().st_size)
+            self.assertEqual(attempt("tampered", local, False)[-1]["error"], "verify")
+            self.assertEqual([len(s.requests) for s in (base, overlay, alternate)], [1, 1, 0])
+
 
 if __name__ == "__main__":
     unittest.main()

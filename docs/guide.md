@@ -154,6 +154,21 @@ For portable archives where you control the checksum, **BLAKE3-256** can use SIM
 
 Rhun hashes the bytes it stages for extraction. The signed row selects one algorithm, even on a cache hit. Use `--trace` to see each backend. The JSON plan reports `sha256` or `blake3` for the base and each component. Installer signatures, stage checksums and native publisher checks retain their existing algorithms.
 
+### Pin the base and components
+
+For a signed installer, pass the approved base digest and one digest per requested component. The values can come from an independently checked plan.
+
+```sh
+sh ./installer.exe --with-python \
+  --install-digest="sha256:$BASE_SHA256" \
+  --component-digest="python:sha256:$PYTHON_SHA256" \
+  --no-path --no-telemetry --prefix "$HOME/tools/product"
+```
+
+Use `NAME:sha256:HEX` or `NAME:blake3:HEX` for each component. Repeat `--component-digest` for multiple names. A pinned install with components requires a signed installer and a complete set of pins. If you previously used only `--install-digest` with `--with-NAME`, add the component pins. Base-only and unpinned installs keep their existing behavior.
+
+A pin can only narrow the signed choices. The base and components can use different formats. Changing bandwidth, workers, mirrors or CPUs must still yield the approved digests. Rhun rejects missing, duplicate, extra and incompatible pins before probing a server or reading the cache. It checks the actual bytes even for local files and cache hits.
+
 ### Stable destinations and components
 
 Place these independent directives before the first distribution row to enable Elide's defaults.
@@ -601,6 +616,7 @@ For a new version, independently review the runtime commit and update `VERSION` 
 | `--events=jsonl` | Stream [versioned installation events](events.md) to stdout |
 | `--github-actions` · `--no-summary` | Emit [Actions workflow commands](actions.md). Add `--no-summary` to skip writing the job summary |
 | `--install-digest HASH` | Pin the base download to a specific descriptor digest |
+| `--component-digest PIN` | [Pin each selected component](#pin-the-base-and-components) by name, algorithm and digest |
 | `--preserve-installer` | Keep verified downloads by original filename in the current directory. Refuse to overwrite files |
 | `--debug` · `--trace` | Print selection details or include per-archive digests on stderr |
 | `--no-color` · `--no-banner` | Use plain output or skip the startup banner |

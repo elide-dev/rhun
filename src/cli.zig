@@ -25,6 +25,7 @@ pub const Option = enum {
     libc,
     @"install-dir",
     @"install-digest",
+    @"component-digest",
     @"installer-format",
     @"preserve-installer",
     @"allow-native",
