@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.12 (2026-12-18)
+
+**Rhun now sizes ZIP extraction buffers automatically on small runners.** The installer uses one thirty-second of physical memory, capped at 384 MiB across workers. On Linux it also respects visible cgroup memory limits. A 512 MiB container gets 16 MiB of ZIP output buffers without any changes to your workflow.
+
+* **[ZIP extraction](https://github.com/elide-dev/rhun/blob/0.12/docs/zip.md)** reuses archive paths and skips redundant directory creation. Use `--trace` to see the budget and selected decoders. Set `RHUN_ZIP_BUFFER_MIB=0` to stream every DEFLATE entry.
+* **[Compressed tar archives](https://github.com/elide-dev/rhun/blob/0.12/docs/tar.md)** use libdeflate for small gzip members, batch small Zstandard frames and check XZ CRC-64 eight bytes at a time. The portable installer uses zlib-ng for streaming gzip and ZIP. XZ batches now respect host memory limits.
+* **[Platform requirements](https://github.com/elide-dev/rhun/blob/0.12/docs/guide.md)** let publishers declare `macos>=12.3` or `windows>=10.0.19045` on a release row. Linux now enforces the declared glibc minimum even with `--libc=glibc`. If no compatible build is available, Rhun reports the requirement before downloading.
+
+[Download and verify the builder](https://github.com/elide-dev/rhun/blob/0.12/docs/releases.md#verify-a-download), then rebuild your installer. Prepare and sign a fresh descriptor for signed releases.
+
+[Changes](https://github.com/elide-dev/rhun/pull/48) · [Full comparison](https://github.com/elide-dev/rhun/compare/0.11...0.12)
+
 ## 0.11 (2026-12-15)
 
 **Rhun can start extracting a signed Zstandard archive while it downloads.** Publishers can add [ordered SHA-256 chunk digests](https://github.com/elide-dev/rhun/blob/0.11/docs/tar.md#overlap-authenticated-transfer-and-extraction) to the signed descriptor. Rhun checks each 4 MiB chunk before decoding it into a private tree. The whole archive must still pass verification before publication. Existing descriptors keep their current behavior.
