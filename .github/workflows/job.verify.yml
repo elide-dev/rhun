@@ -128,6 +128,11 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      - name: Rebuild both macOS slices against the Xcode 16.0 SDK
+        run: |
+          sdk=$(DEVELOPER_DIR=/Applications/Xcode_16.0.app/Contents/Developer xcrun --sdk macosx --show-sdk-path)
+          SDKROOT="$sdk" sh tests/macos_sdk.sh
+
   build:
     needs: macos
     name: Build on Linux x86-64
@@ -236,6 +241,9 @@ jobs:
           EXPECTED_TARGET: ${{ matrix.target }}
           EXPECTED_BUILDER: ${{ needs.build.outputs.digest }}
         run: python tests/ci.py build/rhun.exe build/elide-install.exe
+      - name: Test glibc floors and static fallback on CentOS 7, Debian 10 and Alpine 3.18
+        if: runner.os == 'Linux'
+        run: python tests/linux_compat.py
       - name: Check manifest upgrades on the native filesystem
         shell: bash
         run: |

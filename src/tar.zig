@@ -14,20 +14,46 @@ extern fn archive_extend(*anyopaque, u32) void;
 extern fn archive_close(*anyopaque) void;
 extern fn archive_read(*anyopaque, [*]u8, *u32, *u32) c_int;
 
+extern fn libdeflate_alloc_decompressor() ?*anyopaque;
+extern fn libdeflate_free_decompressor(*anyopaque) void;
+extern fn libdeflate_gzip_decompress_ex(*anyopaque, [*]const u8, usize, [*]u8, usize, *usize, *usize) c_int;
+
+// ISIZE describes only the last member, modulo 2^32. Treat it as a
+// speculative allocation hint and commit only after checking the full input.
+// libdeflate skips FHCRC, so headers with that flag always go through inflate.
+fn gzipBlock(data: Bytes) !?[]u8 {
+    if (data.len < 18 or data.len > 33 << 20 or data[3] & 2 != 0) return null;
+    const size = mem.readInt(u32, data[data.len - 4 ..][0..4], .little);
+    if (size == 0 or size > 32 << 20 or size > @import("zip_budget.zig").host().mib << 20) return null;
+    const d = libdeflate_alloc_decompressor() orelse return null;
+    defer libdeflate_free_decompressor(d);
+    const ptr: [*]u8 = @ptrCast(c.malloc(size) orelse return null);
+    var used: usize = undefined;
+    var written: usize = undefined;
+    const result = libdeflate_gzip_decompress_ex(d, data.ptr, data.len, ptr, size, &used, &written);
+    if (result == 0 and used == data.len) return ptr[0..written];
+    c.free(ptr);
+    if (result == 0 or result == 3) return null; // More members or insufficient space.
+    return invalid;
+}
+
+// Two full Zstandard blocks per refill, or eight DEFLATE history windows.
+pub const Scratch = [256 << 10]u8;
+
 pub const Stream = struct {
     decoder: ?*anyopaque = null,
     window: ?*@import("artifact.zig").Window = null,
     available: usize = 0,
     size: usize = 0,
     frames: @import("frames.zig").Frames = .{},
-    buf: *[65536]u8,
+    buf: *Scratch,
     pending: Bytes = "",
     ended: bool = false,
     expanded: usize = 0,
     path: [514]u8 = undefined,
     target: [512]u8 = undefined,
 
-    pub fn open(data: Bytes, codec: Codec, buf: *[65536]u8, window: ?*@import("artifact.zig").Window) !Stream {
+    pub fn open(data: Bytes, codec: Codec, buf: *Scratch, window: ?*@import("artifact.zig").Window) !Stream {
         if (window) |w| {
             const end = try w.wait(0);
             return .{
@@ -39,6 +65,15 @@ pub const Stream = struct {
             };
         }
         if (codec == .zstd) return .{ .buf = buf, .frames = .{ .rest = data } };
+        if (codec == .gzip) {
+            if (try gzipBlock(data)) |body| return .{
+                .buf = buf,
+                .frames = .{ .buffer = body },
+                .pending = body,
+                .expanded = body.len,
+                .ended = true,
+            };
+        }
         if (codec == .xz) {
             if (try @import("xz.zig").Stream.open(data)) |index| return .{ .buf = buf, .frames = .{ .indexed = index, .rest = data } };
         }
@@ -96,7 +131,7 @@ pub const Stream = struct {
             self.expanded += self.pending.len;
             if (self.expanded > (8 << 30) + (64 << 20)) return invalid;
         }
-        const bytes = self.pending[0..@min(limit, self.pending.len, self.buf.len)];
+        const bytes = self.pending[0..@min(limit, self.pending.len, 1 << 20)];
         self.pending = self.pending[bytes.len..];
         return bytes;
     }
@@ -123,10 +158,12 @@ pub const Stream = struct {
     }
 
     fn pad(self: *Stream, size: usize) !void {
-        var padding: [512]u8 = undefined;
-        const bytes = padding[0..((512 - size % 512) % 512)];
-        try self.read(bytes);
-        if (!mem.allEqual(u8, bytes, 0)) return invalid;
+        var left = (512 - size % 512) % 512;
+        while (left != 0) {
+            const bytes = try self.chunk(left);
+            if (bytes.len == 0 or !mem.allEqual(u8, bytes, 0)) return invalid;
+            left -= bytes.len;
+        }
     }
 
     fn finish(self: *Stream) !void {

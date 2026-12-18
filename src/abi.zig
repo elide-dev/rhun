@@ -30,7 +30,7 @@ pub const Asset = extern struct {
     expanded: u64,
     roots: [512]u8,
     component: [32]u8,
-    libc: [24]u8,
+    requirement: [24]u8,
     blake3: bool,
     release_subject: bool,
     chunk_start: u16, // One-based index into Release.chunks.

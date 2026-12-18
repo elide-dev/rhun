@@ -14,6 +14,31 @@ Use `zig build test --watch` to rerun after edits. The `ci-zig` task checks form
 
 The [native suite](../src/tests.zig) exercises the descriptor grammar, flag names, CPU, libc and bandwidth selection, HTTP ranges, ZIP and path rules, OpenPGP packet parsing, provenance statements, display capabilities, palettes and Tern replies.
 
+## Host compatibility before release
+
+Run `python3 tests/linux_compat.py` with Docker or add `--engine container`
+on macOS. The test runs the builder and installer against pinned CentOS 7
+(glibc 2.17), Debian 10 (glibc 2.28) and Alpine 3.18 (musl) images. It checks
+exact version matches, rejection one minor version below the requirement,
+static fallback, offline ZIP extraction and an untouched destination on failure.
+These tests exercise older userlands on the container host's kernel.
+
+On Windows, `tests/ci.py` checks ZIP selection at the host build and rejection
+one build above it, including the Server edition label. `tests/native_stage.py`
+checks signed MSI and EXE plans and rejection before publisher verification.
+
+On a Mac, run `python3 tests/macos_stage.py` with the release builder in
+`build/rhun.exe`. This checks both Mach-O deployment targets and exercises
+signed portable and Universal 2 installers on the running OS. Run this test
+on a macOS 12 machine to verify the oldest supported runtime. Hosted CI runs
+on macOS 15 for both Intel and Apple silicon.
+
+For a separate SDK check, set `SDKROOT` to an older installed macOS SDK and
+run `sh tests/macos_sdk.sh` in a disposable build tree after building the
+Apple template. This recompiles Rhun, reuses the third-party libraries and
+checks the SDK and deployment target recorded in both slices. It replaces
+the local template. CI runs this check after uploading the release template.
+
 ## Read the coverage report
 
 After the fast tests, run `mise run --skip-tools coverage` on macOS or Linux with Clang, compiler-rt and llvm-cov. Install lcov for the HTML report. On macOS the script can use Xcode’s llvm-cov. On Ubuntu, install `clang libclang-rt-dev llvm lcov`.
@@ -50,7 +75,7 @@ After `mise run verify` has cached the release, run `python3 tests/archives.py` 
 
 ## Sanitizers and generated cases
 
-Install Clang with compiler-rt, zlib headers, GnuPG and the standard build prerequisites. The [native harness](../tests/host/check.c) links the generated ReleaseSafe verifier, ZIP and tar readers, extraction workers and renderer against instrumented Mbed TLS, XZ Embedded, system zlib and a small host compatibility header. The Linux job enables [AddressSanitizer and LeakSanitizer](https://clang.llvm.org/docs/AddressSanitizer.html) plus [UndefinedBehaviorSanitizer](https://clang.llvm.org/docs/UndefinedBehaviorSanitizer.html). macOS runs the address and undefined behavior checks. A sanitizer report fails the check even when the test expects a rejected input.
+Install Clang with compiler-rt, zlib headers, GnuPG and the standard build prerequisites. The [native harness](../tests/host/check.c) links the generated ReleaseSafe verifier, ZIP and tar readers, extraction workers and renderer against instrumented Mbed TLS, XZ Embedded, Zstandard, libdeflate, zlib-ng, system zlib and a small host compatibility header. The Linux job enables [AddressSanitizer and LeakSanitizer](https://clang.llvm.org/docs/AddressSanitizer.html) plus [UndefinedBehaviorSanitizer](https://clang.llvm.org/docs/UndefinedBehaviorSanitizer.html). macOS runs the address and undefined behavior checks. A sanitizer report fails the check even when the test expects a rejected input.
 
 This harness runs native code with Clang’s runtime. It does not instrument the shipped APE, operating system libraries, AppKit or the network stack. The [five-host matrix](../.github/workflows/job.verify.yml) separately exercises the actual packaged binaries.
 

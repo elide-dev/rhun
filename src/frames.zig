@@ -9,7 +9,9 @@ const zstd_max_output = 64 << 20;
 const invalid = error.InvalidArchive;
 
 extern fn archive_zstd_frame([*]const u8, usize, *usize) usize;
-extern fn ZSTD_decompress([*]u8, usize, [*]const u8, usize) usize;
+extern fn ZSTD_createDCtx() ?*anyopaque;
+extern fn ZSTD_freeDCtx(*anyopaque) usize;
+extern fn ZSTD_decompressDCtx(*anyopaque, [*]u8, usize, [*]const u8, usize) usize;
 
 const Frame = struct {
     input: Bytes,
@@ -25,14 +27,23 @@ var cursor = std.atomic.Value(usize).init(0);
 
 fn decode(_: ?*anyopaque) callconv(.c) ?*anyopaque {
     const batch = active.?;
+    var ctx: ?*anyopaque = null;
+    defer if (ctx) |d| {
+        _ = ZSTD_freeDCtx(d);
+    };
     while (c.interrupted() == 0) {
         const i = cursor.fetchAdd(1, .monotonic);
         if (i >= batch.count) break;
         const f = &batch.items[i];
-        f.written = if (batch.indexed) |*index|
-            xz.decode(index, f.input, f.output)
-        else
-            ZSTD_decompress(f.output.ptr, f.output.len, f.input.ptr, f.input.len);
+        if (batch.indexed) |*index| {
+            f.written = xz.decode(index, f.input, f.output);
+        } else {
+            if (ctx == null) ctx = ZSTD_createDCtx() orelse {
+                f.written = f.capacity + 1;
+                break;
+            };
+            f.written = ZSTD_decompressDCtx(ctx.?, f.output.ptr, f.output.len, f.input.ptr, f.input.len);
+        }
     }
     return null;
 }
@@ -67,12 +78,17 @@ pub const Frames = struct {
         var total: usize = 0;
         self.count = 0;
         self.index = 0;
-        while (self.count < a.jobs) {
+        while (self.count < self.items.len) {
+            // Amortize thread startup across tiny frames without increasing
+            // the number of workers or queueing additional large blocks.
+            const extra = self.count >= a.jobs;
+            const small_batch = 2 << 20;
+            if (extra and total >= small_batch) break;
             if (c.interrupted() != 0) return invalid;
             const frame = &self.items[self.count];
             if (self.indexed) |*index| {
                 const block = try index.peek() orelse break;
-                if (block.size > xz.max_output - total) break;
+                if (block.size > index.budget - total or (extra and block.size > small_batch - total)) break;
                 frame.* = .{ .input = block.input, .capacity = block.size };
                 index.advance();
             } else {
@@ -80,7 +96,7 @@ pub const Frames = struct {
                 var bound: usize = undefined;
                 const size = archive_zstd_frame(input.ptr, input.len, &bound);
                 if (size == 0 or size > input.len) return invalid;
-                if (bound > zstd_max_output - total) break;
+                if (bound > zstd_max_output - total or (extra and bound > small_batch - total)) break;
                 frame.* = .{ .input = input[0..size], .capacity = bound };
                 input = input[size..];
                 if (bound == 0) continue; // Skippable metadata, e.g. a pzstd index.
@@ -111,7 +127,7 @@ pub const Frames = struct {
         cursor.store(0, .monotonic);
         if (self.count == 1 or total < 512) {
             _ = decode(null);
-        } else if (!a.parallel(decode, @intCast(self.count))) return invalid;
+        } else if (!a.parallel(decode, @intCast(@min(self.count, a.jobs)))) return invalid;
         if (c.interrupted() != 0) return invalid;
         // Both codecs report a failed decode with a result above capacity.
         for (self.items[0..self.count]) |frame| if (frame.written > frame.capacity) return invalid;

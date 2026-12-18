@@ -183,6 +183,24 @@ class CompressedTar(unittest.TestCase):
         self.fixture("tgz", first + last[:-1], valid=False)
         self.fixture("tgz", first + last[:-8] + bytes(8), valid=False)
 
+        # The final ISIZE can be smaller than the first member.
+        self.fixture("tgz", gzip.compress(raw[:-1]) + gzip.compress(raw[-1:]))
+
+    def test_gzip_checks(self):
+        member = gzip.compress(archive(link=None))
+        self.fixture("tgz", member[:-8] + bytes(4) + member[-4:], valid=False)
+        header = member[:3] + bytes([member[3] | 2]) + member[4:10]
+        check = zlib.crc32(header) & 0xffff
+        self.fixture("tgz", header + struct.pack("<H", check) + member[10:])
+        self.fixture("tgz", header + struct.pack("<H", check ^ 1) + member[10:], valid=False)
+
+    def test_many_small_frames(self):
+        raw = archive(link=None)
+        frames = b"".join(zstd_frame(raw[i:i + 4093]) for i in range(0, len(raw), 4093))
+        dest = self.fixture("tzst", frames, jobs=2)
+        self.assertEqual((dest / "bin/tool").read_bytes(), DATA)
+        self.fixture("tzst", frames[:-1], valid=False)
+
     def test_zstd_frames(self):
         before, after = archive(link=None).split(DATA)
         # Frame boundaries can fall inside a header, file or padding. Insert

@@ -13,6 +13,7 @@ asm(".pushsection .rodata\n.globl licenses\n"
     ".incbin \"build/tls/LICENSE\"\n"
     ".incbin \"build/hash/LICENSE\"\n"
     ".incbin \"build/deflate/COPYING\"\n"
+    ".incbin \"build/zlib-ng/LICENSE.md\"\n"
     ".incbin \"build/zstd/LICENSE\"\n"
     ".incbin \"build/xz/COPYING\"\n.byte 0\n.popsection");
 static volatile Config settings = {.stamp = STAMP};

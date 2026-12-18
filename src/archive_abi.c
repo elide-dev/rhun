@@ -6,11 +6,28 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <sys/stat.h>
-#if defined(RHUN_MACOS) || defined(RHUN_HOST)
+#include <unistd.h>
+#ifdef RHUN_MACOS
 #include <zlib.h>
 #else
-#include <third_party/zlib/zlib.h>
+#include <zlib-ng.h>
+#define z_stream zng_stream
+#define inflate zng_inflate
+#define inflateInit2 zng_inflateInit2
+#define inflateReset zng_inflateReset
+#define inflateEnd zng_inflateEnd
 #endif
+
+const char *archive_inflate_name(void);
+const char *archive_inflate_name(void) {
+#ifdef RHUN_MACOS
+  return "Apple zlib";
+#elif defined(__aarch64__)
+  return "zlib-ng NEON";
+#else
+  return "zlib-ng SSE2";
+#endif
+}
 
 // XZ Embedded's standalone userspace build. Indexed blocks decode directly
 // into their output buffers. Sequential streams use a bounded dictionary.
@@ -25,7 +42,44 @@ uint32_t libdeflate_crc32(uint32_t, const void *, size_t);
 uint32_t xz_crc32(const uint8_t *data, size_t len, uint32_t crc) {
   return libdeflate_crc32(crc, data, len);
 }
-#include <xz_crc64.c>
+// XZ CRC-64/XZ, slicing by eight. All supported targets are little-endian.
+// Streaming and indexed decoders share the same immutable tables.
+static uint64_t crc64_table[8][256];
+static void crc64_tables(void) {
+  for (unsigned i = 0; i < 256; ++i) {
+    uint64_t r = i;
+    for (unsigned k = 0; k < 8; ++k) {
+      for (unsigned j = 0; j < 8; ++j)
+        r = (r >> 1) ^ ((r & 1) ? 0xc96c5795d7870f42ULL : 0);
+      crc64_table[k][i] = r;
+    }
+  }
+}
+void xz_crc64_init(void) {
+  static pthread_once_t once = PTHREAD_ONCE_INIT;
+  pthread_once(&once, crc64_tables);
+}
+uint64_t xz_crc64(const uint8_t *data, size_t len, uint64_t crc) {
+  crc = ~crc;
+  while (len >= 8) {
+    uint64_t word;
+    __builtin_memcpy(&word, data, sizeof word);
+    word ^= crc;
+    crc = crc64_table[7][(uint8_t)word] ^
+          crc64_table[6][(uint8_t)(word >> 8)] ^
+          crc64_table[5][(uint8_t)(word >> 16)] ^
+          crc64_table[4][(uint8_t)(word >> 24)] ^
+          crc64_table[3][(uint8_t)(word >> 32)] ^
+          crc64_table[2][(uint8_t)(word >> 40)] ^
+          crc64_table[1][(uint8_t)(word >> 48)] ^
+          crc64_table[0][word >> 56];
+    data += 8;
+    len -= 8;
+  }
+  while (len--)
+    crc = crc64_table[0][(uint8_t)(crc ^ *data++)] ^ (crc >> 8);
+  return ~crc;
+}
 #include <xz_sha256.c>
 #include <xz_dec_stream.c>
 #include <xz_dec_lzma2.c>
@@ -43,6 +97,13 @@ typedef struct {
     z_stream z;
   };
 } Decoder;
+
+uint64_t archive_physical_memory(void);
+uint64_t archive_physical_memory(void) {
+  long pages = sysconf(_SC_PHYS_PAGES);
+  long size = sysconf(_SC_PAGESIZE);
+  return pages > 0 && size > 0 ? (uint64_t)pages * size : 0;
+}
 
 void archive_lock(void);
 void archive_unlock(void);
@@ -65,7 +126,9 @@ size_t archive_zstd_frame(const unsigned char *data, size_t size, size_t *bound)
   if (header.frameType == ZSTD_skippableFrame) {
     *bound = 0;
   } else {
-    *bound = ZSTD_decompressBound(data, length);
+    *bound = header.frameContentSize == ZSTD_CONTENTSIZE_UNKNOWN
+                 ? ZSTD_decompressBound(data, length)
+                 : header.frameContentSize;
     // Even a frame with no content must pass the decoder's checksum check.
     if (!*bound)
       *bound = 1;

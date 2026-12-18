@@ -1,7 +1,8 @@
 # Parallel ZIP extraction
 
-Rhun assigns independent ZIP files to workers after checking the archive
-archive digest and inventory. Use `--jobs 8` to request eight workers. A single
+Rhun checks the archive digest and inventory before assigning regular files
+to workers. Use `--jobs 2` to allow up to two workers. Rhun starts at most
+one worker per regular file and skips workers for empty directory trees. A single
 DEFLATE stream runs on one worker. Other workers can extract other entries.
 Stored entries bypass decompression. All extracted files still require CRC-32.
 
@@ -9,7 +10,7 @@ Use `--trace` to see the selected implementations for the host. For example,
 an Apple Silicon install can report the following line.
 
 ```text
-ZIP block DEFLATE NEON | streaming zlib | CRC-32 PMULL+CRC32+EOR3
+ZIP block DEFLATE NEON | streaming zlib-ng NEON | CRC-32 PMULL+CRC32+EOR3
 ```
 
 The installer embeds a [pinned libdeflate 1.27 decoder](../scripts/deflate.sh).
@@ -32,13 +33,37 @@ the target ABI is required.
 
 ## Memory and rejection limits
 
-Workers start the largest members first. Each reuses a decoder and an
-output buffer capped at the smaller of 192 MiB and its equal share of
-384 MiB. At two jobs, a 192 MiB member fits. At sixteen, each worker
-gets 24 MiB. Members exceeding the output cap or whose compressed input
-exceeds that cap plus 1 MiB use streaming zlib in 64 KiB chunks. This also lets the installer continue
-when it cannot allocate a block buffer. The selected CRC implementation
-covers both paths, including the largest files.
+ZIP names point directly into the archive. Rhun builds each destination
+path in a temporary buffer when needed. A sorted index lets Rhun check for
+conflicts, look up link targets and create shared directories while preserving
+archive order for `--list-files`.
+
+Rhun automatically budgets 1/32 of physical memory for ZIP block output
+buffers, rounded down to whole MiB and capped at 384 MiB. On Linux it also
+checks cgroup v2 and v1 hard memory limits at the standard mounts under
+`/sys/fs/cgroup`, including visible parent groups. The lowest detected limit
+wins. A 512 MiB container gets 16 MiB and a 1 GiB runner gets 32 MiB.
+If no memory size is available, Rhun falls back to 384 MiB.
+
+No CI configuration is needed. Use `--trace` to see the decision, for example
+`ZIP block buffer budget 32 MiB (cgroup)`. The archive, inventory and decoder
+state use additional memory.
+
+To override detection, set `RHUN_ZIP_BUFFER_MIB` to a whole number from 0
+to 384. Larger values are capped at 384 and invalid values use detection.
+Zero streams every DEFLATE entry, which can take more CPU time.
+
+Rhun divides the budget equally across the requested jobs and caps each
+worker at 192 MiB. A single worker processes files in archive order.
+Multiple workers start the largest members first.
+
+Each worker reuses a decoder and an output buffer. Members exceeding the
+output cap or whose compressed input exceeds that cap plus 1 MiB use
+64 KiB streaming buffers. The portable installer uses
+[zlib-ng 2.3.3](../scripts/zlib-ng.sh) with NEON on ARM64 and SSE2 on
+x86-64. The native macOS installer uses Apple’s zlib. Rhun also streams
+if a block allocation fails. Both paths use the selected CRC implementation. Stored and block-decoded
+files use the same CRC and write loop, processing up to 1 MiB at a time.
 
 Both paths require the exact compressed length, expanded length and CRC.
 A decoder rejection fails the install without retrying a different codec.

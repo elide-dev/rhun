@@ -716,6 +716,36 @@ fn choicesFor(request: selection.Request, system: Str, arch: Str, variant: Str, 
     return match(assets, c.span(system), c.span(arch), c.span(variant), avx2, query);
 }
 
+const Host = struct {
+    windows: bool,
+    mac: bool,
+    server: bool = false,
+
+    fn name(self: Host) [:0]const u8 {
+        return if (self.windows) "Windows" else if (self.mac) "macOS" else "glibc";
+    }
+
+    fn describe(self: Host, storage: []u8, value: u64, detected: bool) [:0]const u8 {
+        if (value == 0) return std.fmt.bufPrintZ(storage, "could not detect {s}", .{self.name()}) catch unreachable;
+        if (self.windows) {
+            const label = if (detected and self.server) "Windows Server" else "Windows";
+            return std.fmt.bufPrintZ(storage, "{s} {d}.{d}.{d}", .{ label, value >> 48, (value >> 32) & 0xffff, value & 0xffffffff }) catch unreachable;
+        }
+        return std.fmt.bufPrintZ(storage, "{s} {d}.{d}", .{ self.name(), value >> 16, value & 0xffff }) catch unreachable;
+    }
+
+    fn incompatible(self: Host, required: u64, detected: u64) noreturn {
+        const advice = if (self.windows) "Update Windows or choose an older build." else if (self.mac) "Update macOS or choose an older build." else "Use a compatible Linux system or a static build.";
+        var need: [64]u8 = undefined;
+        var found: [64]u8 = undefined;
+        var error_buf: [256]u8 = undefined;
+        const message = std.fmt.bufPrintZ(&error_buf, "{s} requires {s} or newer ({s}{s}). {s}", .{
+            c.span(&r.name), self.describe(&need, required, false), if (detected == 0) "" else "found ", self.describe(&found, detected, true), advice,
+        }) catch die("incompatible host version");
+        die(message.ptr);
+    }
+};
+
 fn blocked(name: []const u8) noreturn {
     var message_buf: [192]u8 = undefined;
     const msg = std.fmt.bufPrintZ(&message_buf, "cannot keep component {s} for this distribution (use --only-base to drop saved components)", .{name}) catch die("unsupported component");
@@ -766,15 +796,21 @@ fn execute(plan: *a.Plan, flags: Flags) c_int {
     if (!a.transport_configure(f.proxy, f.no_proxy)) die("invalid proxy options (use --proxy http[s]://host[:port] or --no-proxy)");
     const readonly = mode == .files or mode == .verify_only;
     var request = f.request;
-    if (c.isLinux() and request.libc.len == 0) {
+    var host = Host{ .windows = c.isWindows(), .mac = c.isXnu() };
+    if (!mem.eql(u8, request.libc, "musl")) {
         for (r.assets[0..r.count]) |*asset| {
-            if (asset.libc[0] != 0 and eq(&asset.arch, arch) and eq(&asset.flavor, f.variant)) {
-                request.glibc = selection.hostGlibc();
-                break;
+            if (!eq(&asset.os, system) or !eq(&asset.arch, arch) or !eq(&asset.flavor, f.variant)) continue;
+            if (asset.requirement[0] == 0 or eq(&asset.requirement, "musl")) continue;
+            request.host_version = if (host.windows) os.os_windows_version(&host.server) else if (host.mac) selection.hostMacOS() else selection.hostGlibc();
+            if (f.trace) {
+                var description: [64]u8 = undefined;
+                _ = c.fprintf(c.stderr(), "Host %s\n", host.describe(&description, request.host_version, true).ptr);
             }
+            break;
         }
     }
     const choices = choicesFor(request, system, arch, f.variant, plan.archive);
+    if (choices.count == 0 and choices.required_version != 0) host.incompatible(choices.required_version, request.host_version);
     const offline = f.network.constrained() or f.pins.count != 0 or f.request.digest.len != 0 or mode == .plan or mode == .preview or plan.archive != null or plan.interactive or f.tool_cache or r.release_repository[0] != 0;
     var mbps = f.mbps;
     if (choices.count > 1 and mbps == 0) {
@@ -782,7 +818,7 @@ fn execute(plan: *a.Plan, flags: Flags) c_int {
         mbps = if (offline) 100 else a.sample_mbps(choices.pick(100, jobs).?);
     }
     const best = choices.pick(mbps, jobs) orelse die(if (request.digest.len != 0) "pinned digest does not match a compatible distribution" else "unsupported host or variant, libc or format (see --help)");
-    if (f.debug or f.trace) _ = c.fprintf(c.stderr(), "Selected %s-%s %s %s %s (%llu bytes), %d workers\n", system, arch, &best.flavor, &best.libc, &best.format, best.size, jobs);
+    if (f.debug or f.trace) _ = c.fprintf(c.stderr(), "Selected %s-%s %s %s %s (%llu bytes), %d workers\n", system, arch, &best.flavor, &best.requirement, &best.format, best.size, jobs);
     var dest: [901]u8 = undefined;
     var saved = upgrade.Saved{};
     // Resolve saved selections before verification. Report destination errors
@@ -801,7 +837,7 @@ fn execute(plan: *a.Plan, flags: Flags) c_int {
     for (f.components[0..plan.component_count], 0..) |component, i| {
         request.component = component;
         request.digest = f.pins.get(component) orelse "";
-        request.libc = if (best.libc[0] == 'g') "glibc" else c.span(&best.libc);
+        if (c.isLinux()) request.libc = if (best.requirement[0] == 'g') "glibc" else c.span(&best.requirement);
         const archive = plan.component_archives[i];
         if (plan.keeping[i] and plan.archive != null and archive == null) blocked(component);
         if ((plan.archive == null) != (archive == null)) die("supply --archive FILE and --with-NAME=FILE together for an offline installation");

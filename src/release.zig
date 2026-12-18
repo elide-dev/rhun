@@ -206,9 +206,12 @@ fn distribution(r: *a.Release, line: Bytes) bool {
     const cpu = fields.next() orelse return false;
     const flavor = fields.next() orelse return false;
     var format = fields.next() orelse return false;
-    if (eq(format, "musl") or mem.startsWith(u8, format, "glibc>=")) {
-        if (!eq(os, "linux") or !copy(&asset.libc, format)) return false;
-        if (!eq(format, "musl") and @import("selection.zig").version(format[7..]) == null) return false;
+    const mac = mem.startsWith(u8, format, "macos>=");
+    const windows = mem.startsWith(u8, format, "windows>=");
+    if (mac or windows or eq(format, "musl") or mem.startsWith(u8, format, "glibc>=")) {
+        const platform = if (mac) "macos" else if (windows) "windows" else "linux";
+        if (!eq(os, platform) or !copy(&asset.requirement, format)) return false;
+        if (!eq(format, "musl") and @import("selection.zig").minimum(format) == null) return false;
         format = fields.next() orelse return false;
     }
     format = @import("selection.zig").archiveFormat(format) orelse format;
@@ -235,12 +238,12 @@ fn distribution(r: *a.Release, line: Bytes) bool {
         if (!eq(mem.sliceTo(&other.os, 0), os) or !eq(mem.sliceTo(&other.arch, 0), arch) or
             !eq(mem.sliceTo(&other.flavor, 0), flavor) or
             !eq(mem.sliceTo(&other.component, 0), mem.sliceTo(&asset.component, 0))) continue;
-        // One glibc floor per variant. Don't combine unconstrained and libc-specific rows.
-        if (other.libc[0] != asset.libc[0]) {
-            if (other.libc[0] == 0 or asset.libc[0] == 0) return false;
+        // One version floor per variant. Linux may also supply a static musl row.
+        if (other.requirement[0] != asset.requirement[0]) {
+            if (other.requirement[0] == 0 or asset.requirement[0] == 0) return false;
             continue;
         }
-        if (!eq(mem.sliceTo(&other.libc, 0), mem.sliceTo(&asset.libc, 0))) return false;
+        if (!eq(mem.sliceTo(&other.requirement, 0), mem.sliceTo(&asset.requirement, 0))) return false;
         if (eq(mem.sliceTo(&other.format, 0), format)) {
             if (eq(mem.sliceTo(&other.cpu, 0), cpu)) return false;
         } else if (native(asset) or native(other)) return false;
@@ -345,7 +348,7 @@ fn descriptor(data: []u8, r: *a.Release) error{TooManyDistributions}!bool {
         for (assets) |*base| {
             if (base.component[0] == 0 and !native(base) and
                 mem.eql(u8, &component.os, &base.os) and mem.eql(u8, &component.arch, &base.arch) and
-                mem.eql(u8, &component.flavor, &base.flavor) and mem.eql(u8, &component.libc, &base.libc)) break;
+                mem.eql(u8, &component.flavor, &base.flavor) and mem.eql(u8, &component.requirement, &base.requirement)) break;
         } else return false;
     }
     return r.count != 0 and @import("components.zig").validate(r);
@@ -510,4 +513,29 @@ test "installation policy is bounded and components require a compatible base" {
     try expect(!accepts(app ++ "linux amd64 base with-python zip 1 " ++ sample_sha ++ " https://e/a\n"));
     inline for (.{ "destination xdg ..", "destination xdg app PATH", "destination xdg /etc", "launcher a/b", "launcher .", "manifest ../m", "manifest .install-receipt" }) |bad|
         try expect(!accepts(app ++ bad ++ "\n" ++ row));
+}
+
+test "macOS minimum belongs to the whole variant, including components" {
+    const app = "Example 1 39\n";
+    const base = "macos arm64 base default macos>=12.3 zip 1 " ++ sample_sha ++ " https://e/a\n";
+    const other = "macos arm64 base default macos>=12.4 txz 1 " ++ sample_sha ++ " https://e/b\n";
+    try std.testing.expect(accepts(app ++ base ++ "component python " ++ base));
+    try std.testing.expect(!accepts(app ++ base ++ other));
+    try std.testing.expect(!accepts(app ++ base ++ "component python " ++ other));
+    try std.testing.expect(!accepts(app ++ "linux arm64 base default macos>=12.3 zip 1 " ++ sample_sha ++ " https://e/a\n"));
+    try std.testing.expect(!accepts(app ++ "macos arm64 base default macos>=12 zip 1 " ++ sample_sha ++ " https://e/a\n"));
+}
+
+test "Windows minimum applies to portable and native rows and their components" {
+    const app = "Example 1 39\n";
+    const base = "windows amd64 base default windows>=10.0.19045 ";
+    const suffix = " 1 " ++ sample_sha ++ " https://e/a\n";
+    const zip = base ++ "zip" ++ suffix;
+    try std.testing.expect(accepts(app ++ zip ++ "component tools " ++ zip));
+    inline for (.{ "msi", "exe" }) |fmt| {
+        try std.testing.expect(accepts(app ++ base ++ fmt ++ suffix ++ "publisher sha256 " ++ sample_sha ++ "\n"));
+    }
+    try std.testing.expect(!accepts(app ++ zip ++ "windows amd64 base default windows>=10.0.22000 txz" ++ suffix));
+    try std.testing.expect(!accepts(app ++ "macos amd64 base default windows>=10.0.19045 zip" ++ suffix));
+    try std.testing.expect(!accepts(app ++ "windows amd64 base default windows>=10.0 zip" ++ suffix));
 }

@@ -8,6 +8,7 @@ from pathlib import Path
 import platform
 import shutil
 import subprocess
+import sys
 import tarfile
 from tempfile import TemporaryDirectory
 import zipfile
@@ -86,11 +87,17 @@ def smoke(root, builder, installer):
     files = {"bin/hello.txt": b"hello\n" * 4096, "README.txt": b"native smoke test\n"}
     expanded = sum(map(len, files.values()))
 
+    if system == "windows":
+        win = sys.getwindowsversion()
+        current = f"{win.major}.{win.minor}.{win.build}"
+        newer = f"{win.major}.{win.minor}.{win.build + 1}"
+
     def release(path, fmt, payload):
         digest = hashlib.sha256(payload).hexdigest()
+        requirement = f"windows>={current} " if system == "windows" and fmt == "zip" else ""
         path.write_bytes((
             "Smoke 1.0 39\n"
-            f"{system} {arch} base default {fmt} {len(payload)} {digest} https://example.invalid/app.{fmt}\n"
+            f"{system} {arch} base default {requirement}{fmt} {len(payload)} {digest} https://example.invalid/app.{fmt}\n"
             f"contents {len(files)} {expanded} bin,README.txt\n"
         ).encode())
         return digest
@@ -115,6 +122,9 @@ def smoke(root, builder, installer):
     plan = json.loads(run(app, "--plan", "--json", *options))
     assert plan["sha256"] == digest and plan["bytes"] == len(payload)
     assert plan["inventory"]["expanded_bytes"] == expanded
+    if system == "windows":
+        assert plan["windows_minimum"] == current and plan["libc"] is None
+        assert f"Minimum Windows: {current}" in run(app, "--plan", *options)
     assert run(app, "--list-files", *options).splitlines() == [
         f"file\t{len(data)}\t{name}" for name, data in files.items()]
     assert set(root.rglob("*")) == before
@@ -129,6 +139,18 @@ def smoke(root, builder, installer):
         modified.write(b"unexpected trailing bytes")
     run(app, "--plan", "--json", error="installer integrity check failed")
     check_tree(before, dest)
+
+    if system == "windows":
+        source = (root / "release.rhun").read_text()
+        (root / "future.rhun").write_text(source.replace(f"windows>={current}", f"windows>={newer}"))
+        future = root / "future.exe"
+        run(tool, "future.rhun", future.name)
+        label = "Windows Server" if win.product_type in (2, 3) else "Windows"
+        reason = f"requires Windows {newer} or newer (found {label} {current})"
+        rejected = root / "unsupported"
+        for args in (["--plan", "--json"], ["--archive", archive.name]):
+            assert not run(future, *args, "--prefix", rejected.name, error=reason)
+            assert not rejected.exists()
 
     # Exercise the separate signed stage and the XZ reader. Only the test
     # harness uses host GnuPG, outside the builder and installer environment.

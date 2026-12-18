@@ -11,6 +11,7 @@ XZFLAGS = -isystem $(XZ)/linux/lib/xz
 ZSTD = $(PROJECT)build/zstd
 ZSTDFLAGS = -isystem $(ZSTD)/lib
 DEFLATE = $(PROJECT)build/deflate
+ZNG = $(PROJECT)build/zlib-ng
 ZIPFLAGS = -O3 -fno-strict-aliasing -isystem $(DEFLATE)
 HASH = $(PROJECT)build/hash
 HASHFLAGS = -O3 -fno-strict-aliasing -isystem $(HASH) -isystem $(HASH)/blake3/c
@@ -82,11 +83,17 @@ build/zig/%.o: $(ZIG) build/zig/tui-config $(TUI)
 	COSMO="$(COSMO)" sh scripts/compile.sh $* $@
 
 # Optimize the decoder loops independently of the size-optimized launcher.
-DECODERS = build/fast-zip.o build/archive.o
+$(ZNG)/.ready: $(PROJECT)scripts/zlib-ng.sh $(PROJECT)scripts/sources.sh
+	cd "$(PROJECT)" && sh scripts/zlib-ng.sh
+
+build/inflate-ng.o: src/inflate_ng.c $(ZNG)/.ready $(TOOLCHAIN) $(firstword $(MAKEFILE_LIST))
+	$(COSMO)/bin/cosmocc $(WARN) -O3 -fno-strict-aliasing -isystem $(ZNG) -c $< -o $@
+
+DECODERS = build/fast-zip.o build/archive.o build/inflate-ng.o
 ARCHIVE = src/archive_abi.c src/xz_block.h $(XZ)/.ready $(ZSTD)/.ready $(firstword $(MAKEFILE_LIST))
 ARCHIVEFLAGS = -O3 -fno-strict-aliasing $(XZFLAGS) $(ZSTDFLAGS)
-build/archive.o: $(ARCHIVE) $(TOOLCHAIN)
-	$(COSMO)/bin/cosmocc $(WARN) -Wno-missing-field-initializers -D_COSMO_SOURCE $(ARCHIVEFLAGS) -c $< -o $@
+build/archive.o: $(ARCHIVE) $(TOOLCHAIN) $(ZNG)/.ready
+	$(COSMO)/bin/cosmocc $(WARN) -Wno-missing-field-initializers -D_COSMO_SOURCE -isystem $(ZNG) $(ARCHIVEFLAGS) -c $< -o $@
 
 build/stage.exe: build/zig/stage.o $(STAGE) $(COMMON) $(DECODERS) $(HASHERS)
 	$(COSMO)/bin/cosmocc $(FLAGS) -o $@ $< $(STAGE) $(DECODERS) $(HASHERS) $(LIBS)

@@ -18,6 +18,7 @@ pub extern fn os_mkdirat(c_int, Str, c_uint) c_int;
 pub extern fn os_open_profile(c_int, Str, bool, c_uint) c_int;
 pub extern fn os_lock(c_int, bool) c_int;
 pub extern fn os_create_exclusive(Str, c_uint) c_int;
+pub extern fn os_windows_version(server: *bool) u64;
 pub extern fn os_errno() c_int;
 // Shared between Darwin and Cosmopolitan.
 pub const ENOENT = 2;

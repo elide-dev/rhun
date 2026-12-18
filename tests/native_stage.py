@@ -26,10 +26,14 @@ def exercise(root):
     kind = "team" if OS == "macos" else "sha256"
     text = ("Fixture 1 39\ninteractive on\nquestion path ZIP path question\n"
             "question confirm Open setup?\n")
+    requirement = "windows>=10.0.17763 " if OS == "windows" else ""
     for fmt in formats:
         member = " Example Setup.app" if fmt == "dmg" else ""
-        text += (f"{OS} {ARCH} base {fmt} {fmt} {len(data)} {sha} https://example.invalid/app.{fmt}\n"
+        text += (f"{OS} {ARCH} base {fmt} {requirement}{fmt} {len(data)} {sha} https://example.invalid/app.{fmt}\n"
                  f"publisher {kind} {pin}{member}\n")
+        if OS == "windows":
+            text += (f"windows {ARCH} base future-{fmt} windows>=99.0.1 {fmt} {len(data)} {sha} https://example.invalid/future.{fmt}\n"
+                     f"publisher {kind} {pin}\n")
     source, desc, app = (root / name for name in ("release.rhun", "elide.run", "setup.exe"))
     source.write_bytes(text.encode())
     with signing_key(root) as (key, sign):
@@ -58,6 +62,11 @@ def exercise(root):
         view = json.loads(plan)
         assert view["signed"] and view["sha256"] == sha and view["format"] == fmt
         assert view["inventory"] is view["destination"] is view["integration"] is None
+        if OS == "windows":
+            assert view["windows_minimum"] == "10.0.17763" and view["libc"] is None
+            _, err = stage("--future-" + fmt, "--allow-native", "--archive", payload,
+                           error="requires Windows 99.0.1 or newer (found Windows")
+            assert "Checking native publisher" not in err
         native = view["native"]
         assert native["publisher"] == pin and native["may_request_elevation"]
         assert native["requires_flag"] == "--allow-native"

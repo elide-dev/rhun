@@ -6,6 +6,7 @@ test {
     _ = @import("palette.zig");
     _ = @import("range.zig");
     _ = @import("zip.zig");
+    _ = @import("zip_budget.zig");
     _ = @import("selection.zig");
     _ = @import("release.zig");
     _ = @import("pgp.zig");

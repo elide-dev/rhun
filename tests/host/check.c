@@ -12,7 +12,7 @@ static int peak_workers;
 int rhun_interrupted(void);
 int rhun_interrupted(void) { return 0; }
 static Release release;
-static Byte input[1 << 20];
+static Byte input[3 << 20];
 
 bool parallel(void *(*worker)(void *), int n) {
   pthread_t group[MAX_JOBS];
@@ -138,8 +138,8 @@ int main(int argc, char **argv) {
   size_t n = load(NULL, input, sizeof input);
   assert(argc >= 2);
   if (!strcmp(argv[1], "extract")) {
-    assert(argc == 5 || argc == 6);
-    if (argc == 6)
+    assert(argc >= 5 && argc <= 7);
+    if (argc >= 6)
       jobs = atoi(argv[5]);
     char descriptor[SLOT] = {0};
     load(argv[2], descriptor, sizeof descriptor - 1);
@@ -149,7 +149,9 @@ int main(int argc, char **argv) {
         !unpack(input, n, argv[3], a, false) ||
         !unpack(input, n, argv[4], a, false))
       die("archive rejected");
-    if (argc == 6)
+    if (argc == 7)
+      assert(peak_workers == atoi(argv[6]));
+    else if (argc == 6)
       assert(peak_workers == (jobs == 1 ? 0 : jobs));
     return 0;
   }

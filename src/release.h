@@ -20,7 +20,7 @@ typedef struct {
   char publisher[65], member[256];
   unsigned entries;
   unsigned long long expanded;
-  char roots[512], component[32], libc[24];
+  char roots[512], component[32], requirement[24];
   bool blake3, release_subject;
   uint16_t chunk_start;
 } Asset;
