@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.0](https://github.com/elide-dev/rhun/compare/release-please-0.11.0...release-please-0.12.0) (2026-12-18)
+
+
+### Features
+
+* optimize archive extraction for small runners and enforce platform minimums ([#48](https://github.com/elide-dev/rhun/issues/48)) ([4ad7f93](https://github.com/elide-dev/rhun/commit/4ad7f93213a4230b9fe080233249ab77d2c9f96a))
+
 ## 0.11 (2026-12-15)
 
 **Rhun can start extracting a signed Zstandard archive while it downloads.** Publishers can add [ordered SHA-256 chunk digests](https://github.com/elide-dev/rhun/blob/0.11/docs/tar.md#overlap-authenticated-transfer-and-extraction) to the signed descriptor. Rhun checks each 4 MiB chunk before decoding it into a private tree. The whole archive must still pass verification before publication. Existing descriptors keep their current behavior.
