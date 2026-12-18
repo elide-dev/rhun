@@ -68,7 +68,7 @@ pub fn validate(r: *const a.Release) bool {
             for (closure.names[0..closure.count]) |dep| {
                 for (rows) |*other| {
                     if (eq(mem.sliceTo(&other.component, 0), dep) and eq(&row.os, &other.os) and
-                        eq(&row.arch, &other.arch) and eq(&row.flavor, &other.flavor) and eq(&row.libc, &other.libc) and
+                        eq(&row.arch, &other.arch) and eq(&row.flavor, &other.flavor) and eq(&row.requirement, &other.requirement) and
                         (eq(&row.cpu, &other.cpu) or eq(mem.sliceTo(&other.cpu, 0), "base"))) break;
                 } else return false;
             }

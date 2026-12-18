@@ -180,7 +180,7 @@ fn heading(canvas: *Canvas, frame: *const a.Frame) void {
     const asset: *const a.Asset = app.asset;
     var title: [120]u8 = undefined;
     var host: [120]u8 = undefined;
-    const variant = if (asset.libc[0] == 0) c.span(&asset.flavor) else c.span(&asset.libc);
+    const variant = if (asset.requirement[0] == 0) c.span(&asset.flavor) else c.span(&asset.requirement);
     const component = c.span(&asset.component);
     const labels = [_][]const u8{
         std.fmt.bufPrint(&title, "{s}  {s}", .{ c.span(&release.name), c.span(&release.version) }) catch unreachable,

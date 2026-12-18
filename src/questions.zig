@@ -336,7 +336,7 @@ fn archiveFormat(asset: *const a.Asset) Str {
 
 fn reviewAsset(asset: *const a.Asset, local: Str) void {
     var line: [512]u8 = undefined;
-    if (asset.libc[0] != 0) detail("libc", &asset.libc);
+    if (asset.requirement[0] != 0) detail(if (c.eq(&asset.os, "linux")) "libc" else "system", &asset.requirement);
     if (asset.entries != 0) {
         _ = c.snprintf(&line, line.len, "%.1f MiB %s  /  %.1f MiB expanded  /  %u entries", mib(asset.size), archiveFormat(asset), mib(asset.expanded), asset.entries);
     } else {

@@ -9,7 +9,7 @@ const invalid = error.InvalidArchive;
 
 // Two default xz -9 threaded blocks, each three times the dictionary.
 // Larger blocks use the 64 MiB streaming decoder, as does --jobs 1.
-pub const max_output = 384 << 20;
+const max_output = 384 << 20;
 
 extern fn xz_crc64_init() void;
 extern fn xz_crc32([*]const u8, usize, u32) u32;
@@ -39,6 +39,7 @@ const Block = struct { input: Bytes, size: usize };
 
 pub const Stream = struct {
     check: u8,
+    budget: usize,
     blocks: Bytes,
     records: Bytes,
     left: usize,
@@ -78,6 +79,8 @@ pub const Stream = struct {
         if (count > records.len / 2) return invalid;
         const stream: Stream = .{
             .check = flags[1],
+            // Allow up to 1/8 of host memory, including visible cgroup limits.
+            .budget = @min(max_output, @import("zip_budget.zig").host().mib << 22),
             .blocks = data[12 .. end - length],
             .records = records,
             .left = count,
@@ -87,7 +90,7 @@ pub const Stream = struct {
             if (c.interrupted() != 0) return invalid;
             // Use the ordinary streaming decoder for oversized or empty
             // blocks. We cannot switch paths partway through a stream.
-            if (block.size == 0 or block.size > max_output / 2) return null;
+            if (block.size == 0 or block.size > stream.budget / 2) return null;
             scan.advance();
         }
         if (scan.blocks.len != 0 or scan.records.len > 3 or

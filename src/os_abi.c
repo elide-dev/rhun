@@ -126,6 +126,41 @@ int os_wait(int child, bool poll, int *code, int *sig) {
   return pid;
 }
 
+#if defined(__x86_64__) && defined(__COSMOPOLITAN__)
+#include <libc/nt/dll.h>
+// RTL_OSVERSIONINFOEXW. The portable PE slice uses the Windows x64 ABI.
+struct WindowsVersion {
+  uint32_t size, major, minor, build, platform;
+  uint16_t service_pack[128], service_major, service_minor, suite;
+  uint8_t product_type, reserved;
+};
+_Static_assert(sizeof(struct WindowsVersion) == 284, "RTL_OSVERSIONINFOEXW");
+typedef int32_t(__attribute__((ms_abi)) *ReadVersion)(struct WindowsVersion *);
+#endif
+
+// Use the loaded system module, without depending on PATH or the executable's
+// compatibility manifest. Return zero when the host version is unavailable.
+uint64_t os_windows_version(bool *server) {
+  *server = false;
+#if defined(__x86_64__) && defined(__COSMOPOLITAN__)
+  if (!IsWindows())
+    return 0;
+  intptr_t module = GetModuleHandleW(u"ntdll.dll");
+  if (!module)
+    return 0;
+  ReadVersion read_version = (ReadVersion)GetProcAddress(module, "RtlGetVersion");
+  struct WindowsVersion v = {.size = sizeof v};
+  if (!read_version || read_version(&v) != 0 || !v.major ||
+      v.major > UINT16_MAX || v.minor > UINT16_MAX || !v.build)
+    return 0;
+  // VER_NT_DOMAIN_CONTROLLER and VER_NT_SERVER are both Server editions.
+  *server = v.product_type == 2 || v.product_type == 3;
+  return (uint64_t)v.major << 48 | (uint64_t)v.minor << 32 | v.build;
+#else
+  return 0;
+#endif
+}
+
 bool os_release(char *out, size_t size) {
   struct utsname u;
   if (uname(&u))

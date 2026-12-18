@@ -46,10 +46,12 @@ def exercise(root):
     with signing_key(root) as (key, sign):
         def seal(platform):
             text = BRAND.decode() + "\n"
+            requirement = "macos>=12.0 " if platform == "macos" else ""
             for arch in ("amd64", "arm64"):
-                text += f"{platform} {arch} base default zip {package}.zip\n"
+                text += f"{platform} {arch} base default {requirement}zip {package}.zip\n"
                 if platform == "macos":
-                    text += (f"macos {arch} base graphical pkg {package}.pkg\n"
+                    text += (f"macos {arch} base future macos>=99.0 zip {package}.zip\n"
+                             f"macos {arch} base graphical macos>=12.0 pkg {package}.pkg\n"
                              "publisher team A123456789\n")
             source.write_bytes(text.encode())
             run(tool, "--prepare", key, source, descriptor)
@@ -87,6 +89,9 @@ def exercise(root):
 
     convert(cli, *LOCAL)
     assert set(execute("lipo", "-archs", cli).split()) == {"x86_64", "arm64"}
+    for arch in ("arm64", "x86_64"):
+        commands = execute("otool", "-arch", arch, "-l", cli)
+        assert "minos 12.0" in commands, arch
     verify = ["codesign", "--verify", "--all-architectures", "--strict"]
     execute(*verify, cli)
     assert "--gui" in execute(cli, "--help")
@@ -95,6 +100,15 @@ def exercise(root):
     execute(cli, "--require-attestation", "--plan", error="provenance")
     plan = json.loads(execute(cli, "--plan", "--json"))
     assert plan["signed"] and plan["os"] == OS and plan["arch"] == ARCH and plan["sha256"] == sha
+    assert plan["macos_minimum"] == "12.0" and plan["libc"] is None
+    host = ".".join(execute("/usr/bin/sw_vers", "-productVersion").strip().split(".")[:2])
+    failure = f"requires macOS 99.0 or newer (found macOS {host})"
+    for command in ((cli,), ("/bin/sh", installer)):
+        dest = root / "unsupported"
+        execute(*command, "--future", "--plan", "--json", error=failure)
+        execute(*command, "--future", "--archive", archive, "--prefix", dest, error=failure)
+        assert not dest.exists()
+        assert json.loads(execute(*command, "--plan", "--json"))["macos_minimum"] == "12.0"
     assert "bin/example" in execute(cli, "--archive", archive, "--list-files")
     execute(cli, "--archive", archive, "--verify-only")
     execute(cli, "--graphical", "--archive", archive, error="--allow-native")

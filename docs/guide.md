@@ -136,13 +136,13 @@ linux arm64 base default zip 627381691 6914f1433bad00fea5b4b36c78f63d831bbe3a740
 | Architecture | `amd64` or `arm64` |
 | CPU | `base` for compatibility or `avx2` for an optimized amd64 build |
 | Variant | `default` needs no flag. A row named `musl` becomes `--musl` |
-| Linux libc (optional) | `glibc>=2.17` or `musl` for a static fallback |
+| Host requirement (optional) | `glibc>=2.17` or `musl` on Linux, `macos>=12.3` on macOS, `windows>=10.0.19045` on Windows |
 | Format | [Compressed tar](tar.md) accepts `tgz` (gzip), `txz` (XZ) or `tzst` (Zstandard). [ZIP](zip.md) accepts `zip` for Deflate or stored entries and `store` for stored entries only. Signed [native installers](#native-installers) accept `msi`, `exe`, `pkg` or `dmg` |
 | Bytes | Exact file length in decimal |
 | Digest | 64 lowercase hexadecimal digits for SHA-256, or an explicit `sha256:HEX` or `blake3:HEX` |
 | URL | Direct HTTPS URL without credentials or spaces |
 
-Fields are whitespace-delimited. Use letters, digits, dots, underscores and hyphens in the name, version and variant. Variant names cannot collide with installer options. Each combination of component, OS, architecture, CPU, variant, libc and format must be unique. The `with-` flag prefix is reserved for components.
+Fields are whitespace-delimited. Use letters, digits, dots, underscores and hyphens in the name, version and variant. Variant names cannot collide with installer options. Each combination of component, OS, architecture, CPU, variant, host requirement and format must be unique. The `with-` flag prefix is reserved for components.
 
 Rhun 0.10 accepts up to 128 distribution rows. The descriptor can contain 130,983 bytes outside the embedded proof lines and 262,055 bytes in total. Each platform, component and format combination takes one row. One install can select a base and up to 64 components.
 
@@ -185,9 +185,17 @@ launcher elide
 
 The destination order is `--prefix` or `--install-dir`, then the optional absolute `ELIDE_HOME`, then `$XDG_DATA_HOME/elide`, falling back to `$HOME/.local/share/elide`. Substitute your own directory name and optional uppercase variable ending in `_HOME`. Omit the directive to keep the versioned default. The [manifest](upgrade.md) enables upgrades and [launcher](#user-path-and-windows-registration) sets the Unix PATH default.
 
-For Linux, put `glibc>=MAJOR.MINOR` or `musl` between the variant and format. Use the same variant for both rows. Rhun reads the version from a system libc in common library directories without executing host tools. If no sufficiently new glibc is found it selects the static musl row or fails if unavailable. Use `--libc=musl` (also `--musl` in the Elide example) or `--libc=glibc` to override detection.
+Place an optional host requirement between the variant and archive format. Use the same requirement for every format, CPU level and component of a platform and variant. Omit it to keep the existing unrestricted behavior.
 
-Prefix an additional archive row with `component NAME ` to expose `--with-NAME`. Components match the base platform, variant and libc. Each has an independent length, digest, optional inventory and, when present, build proof. A component may replace regular files such as the base executable. The installer applies each prerequisite once before its dependents in private staging. A missing or incompatible component fails the request. The static Elide build has no Python component.
+On Linux, use `glibc>=2.17` to require glibc 2.17 or newer. Rhun reads a system libc without running host tools. You can also publish a static `musl` row for the same variant. Rhun selects it automatically when glibc is too old or cannot be detected. Use `--libc=musl` or `--libc=glibc` to restrict selection. An explicit choice still enforces the minimum.
+
+On macOS, use `macos>=12.3` to require macOS 12.3 or newer. Rhun reads the product version from `SystemVersion.plist` and compares the major and minor numbers. The same check applies to archives, PKGs and DMGs. The Universal 2 installer itself requires macOS 12 or later.
+
+On Windows, use `windows>=10.0.19045` to require a minimum OS build. Rhun compares major, minor and build numbers in order. Windows 10 and 11 both use version 10.0, so include the build number. The same minimum applies to Windows clients and Windows Server. Rhun identifies Server editions in diagnostics. It checks the running OS directly before extracting an archive or launching an MSI or EXE.
+
+If no compatible build is available, Rhun exits before download or installation and reports the required and detected versions. Use `--trace` for detection details. A JSON plan reports the Linux requirement in `libc` and any declared OS minimum in `macos_minimum` or `windows_minimum` as a version string.
+
+Prefix an additional archive row with `component NAME ` to expose `--with-NAME`. Components match the base platform, variant and host requirement. Each has an independent length, digest, optional inventory and, when present, build proof. A component may replace regular files such as the base executable. The installer applies each prerequisite once before its dependents in private staging. A missing or incompatible component fails the request. The static Elide build has no Python component.
 
 Before the first distribution, add one `requires NAME DEPENDENCY ...` line per component with prerequisites. For example, `requires jvm jdk` and `requires tools jvm` make `--with-tools` install jdk before jvm. Without its own row, tools acts as a group. Rhun accepts 64 rules of up to 511 bytes each after the directive. The builder rejects cycles, unknown dependencies and missing platform rows.
 
@@ -645,7 +653,7 @@ For a new version, independently review the runtime commit and update `VERSION` 
 | `--proxy URL` · `--no-proxy` | Override proxy routing or connect directly |
 | `--prefix DIR` · `--install-dir=DIR` | Override the destination, normally `$HOME/.NAME-VERSION-VARIANT` unless the descriptor specifies a stable location |
 | `-y` · `--yes` · `--noninteractive` | Skip questions. Conflicts with `--interactive` |
-| `--libc=glibc\|musl` | Override detection for a Linux build with a declared libc |
+| `--libc=glibc\|musl` | Select a Linux libc while enforcing its declared minimum |
 | `--only-base` | Drop previously selected components on a managed upgrade |
 | `--with-NAME[=FILE]` | Add a component. Specify its local file when using `--archive` |
 | `--installer-format FMT` | Require a published `txz`, `tgz`, `tzst`, `zip` or `store` for the base and selected components |
@@ -664,7 +672,7 @@ For a new version, independently review the runtime commit and update `VERSION` 
 | `--help` · `--licenses` | List available variant flags or print embedded dependency notices |
 | `NO_COLOR=1` | Disable the terminal progress bar. Redirected output also omits it |
 
-**Selection.** Rhun matches OS, architecture, Linux libc and CPU requirements first. An eligible AVX2 row wins over the baseline for the chosen variant. For multiple eligible formats, Rhun estimates transfer plus decode time using archive sizes, available CPU features and the ZIP worker budget. It samples up to 1 MiB once and shares the rate across components. Local files, guided installation, previews, `--plan`, `--tool-cache` and failed probes assume 100 Mbps unless overridden. This is a heuristic. To reproduce a choice, specify the format explicitly.
+**Selection.** Rhun matches OS, architecture, host version and CPU requirements first. An eligible AVX2 row wins over the baseline for the chosen variant. For multiple eligible formats, Rhun estimates transfer plus decode time using archive sizes, available CPU features and the ZIP worker budget. It samples up to 1 MiB once and shares the rate across components. Local files, guided installation, previews, `--plan`, `--tool-cache` and failed probes assume 100 Mbps unless overridden. This is a heuristic. To reproduce a choice, specify the format explicitly.
 
 **Transfer and extraction.** Large foreground downloads use HTTPS ranges and retry a failed batch as one GET. Up to three workers can stage and verify upcoming components from local files, cache hits or downloads. They share the `--jobs` limit with foreground work. By default Rhun checks length, end of input and digest before extracting each private copy. [Signed Zstandard chunks](tar.md#overlap-authenticated-transfer-and-extraction) let extraction start during transfer. Whole-file verification still precedes publication. It can unpack independent ZIP entries, XZ blocks and Zstandard frames concurrently. A single Deflate stream uses one worker. Overlays apply in selection order, and the tree is published only after all succeed.
 

@@ -12,13 +12,32 @@ pub fn version(value: []const u8) ?u32 {
     return if (major == 0) null else (@as(u32, major) << 16) | minor;
 }
 
+// Windows compares the full build after the major/minor pair. Linux and
+// macOS continue to compare just the pair.
+pub fn minimum(requirement: []const u8) ?u64 {
+    if (mem.startsWith(u8, requirement, "windows>=")) {
+        const raw = requirement["windows>=".len..];
+        const dot = mem.findScalarLast(u8, raw, '.') orelse return null;
+        const pair = version(raw[0..dot]) orelse return null;
+        const digits = raw[dot + 1 ..];
+        for (digits) |ch| if (!std.ascii.isDigit(ch)) return null;
+        const build = std.fmt.parseUnsigned(u32, digits, 10) catch return null;
+        return (@as(u64, pair) << 32) | build;
+    }
+    if (mem.startsWith(u8, requirement, "glibc>=") or mem.startsWith(u8, requirement, "macos>="))
+        return version(requirement[7..]) orelse return null;
+    return null;
+}
+
 // Read the version in the host libc banner. The installer itself is statically
 // linked, and probing with ldd/getconf would execute ambient PATH programs.
 fn banner(bytes: []const u8) ?u32 {
     const marker = "release version ";
     const pos = mem.find(u8, bytes, marker) orelse return null;
     const tail = bytes[pos + marker.len ..];
-    const end = mem.findNone(u8, tail, "0123456789.") orelse tail.len;
+    // A read can end in the middle of a version. Wait for its delimiter
+    // in the overlapping next chunk instead of accepting a truncated minor.
+    const end = mem.findNone(u8, tail, "0123456789.") orelse return null;
     return version(mem.trimEnd(u8, tail[0..end], "."));
 }
 
@@ -27,6 +46,7 @@ pub fn hostGlibc() u32 {
     if (!c.isLinux()) return 0;
     const paths = [_][*:0]const u8{
         if (c.isAmd64()) "/lib/x86_64-linux-gnu/libc.so.6" else "/lib/aarch64-linux-gnu/libc.so.6",
+        if (c.isAmd64()) "/usr/lib/x86_64-linux-gnu/libc.so.6" else "/usr/lib/aarch64-linux-gnu/libc.so.6",
         "/lib64/libc.so.6",
         "/lib/libc.so.6",
         "/usr/lib64/libc.so.6",
@@ -50,12 +70,38 @@ pub fn hostGlibc() u32 {
     return 0;
 }
 
+// Read the product version directly. Darwin kernel releases and macOS
+// marketing versions do not share a stable numbering scheme.
+fn productVersion(plist: []const u8) ?u32 {
+    const key = "<key>ProductVersion</key>";
+    const start = mem.find(u8, plist, key) orelse return null;
+    const value = mem.trimStart(u8, plist[start + key.len ..], " \t\r\n");
+    if (!mem.startsWith(u8, value, "<string>")) return null;
+    const end = mem.find(u8, value, "</string>") orelse return null;
+    const raw = value["<string>".len..end];
+    if (version(raw)) |v| return v;
+    const dot = mem.findScalarLast(u8, raw, '.') orelse return null;
+    const patch = raw[dot + 1 ..];
+    if (patch.len == 0) return null;
+    for (patch) |ch| if (!std.ascii.isDigit(ch)) return null;
+    return version(raw[0..dot]);
+}
+
+pub fn hostMacOS() u32 {
+    const c = @import("libc.zig");
+    const file = c.fopen("/System/Library/CoreServices/SystemVersion.plist", "rb") orelse return 0;
+    defer _ = c.fclose(file);
+    var buf: [16384]u8 = undefined;
+    const n = c.fread(&buf, 1, buf.len, file);
+    return productVersion(buf[0..n]) orelse 0;
+}
+
 pub const Request = struct {
     component: []const u8 = "",
     format: []const u8 = "",
     digest: []const u8 = "",
     libc: []const u8 = "",
-    glibc: u32 = 0,
+    host_version: u64 = 0,
 };
 
 // Normalize both descriptor/CLI names and the suffixes used by publishers.
@@ -89,6 +135,8 @@ pub const Candidates = struct {
     accelerated: bool = false,
     tuned: bool = false,
     preferred: bool = false,
+    // A row satisfying every other constraint was blocked by its ABI floor.
+    required_version: u64 = 0,
 
     pub fn match(assets: []a.Asset, os: []const u8, arch: []const u8, variant: []const u8, avx2: bool, request: Request) Candidates {
         var result = Candidates{};
@@ -96,20 +144,28 @@ pub const Candidates = struct {
             if (!mem.eql(u8, os, mem.sliceTo(&asset.os, 0)) or !mem.eql(u8, arch, mem.sliceTo(&asset.arch, 0)) or
                 !mem.eql(u8, variant, mem.sliceTo(&asset.flavor, 0)) or
                 !mem.eql(u8, request.component, mem.sliceTo(&asset.component, 0))) continue;
-            const requirement = mem.sliceTo(&asset.libc, 0);
+            const requirement = mem.sliceTo(&asset.requirement, 0);
             const glibc = mem.startsWith(u8, requirement, "glibc>=");
             if (request.libc.len != 0) {
                 if (!mem.eql(u8, request.libc, if (glibc) "glibc" else requirement)) continue;
-            } else if (glibc and request.glibc < (version(requirement[7..]) orelse continue)) continue;
+            }
             const optimized = mem.eql(u8, mem.sliceTo(&asset.cpu, 0), "avx2");
             if (optimized and !avx2) continue;
+            const format = mem.sliceTo(&asset.format, 0);
+            const allowed = (request.format.len == 0 or mem.eql(u8, request.format, format)) and
+                (request.digest.len == 0 or @import("digest.zig").matches(asset, request.digest));
+            if (requirement.len != 0 and !mem.eql(u8, requirement, "musl")) {
+                const floor = minimum(requirement) orelse continue;
+                if (request.host_version < floor) {
+                    if (allowed) result.required_version = floor;
+                    continue;
+                }
+            }
             // Choose the compatible ABI first, even for a local file. Never
             // silently switch ABI to satisfy a format or a digest constraint.
             if (!glibc and result.preferred) continue;
             if (glibc and !result.preferred) result = .{ .preferred = true };
-            const format = mem.sliceTo(&asset.format, 0);
-            if (request.format.len != 0 and !mem.eql(u8, request.format, format)) continue;
-            if (request.digest.len != 0 and !@import("digest.zig").matches(asset, request.digest)) continue;
+            if (!allowed) continue;
             if (!optimized and result.tuned) continue;
             if (optimized and !result.tuned) result = .{ .tuned = true, .preferred = glibc };
             result.assets[result.count] = asset;
@@ -204,6 +260,7 @@ test "CPU selection precedes transfer estimate and ignores order" {
 test "glibc version comparison and musl fallback are independent of row order" {
     const expect = std.testing.expect;
     try expect(banner("GNU C Library (Debian GLIBC 2.36-9) stable release version 2.36.\n").? == version("2.36").?);
+    try expect(banner("stable release version 2.1") == null);
     try expect(version("2.9").? < version("2.17").?);
     for ([_][]const u8{ "0.0", ".2", "2.", "2.1.7", "+2.4", "2.1_7", "2.65536" }) |bad| try expect(version(bad) == null);
     var assets = mem.zeroes([3]a.Asset);
@@ -213,13 +270,19 @@ test "glibc version comparison and musl fallback are independent of row order" {
         @memcpy(asset.flavor[0..7], "default");
         @memcpy(asset.cpu[0..4], "base");
         @memcpy(asset.format[0..3], if (i == 2) "txz" else "zip");
-        if (i == 1) @memcpy(asset.libc[0..4], "musl") else @memcpy(asset.libc[0..11], "glibc>=2.17");
+        if (i == 1) @memcpy(asset.requirement[0..4], "musl") else @memcpy(asset.requirement[0..11], "glibc>=2.17");
         asset.size = if (i == 0) 30 else 20;
     }
     for (0..2) |_| {
-        for ([_]Request{ .{}, .{ .glibc = version("2.16").? }, .{ .glibc = version("2.17").? }, .{ .libc = "glibc", .format = "zip" }, .{ .libc = "musl", .glibc = version("3.0").? } }, [_]usize{ 1, 1, 0, 0, 1 }) |request, index| {
+        for ([_]Request{ .{}, .{ .host_version = version("2.16").? }, .{ .host_version = version("2.17").? }, .{ .libc = "glibc", .host_version = version("2.17").?, .format = "zip" }, .{ .libc = "musl", .host_version = version("3.0").? } }, [_]usize{ 1, 1, 0, 0, 1 }) |request, index| {
             const choice = Candidates.match(&assets, "linux", "amd64", "default", false, request).pick(100, 1);
             try expect(choice == &assets[if (assets[0].size == 30) index else 2 - index]);
+        }
+        for ([_]u32{ 0, version("2.16").? }) |host| {
+            const blocked = Candidates.match(&assets, "linux", "amd64", "default", false, .{ .libc = "glibc", .host_version = host });
+            try expect(blocked.count == 0 and blocked.required_version == version("2.17").?);
+            const missing = Candidates.match(&assets, "linux", "amd64", "default", false, .{ .format = "tgz", .host_version = host });
+            try expect(missing.count == 0 and missing.required_version == 0);
         }
         mem.reverse(a.Asset, &assets);
     }
@@ -274,4 +337,39 @@ test "Elide without expanded sizes favors fast decode on small runners" {
     }
     try std.testing.expect(set.pickByTime(&.{ 100, 105, 108 }, 2).? == &assets[1]);
     try std.testing.expect(set.pickByTime(&.{ 100, 105, 108 }, 8).? == &assets[0]);
+}
+
+test "macOS product versions and deployment minimums" {
+    const key = "<key>ProductVersion</key>\n\t<string>";
+    try std.testing.expectEqual(version("12.3"), productVersion(key ++ "12.3.1</string>"));
+    try std.testing.expectEqual(version("26.0"), productVersion(key ++ "26.0</string>"));
+    try std.testing.expect(productVersion(key ++ "13.0.x</string>") == null);
+    try std.testing.expect(productVersion("<key>ProductBuildVersion</key><string>24.0</string>") == null);
+    var assets = mem.zeroes([1]a.Asset);
+    @memcpy(assets[0].os[0..5], "macos");
+    @memcpy(assets[0].requirement[0..11], "macos>=12.3");
+    for ([_]u32{ 0, version("12.2").?, version("12.3").?, version("13.0").? }) |host| {
+        const choices = Candidates.match(&assets, "macos", "", "", false, .{ .host_version = host });
+        try std.testing.expectEqual(host >= version("12.3").?, choices.count == 1);
+    }
+}
+
+test "Windows compares numeric build, minor and major and rejects missing detection" {
+    const floor = minimum("windows>=10.0.22000").?;
+    try std.testing.expect(minimum("windows>=10.0.9999").? < floor);
+    try std.testing.expect(minimum("windows>=10.1.1").? > floor);
+    try std.testing.expect(minimum("windows>=11.0.1").? > floor);
+    for ([_][]const u8{ "10.0", "10.0.", "10.0.1.2", "10.0.2_1", "10.0.-1", "10.0.4294967296", "0.1.2" }) |bad| {
+        var buf: [64]u8 = undefined;
+        try std.testing.expect(minimum(try std.fmt.bufPrint(&buf, "windows>={s}", .{bad})) == null);
+    }
+    var assets = mem.zeroes([1]a.Asset);
+    @memcpy(assets[0].os[0..7], "windows");
+    const requirement = "windows>=10.0.22000";
+    @memcpy(assets[0].requirement[0..requirement.len], requirement);
+    for ([_]u64{ 0, floor - 1, floor, floor + 1 }) |host| {
+        const choices = Candidates.match(&assets, "windows", "", "", false, .{ .host_version = host });
+        try std.testing.expectEqual(host >= floor, choices.count == 1);
+        try std.testing.expectEqual(if (host < floor) floor else 0, choices.required_version);
+    }
 }

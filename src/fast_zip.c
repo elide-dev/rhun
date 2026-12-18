@@ -1,5 +1,5 @@
 // Use the same decoder and runtime dispatch in the portable, Universal 2 and
-// sanitizer builds. Include only the DEFLATE reader and CRC from libdeflate.
+// sanitizer builds. Include only DEFLATE, gzip and CRC from libdeflate.
 #ifdef __COSMOPOLITAN__
 #include <cosmo.h>
 #undef forceinline
@@ -42,6 +42,7 @@ static uint32_t ape_x86_features(void) {
 #include <lib/utils.c>
 #include <lib/deflate_decompress.c>
 #include <lib/crc32.c>
+#include <lib/gzip_decompress.c>
 
 // Report the same selectors used by the pinned library without issuing
 // any instructions from optional implementations just to identify them.

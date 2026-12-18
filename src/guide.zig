@@ -92,9 +92,9 @@ export fn help(app: a.Presentation) void {
     }
 
     for (assets) |*asset| {
-        if (asset.libc[0] == 0) continue;
-        p.row("--libc=glibc|musl", "Override Linux libc detection.");
-        for (assets) |*other| if (c.eq(&other.libc, "musl")) {
+        if (asset.requirement[0] == 0 or !c.eq(&asset.os, "linux")) continue;
+        p.row("--libc=glibc|musl", "Select Linux libc and enforce its minimum version.");
+        for (assets) |*other| if (c.eq(&other.requirement, "musl")) {
             p.row("--musl", "Select the static musl build.");
             break;
         };
@@ -167,7 +167,7 @@ export fn distributions(r: *const a.Release) void {
     _ = c.printf("%s %s | %u distributions\n", &r.name, &r.version, r.count);
     for (r.assets[0..r.count]) |*asset| {
         if (asset.component[0] != 0) _ = c.printf("--with-%s  ", &asset.component);
-        if (asset.libc[0] != 0) _ = c.printf("%s  ", &asset.libc);
+        if (asset.requirement[0] != 0) _ = c.printf("%s  ", &asset.requirement);
         _ = c.printf("%s-%s %-4s  --%-12s %-5s %10llu bytes  %s\n", &asset.os, &asset.arch, &asset.cpu, &asset.flavor, &asset.format, asset.size, assetUrl(asset));
     }
 }
@@ -217,7 +217,7 @@ fn writePlan(plan: *const a.Plan, route: Str, native: bool) !void {
         .cpu = c.span(&asset.cpu),
         .variant = c.span(&asset.flavor),
         .format = c.span(&asset.format),
-        .libc = if (asset.libc[0] == 0) null else c.span(&asset.libc),
+        .libc = if (asset.requirement[0] == 0 or !c.eq(&asset.os, "linux")) null else c.span(&asset.requirement),
         .manifest = if (native or r.manifest[0] == 0) null else c.span(&r.manifest),
         .preserve_installer = plan.preserve,
         .jobs = app.jobs,
@@ -239,6 +239,11 @@ fn writePlan(plan: *const a.Plan, route: Str, native: bool) !void {
         .register = integration.reg,
         .integration = if (native) null else c.span(&integration.summary),
     });
+    if (asset.requirement[0] != 0 and !c.eq(&asset.os, "linux")) {
+        const windows = c.eq(&asset.os, "windows");
+        try json.objectField(if (windows) "windows_minimum" else "macos_minimum");
+        try json.write(c.span(&asset.requirement)[if (windows) "windows>=".len else "macos>=".len..]);
+    }
     try json.objectField(if (asset.blake3) "blake3" else "sha256");
     try json.write(c.span(&asset.sha));
     try json.objectField("components");
@@ -318,7 +323,13 @@ export fn describe(plan: *const a.Plan, json: bool) void {
         const format: Str = if (c.eq(&asset.format, "zip")) "ZIP" else &asset.format;
         _ = c.printf("Local %s: %s\n", format, plan.archive);
     } else _ = c.printf("TLS 1.3 | %s\n", route);
-    if (asset.libc[0] != 0) _ = c.printf("Linux libc: %s\n", &asset.libc);
+    if (asset.requirement[0] != 0) {
+        if (c.eq(&asset.os, "windows")) {
+            _ = c.printf("Minimum Windows: %s\n", asset.requirement["windows>=".len..].ptr);
+        } else if (c.eq(&asset.os, "macos")) {
+            _ = c.printf("Minimum macOS: %s\n", asset.requirement["macos>=".len..].ptr);
+        } else _ = c.printf("Linux libc: %s\n", &asset.requirement);
+    }
     for (plan.components[0..plan.component_count], 0..) |ptr, i| {
         const part: *const a.Asset = ptr;
         if (plan.keeping[i]) _ = c.printf("Keeping component %s\n", &part.component);

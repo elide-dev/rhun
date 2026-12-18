@@ -55,25 +55,37 @@ compressor can also produce a single frame, which decodes sequentially.
 
 Rhun shares the `--jobs` budget with active downloads. A batch holds up to
 64 MiB of Zstandard output or 384 MiB of XZ output across all workers.
-The XZ limit fits two of Elide’s 192 MiB blocks. These limits cover decoded
-batches only. The installer also maps the compressed archive and keeps a
+Rhun further limits XZ batches to one eighth of detected memory using
+the [same host and cgroup signals as ZIP](zip.md), independently of the ZIP
+override. A 512 MiB runner gets a 64 MiB XZ batch. Each block must fit in
+half the batch or Rhun streams the entire archive. Small frames and blocks
+can share a worker group up to 16 items and 2 MiB, with one Zstandard
+context per active Zstandard worker. These limits cover decoded batches only. The installer also maps the compressed archive and keeps a
 file inventory. The tar reader receives the results in archive order.
+Streaming decoders share one 256 KiB output buffer per installer.
 
-Use `--jobs 1` to stream sequentially with lower memory use. Single frames,
-single XZ blocks, streams with XZ blocks larger than 192 MiB and gzip members
-also decode sequentially.
+Use `--jobs 1` to stream Zstandard and XZ sequentially with lower memory use.
+Single frames and single XZ blocks also decode sequentially.
+
+For gzip, Rhun tries [libdeflate](../scripts/deflate.sh) for a single member
+with at most 32 MiB of output and 33 MiB of input. The output budget also
+respects one thirty-second of detected memory. The trailer size is only a
+hint. Rhun checks the CRC, output length and consumed input before using the
+result. Larger archives, concatenated members and headers with a CRC use
+streaming inflate. The portable installer embeds [zlib-ng](../scripts/zlib-ng.sh)
+and the native macOS installer uses Apple’s zlib.
 
 By default Rhun verifies the archive digest before decompression. It streams regular files into a
 private staging tree, checks the completed inventory, and creates symbolic
 links last. All three codecs are built into the installer. Users need no
-system `tar`, `zstd`, `xz` or `gzip` command. The build uses zlib and pins
+system `tar`, `zstd`, `xz` or `gzip` command. The build pins
 the [Zstandard decoder](../scripts/zstd.sh) and
 [XZ Embedded](../scripts/xz.sh) by SHA-256.
 
 Zstandard uses the upstream decoder's runtime BMI2 dispatch on supported
 x86 builds. XZ uses the [same CPU-selected CRC-32](zip.md) as ZIP for
-stream metadata and blocks with CRC-32 checks. CRC-64 and SHA-256 use
-separate implementations. These checks preserve the archive's original
+stream metadata and blocks with CRC-32 checks. CRC-64 processes eight bytes per iteration.
+SHA-256 uses XZ Embedded’s implementation. These checks preserve the archive's original
 checksum method.
 
 ## A two-worker Zstandard profile

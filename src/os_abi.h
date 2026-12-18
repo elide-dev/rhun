@@ -34,6 +34,7 @@ void os_handle(int, void (*)(int));
 int os_cloexec_pipe(int *);
 int os_wait(int, bool, int *, int *);
 bool os_release(char *, size_t);
+uint64_t os_windows_version(bool *);
 int os_spawn(int *, char **, char **);
 #if !defined(RHUN_MACOS) && !defined(RHUN_HOST) && defined(REQUIRE_SIGNATURE)
 int64_t os_nt_spawn(char **, char **, const uint16_t *);
