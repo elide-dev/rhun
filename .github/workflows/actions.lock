@@ -30,6 +30,7 @@ workflows:
         - 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
         - 'codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5'
         - 'codspeedhq/action@ca909ca8b60401c041f627a1d9117aa90dce9524'
+        - 'elide-dev/banda@97f8d110c4d88e981ca3c0cb7d75881baa22a33a'
         - 'jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d'
         - 'step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab'
     '.github/workflows/on.pr.yml': []
@@ -85,6 +86,11 @@ dependencies:
         uses:
             - 'actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7'
             - 'actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd'
+    'elide-dev/banda@97f8d110c4d88e981ca3c0cb7d75881baa22a33a':
+        ref: 'v9.4.0-trufflestar.8'
+        commit: 'sha1-97f8d110c4d88e981ca3c0cb7d75881baa22a33a'
+        owner_id: 101684957
+        repo_id: 1497074837
     'jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d':
         ref: 'v5.2.4'
         commit: 'sha1-6be3c7ed4c21d4f76b208d351d95aac273ebb76d'

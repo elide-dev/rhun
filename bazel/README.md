@@ -11,6 +11,11 @@ cmp bazel-bin/elide_installer.exe build/elide-install.exe
 sh bazel-bin/elide_installer.exe --plan
 ```
 
+Linux CI runs `python3 bazel/test_rules.py` with [Banda Preview 8](https://github.com/elide-dev/banda/releases/tag/v9.4.0-trufflestar.8)
+after building Rhun. The test creates a separate consumer module, builds and
+verifies an installer, and checks that a modified installer fails verification.
+Consumers can continue to select their own Bazel version.
+
 The root [BUILD.bazel](../BUILD.bazel) uses the locally built `build/rhun.exe`. Bazel tracks the builder and descriptor as inputs. A build never runs the installer.
 
 ## Use from another module
