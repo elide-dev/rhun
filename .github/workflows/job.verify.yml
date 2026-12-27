@@ -172,6 +172,10 @@ jobs:
           printf '%s  build/macos-stage.z\n' "$TEMPLATE_DIGEST" | sha256sum --check --strict
           test "$(uname -sm)" = 'Linux x86_64'
           mise run build
+      - name: Install Banda for the Bazel consumer test
+        uses: elide-dev/banda@97f8d110c4d88e981ca3c0cb7d75881baa22a33a # v9.4.0-trufflestar.8
+      - name: Test the public Bazel rules with the freshly built Rhun
+        run: python3 bazel/test_rules.py
       - name: Check accelerated and portable artifact hashing
         run: make test-hash
       - name: Verify static linkage of both CPUs in the builder and installer stages
