@@ -6,3 +6,5 @@ __pycache__/
 
 /.zig-cache/
 /zig-out/
+
+/user.bazelrc
