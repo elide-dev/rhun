@@ -80,3 +80,16 @@ python3 bazel/test_rules.py
 ```
 
 The test consumes this module from a temporary workspace, checks the development installer against a direct build, signs the prepared descriptor with a disposable GnuPG key, verifies the signed installer and rejects modified bytes.
+
+## Bazel execution
+
+Bazelisk selects [Banda Preview 11](https://github.com/elide-dev/banda/releases/tag/v9.4.0-trufflestar.11) for Bazel 9.4.0. Run `bazel --version` to check the selection.
+
+Builds run locally by default. For authenticated builds, add both headers to the ignored `user.bazelrc`.
+
+```text
+build:buildbuddy --remote_header=x-buildbuddy-api-key=<key>
+build:buildbuddy --bes_header=x-buildbuddy-api-key=<key>
+```
+
+Use `--config=buildbuddy` for the remote cache or `--config=remote` for Linux x86-64 execution via `rbe.elide.dev`. Main-branch CI uses remote execution when the BuildBuddy key is available. Fork builds need no key.

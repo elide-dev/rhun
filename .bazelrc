@@ -1,0 +1,19 @@
+
+# Local by default. Keep authentication in the ignored user.bazelrc.
+build:buildbuddy --bes_backend=grpcs://remote.buildbuddy.io
+build:buildbuddy --bes_results_url=https://app.buildbuddy.io/invocation/
+build:buildbuddy --remote_cache=grpcs://remote.buildbuddy.io
+build:buildbuddy --remote_instance_name=elide-dev/rhun
+build:buildbuddy --remote_cache_compression
+build:buildbuddy --experimental_remote_cache_chunking
+build:buildbuddy --remote_download_toplevel
+build:buildbuddy --noremote_upload_local_results
+
+build:remote --config=buildbuddy
+build:remote --remote_executor=grpcs://rbe.elide.dev
+build:remote --remote_exec_header=x-buildbuddy-platform.use-self-hosted-executors=true
+build:remote --remote_exec_header=x-buildbuddy-platform.Pool=bb-native-standard
+build:remote --platforms=//bazel:linux_amd64
+build:remote --extra_execution_platforms=//bazel:linux_amd64
+
+try-import %workspace%/user.bazelrc
